@@ -61,6 +61,18 @@ def to_json(value):
         return '[]'
 
 
+@register.filter(name='entero_seguro')
+def entero_seguro(value):
+    """Convierte a entero no negativo para uso seguro como literal numérico JS."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        num = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return num if num >= 0 else 0
+
+
 @register.filter(name='opt_valor')
 def opt_valor(option):
     """Extract valor from an option dict, or return the string itself."""

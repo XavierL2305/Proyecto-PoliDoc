@@ -896,6 +896,49 @@ def _normalizar_hora_str(bruto):
     return None
 
 
+def _convertir_numerico(tipo, bruto, permitir_negativos=False):
+    """Convierte y valida ``bruto`` como ``entero`` o ``numero`` finito.
+
+    Returns:
+        (valor_normalizado, etiqueta_esperada_o_None)
+    """
+    if isinstance(bruto, bool):
+        numerico = None
+    elif isinstance(bruto, (int, float)):
+        numerico = float(bruto)
+    else:
+        try:
+            numerico = float(str(bruto).strip().replace(',', '.'))
+        except (TypeError, ValueError):
+            numerico = None
+    if (
+        numerico is None
+        or not math.isfinite(numerico)
+        or (not permitir_negativos and numerico < 0)
+        or (tipo == 'entero' and not numerico.is_integer())
+    ):
+        if permitir_negativos:
+            esperado = 'un número entero' if tipo == 'entero' else 'un número válido'
+        else:
+            esperado = (
+                'un número entero mayor o igual a 0'
+                if tipo == 'entero'
+                else 'un número mayor o igual a 0'
+            )
+        return bruto, esperado
+    if tipo == 'entero' or numerico.is_integer():
+        return int(numerico), None
+    return numerico, None
+
+
+def _validar_escalar_numerico(tipo, bruto, etiqueta, permitir_negativos=False):
+    """Valida y normaliza un entero/número escalar."""
+    val, esperado = _convertir_numerico(tipo, bruto, permitir_negativos=permitir_negativos)
+    if esperado:
+        return bruto, f'El campo "{etiqueta}" debe ser {esperado}.'
+    return val, None
+
+
 def _validar_valor_columna(col, bruto, etiqueta, numero):
     """Valida y normaliza una celda no vacía según ``col['tipo']``."""
     tipo = str(col.get('tipo') or '').strip().lower()
@@ -903,23 +946,11 @@ def _validar_valor_columna(col, bruto, etiqueta, numero):
         return bruto, None
 
     if tipo in ('entero', 'numero'):
-        try:
-            numerico = float(bruto.replace(',', '.'))
-        except (TypeError, ValueError):
-            numerico = None
-        if (
-            numerico is None
-            or not math.isfinite(numerico)
-            or numerico < 0
-            or (tipo == 'entero' and not numerico.is_integer())
-        ):
-            esperado = (
-                'un número entero mayor o igual a 0'
-                if tipo == 'entero'
-                else 'un número mayor o igual a 0'
-            )
+        permitir_neg = bool(col.get('permitir_negativos'))
+        val, esperado = _convertir_numerico(tipo, bruto, permitir_negativos=permitir_neg)
+        if esperado:
             return bruto, f'"{etiqueta}" (fila {numero}) debe ser {esperado}.'
-        return (int(numerico) if tipo == 'entero' else numerico), None
+        return val, None
 
     if tipo == 'si_no':
         norm = _normalizar_si_no(bruto)
@@ -978,18 +1009,30 @@ def _validar_tabla(campo, valor):
         ]
 
     config = campo.config_tabla or {}
-    max_filas = config.get('max_filas')
-    if max_filas and len(valor) > max_filas:
+    filas_fijas = config.get('filas_fijas') or []
+    max_filas = config.get('max_filas') or (len(filas_fijas) if filas_fijas else None)
+    if filas_fijas and valor and len(valor) != len(filas_fijas):
+        errores.append(
+            f'"{campo.etiqueta}" debe contener exactamente {len(filas_fijas)} fila(s) fijas.'
+        )
+    elif max_filas and len(valor) > max_filas:
         errores.append(
             f'"{campo.etiqueta}" admite como máximo {max_filas} fila(s); '
             f'se recibieron {len(valor)}.'
         )
 
+    matriz_cfg = config.get('matriz_puntos') or {}
+    try:
+        dias_max = max(1, int(matriz_cfg.get('dias_max', 31))) if matriz_cfg else 31
+    except (TypeError, ValueError):
+        dias_max = 31
+    col_fija = str(config.get('columna_fija') or '').strip()
     columnas = {
         col.get('clave'): col
         for col in (config.get('columnas') or [])
         if isinstance(col, dict) and col.get('clave')
     }
+    dias_matriz_vistos = set()
     normalizadas = []
     for numero, fila in enumerate(valor, start=1):
         if not isinstance(fila, dict):
@@ -1003,6 +1046,50 @@ def _validar_tabla(campo, valor):
             )
             for clave, dato in fila.items()
         }
+        if filas_fijas and col_fija and numero <= len(filas_fijas):
+            limpia[col_fija] = str(filas_fijas[numero - 1])
+
+        if matriz_cfg:
+            c_dia = matriz_cfg.get('clave_dia', 'dia')
+            c_banda = matriz_cfg.get('clave_banda', 'banda')
+            val_dia = limpia.get(c_dia, '')
+            val_banda = limpia.get(c_banda, '')
+            if (val_dia != '') != (val_banda != ''):
+                errores.append(
+                    f'"{campo.etiqueta}" (fila {numero}): debe seleccionar día y valor.'
+                )
+            if val_dia != '':
+                try:
+                    d_flt = float(str(val_dia).replace(',', '.'))
+                except (TypeError, ValueError):
+                    d_flt = None
+                if (
+                    d_flt is None
+                    or not math.isfinite(d_flt)
+                    or not d_flt.is_integer()
+                    or not (1 <= int(d_flt) <= dias_max)
+                ):
+                    errores.append(
+                        f'"{campo.etiqueta}" (fila {numero}): el día debe estar entre 1 y {dias_max}.'
+                    )
+                else:
+                    dia_int = int(d_flt)
+                    if dia_int in dias_matriz_vistos:
+                        errores.append(
+                            f'"{campo.etiqueta}" (fila {numero}): el día {dia_int} está repetido.'
+                        )
+                    else:
+                        dias_matriz_vistos.add(dia_int)
+            if val_banda != '' and (matriz_cfg.get('mapa_filas') or {}):
+                bandas_validas = {
+                    str(k).strip().lower()
+                    for k in (matriz_cfg.get('mapa_filas') or {})
+                }
+                if str(val_banda).strip().lower() not in bandas_validas:
+                    errores.append(
+                        f'"{campo.etiqueta}" (fila {numero}): el valor "{val_banda}" no corresponde a la cuadrícula.'
+                    )
+
         for clave, col in columnas.items():
             etiqueta = col.get('etiqueta') or clave
             bruto = limpia.get(clave, '')
@@ -1015,6 +1102,51 @@ def _validar_tabla(campo, valor):
             limpia[clave] = normalizado
         normalizadas.append(limpia)
     return normalizadas, errores
+
+
+def _tabla_fijas_sin_datos(campo, valor):
+    """True si la tabla con ``filas_fijas`` tiene todas sus columnas editables vacías."""
+    config = campo.config_tabla or {}
+    if not config.get('filas_fijas') or not isinstance(valor, list):
+        return False
+    editables = [
+        col.get('clave')
+        for col in (config.get('columnas') or [])
+        if isinstance(col, dict)
+        and col.get('clave')
+        and not col.get('solo_lectura')
+        and not col.get('preservar')
+    ]
+    if not editables:
+        return False
+    for fila in valor:
+        if isinstance(fila, dict) and any(not _es_valor_vacio(fila.get(k)) for k in editables):
+            return False
+    return True
+
+
+def _select_valores_validos(campo):
+    """Lista de cadenas válidas de ``campo.opciones`` (preservando ``'0'``)."""
+    opt_vals = []
+    for o in (campo.opciones or []):
+        if isinstance(o, dict):
+            if 'valor' in o and o['valor'] is not None:
+                raw_o = o['valor']
+            else:
+                raw_o = o.get('etiqueta', o.get('label', ''))
+        else:
+            raw_o = o
+        opt_vals.append(str(raw_o).strip())
+    return opt_vals
+
+
+def _es_valor_vacio(valor):
+    """True para None, '', [] o string en blanco; False para 0 o False."""
+    if valor is None or valor == '' or valor == []:
+        return True
+    if isinstance(valor, str) and not valor.strip():
+        return True
+    return False
 
 
 def validar_respuestas(formato, data, parcial=False):
@@ -1033,7 +1165,8 @@ def validar_respuestas(formato, data, parcial=False):
     campos = formato.get_todos_los_campos()
 
     for campo in campos:
-        valor = data.get(f'campo_{campo.clave}', '').strip()
+        raw_val = data.get(f'campo_{campo.clave}', '')
+        valor = raw_val.strip() if isinstance(raw_val, str) else raw_val
 
         if campo.tipo == 'checkbox_grupo':
             valores = data.getlist(f'campo_{campo.clave}')
@@ -1042,35 +1175,51 @@ def validar_respuestas(formato, data, parcial=False):
         if campo.tipo == 'tabla':
             import json
             raw = data.get(f'campo_{campo.clave}', '[]')
-            try:
-                valor = json.loads(raw) if raw else []
-            except (json.JSONDecodeError, TypeError):
-                valor = []
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    valor = json.loads(raw)
+                except (json.JSONDecodeError, TypeError):
+                    valor = []
+                    errores.append(f'El campo "{campo.etiqueta}" tiene datos de tabla inválidos.')
+                    continue
+            else:
+                valor = raw if isinstance(raw, list) else []
             valor, errores_tabla = _validar_tabla(campo, valor)
             errores.extend(errores_tabla)
 
         es_auto = campo.origen != 'usuario'
+        es_vacio = _es_valor_vacio(valor)
+        if campo.tipo == 'tabla' and not es_vacio and _tabla_fijas_sin_datos(campo, valor):
+            es_vacio = True
 
-        if campo.requerido and not valor and not parcial and not es_auto:
+        if campo.requerido and es_vacio and not parcial and not es_auto:
             errores.append(f'El campo "{campo.etiqueta}" es obligatorio.')
             continue
 
-        if valor and campo.tipo == 'fecha':
+        if not es_vacio and campo.tipo == 'fecha':
             fecha_norm = _normalizar_fecha_str(valor)
             if fecha_norm is None:
                 errores.append(f'El campo "{campo.etiqueta}" debe tener una fecha válida.')
                 continue
             valor = fecha_norm
 
-        if valor and campo.tipo == 'select' and campo.opciones:
-            opt_vals = []
-            for o in campo.opciones:
-                raw_o = o.get('valor', o.get('etiqueta', o.get('label', ''))) if isinstance(o, dict) else o
-                opt_vals.append(str(raw_o).strip())
-            if valor not in opt_vals:
-                errores.append(f'El valor "{valor}" no es válido para "{campo.etiqueta}". Opciones: {", ".join(opt_vals)}')
+        if not es_vacio and campo.tipo in ('entero', 'numero'):
+            permitir_neg = bool((campo.config_tabla or {}).get('permitir_negativos'))
+            valor, err_num = _validar_escalar_numerico(
+                campo.tipo, valor, campo.etiqueta, permitir_negativos=permitir_neg,
+            )
+            if err_num:
+                errores.append(err_num)
+                continue
 
-        if valor:
+        if not es_vacio and campo.tipo == 'select' and campo.opciones:
+            opt_vals = _select_valores_validos(campo)
+            if str(valor).strip() not in opt_vals:
+                errores.append(
+                    f'El valor "{valor}" no es válido para "{campo.etiqueta}". Opciones: {", ".join(opt_vals)}'
+                )
+
+        if not _es_valor_vacio(valor):
             respuestas[campo.clave] = valor
 
     return respuestas, errores
@@ -1090,23 +1239,31 @@ def validar_respuestas_guardadas(formato, respuestas):
             continue
         valor = respuestas.get(campo.clave, '')
         if isinstance(valor, list):
-            valor = [v for v in valor if v]
+            valor = [v for v in valor if v not in (None, '')]
         if not isinstance(valor, list) and campo.tipo == 'checkbox_grupo':
             valor = []
 
-        if campo.requerido and not valor:
+        es_vacio = _es_valor_vacio(valor)
+        if campo.tipo == 'tabla' and not es_vacio and _tabla_fijas_sin_datos(campo, valor):
+            es_vacio = True
+        if campo.requerido and es_vacio:
             errores.append(f'El campo "{campo.etiqueta}" es obligatorio.')
             continue
 
-        if valor and campo.tipo == 'fecha':
+        if not es_vacio and campo.tipo == 'fecha':
             if _normalizar_fecha_str(valor) is None:
                 errores.append(f'El campo "{campo.etiqueta}" debe tener una fecha válida.')
 
-        if valor and campo.tipo == 'select' and campo.opciones:
-            opt_vals = []
-            for o in campo.opciones:
-                raw_o = o.get('valor', o.get('etiqueta', o.get('label', ''))) if isinstance(o, dict) else o
-                opt_vals.append(str(raw_o).strip())
+        if not es_vacio and campo.tipo in ('entero', 'numero'):
+            permitir_neg = bool((campo.config_tabla or {}).get('permitir_negativos'))
+            _, err_num = _validar_escalar_numerico(
+                campo.tipo, valor, campo.etiqueta, permitir_negativos=permitir_neg,
+            )
+            if err_num:
+                errores.append(err_num)
+
+        if not es_vacio and campo.tipo == 'select' and campo.opciones:
+            opt_vals = _select_valores_validos(campo)
             if str(valor).strip() not in opt_vals:
                 errores.append(f'El valor "{valor}" no es válido para "{campo.etiqueta}".')
 

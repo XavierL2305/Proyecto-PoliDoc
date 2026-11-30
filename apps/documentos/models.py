@@ -2441,6 +2441,8 @@ class CampoFormato(models.Model):
         ('texto', 'Texto'),
         ('textarea', 'Área de texto'),
         ('fecha', 'Fecha'),
+        ('entero', 'Entero'),
+        ('numero', 'Número'),
         ('select', 'Selección (desplegable)'),
         ('checkbox_grupo', 'Casillas de verificación'),
         ('tabla', 'Tabla / Plan de Acción'),

@@ -128,6 +128,7 @@
       <!-- Editor de tabla -->
       <div id="tabla-section" style="display:none;" class="form-group form-group-full">
         <label class="form-label">Columnas de la tabla</label>
+        <p id="tabla-json-aviso" class="help-text" style="display:none;margin-bottom:0.75rem;">Esta tabla utiliza disposición especial (matriz de puntos o bloques en columnas). Sus claves están bloqueadas para conservar el mapeo JSON.</p>
         <div class="form-row" style="margin-bottom:0.75rem;">
           <div class="form-group">
             <label class="form-label">Fila inicio</label>
@@ -352,6 +353,9 @@
       '<td class="col-sino" style="display:none;"><input type="text" class="form-input col-celda-no" placeholder="H" value="' + escHtml(data.celda_no || '') + '" title="Celda cuando el valor es no"></td>' +
       '<td><button type="button" class="btn-icon" onclick="this.closest(\'tr\').remove(); sincronizar()" title="Eliminar">✕</button></td>';
     var tipoSel = row.querySelector('.col-tipo');
+    if (esConfigEspecialTabla()) {
+      row.querySelector('.col-clave').readOnly = true;
+    }
     if (tipo && !Array.prototype.some.call(tipoSel.options, function(o) { return o.value === tipo; })) {
       var extraOpt = document.createElement('option');
       extraOpt.value = tipo;
@@ -369,6 +373,13 @@
     sincronizar();
   };
 
+  function esConfigEspecialTabla() {
+    return Boolean(
+      configOriginal
+      && (configOriginal.matriz_puntos || (Array.isArray(configOriginal.bloques_columnas) && configOriginal.bloques_columnas.length))
+    );
+  }
+
   if (configTablaHidden && configTablaHidden.value) {
     try {
       var obj = JSON.parse(configTablaHidden.value);
@@ -377,6 +388,10 @@
       }
       if (obj && typeof obj === 'object') {
         configOriginal = obj;
+        if (esConfigEspecialTabla()) {
+          var avisoEspecial = document.getElementById('tabla-json-aviso');
+          if (avisoEspecial) avisoEspecial.style.display = 'block';
+        }
         if (obj.fila_inicio && filaInicioInput) filaInicioInput.value = obj.fila_inicio;
         if (obj.fila_fin && filaFinInput) filaFinInput.value = obj.fila_fin;
         var cols = obj.columnas || [];
@@ -386,7 +401,7 @@
         var fin = parseInt(filaFinInput.value, 10) || inicio;
         if (maxCfg > 0) {
           maxFilasInput.value = maxCfg;
-          maxFilasTocado = maxCfg !== (fin - inicio + 1);
+          maxFilasTocado = esConfigEspecialTabla() || (maxCfg !== (fin - inicio + 1));
         } else {
           recalculaMaxFilas();
         }
@@ -399,7 +414,7 @@
   var tablaHiddenVal = configTablaHidden ? configTablaHidden.value : '';
   if (hiddenVal.indexOf('"celda"') !== -1 || hiddenVal.indexOf('"shape"') !== -1 ||
       hiddenVal.indexOf('"celda_marca"') !== -1 ||
-      tablaHiddenVal.indexOf('"fila_inicio"') !== -1 ||
+      (!esConfigEspecialTabla() && tablaHiddenVal.indexOf('"fila_inicio"') !== -1) ||
       tablaHiddenVal.indexOf('"celdas_marca"') !== -1 ||
       tablaHiddenVal.indexOf('"celda_si"') !== -1) {
     var chk = document.getElementById('toggle-avanzado');
@@ -502,10 +517,33 @@
           cols.push(obj);
         });
         var config = Object.assign({}, configOriginal);
-        config.fila_inicio = filaInicio;
-        config.fila_fin = filaFin;
+        if (!esConfigEspecialTabla()) {
+          config.fila_inicio = filaInicio;
+          config.fila_fin = filaFin;
+        }
         config.max_filas = maxFilas;
         config.columnas = cols;
+        if (Array.isArray(config.bloques_columnas)) {
+          var colsPorClave = {};
+          cols.forEach(function(c) { if (c && c.clave) colsPorClave[c.clave] = c; });
+          config.bloques_columnas = config.bloques_columnas.map(function(blk) {
+            var b = Object.assign({}, blk);
+            if (Array.isArray(b.columnas)) {
+              b.columnas = b.columnas.map(function(bc) {
+                var edit = colsPorClave[bc.clave];
+                if (!edit) return bc;
+                var merged = Object.assign({}, bc, {
+                  etiqueta: edit.etiqueta,
+                  tipo: edit.tipo,
+                });
+                if (edit.opciones) merged.opciones = edit.opciones;
+                else delete merged.opciones;
+                return merged;
+              });
+            }
+            return b;
+          });
+        }
         configTablaHidden.value = JSON.stringify(config);
       }
     });

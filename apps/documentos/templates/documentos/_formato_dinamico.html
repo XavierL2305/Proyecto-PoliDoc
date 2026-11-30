@@ -20,14 +20,14 @@
 
     {% if read_only %}
       {# ---- MODO SOLO LECTURA ---- #}
-      {% if campo.tipo == 'texto' %}
-        <div class="formato-readonly-value">{% firstof val "—" %}</div>
+      {% if campo.tipo == 'texto' or campo.tipo == 'entero' or campo.tipo == 'numero' %}
+        <div class="formato-readonly-value">{% if val is not None and val != '' %}{{ val }}{% else %}—{% endif %}</div>
 
       {% elif campo.tipo == 'textarea' %}
-        <div class="formato-readonly-value" style="min-height:3rem;white-space:pre-wrap;">{% firstof val "—" %}</div>
+        <div class="formato-readonly-value" style="min-height:3rem;white-space:pre-wrap;">{% if val is not None and val != '' %}{{ val }}{% else %}—{% endif %}</div>
 
       {% elif campo.tipo == 'fecha' %}
-        <div class="formato-readonly-value">{% firstof val "—" %}</div>
+        <div class="formato-readonly-value">{% if val is not None and val != '' %}{{ val }}{% else %}—{% endif %}</div>
 
       {% elif campo.tipo == 'select' %}
         <div class="formato-readonly-value">{{ val|etiqueta_opcion:campo.opciones }}</div>
@@ -95,17 +95,25 @@
       {% else %}
       {% if campo.tipo == 'texto' %}
         <input type="text" id="campo_{{ campo.clave }}" name="campo_{{ campo.clave }}"
-               class="form-input" value="{{ val|default:"" }}"
+               class="form-input" value="{% if val is not None %}{{ val }}{% endif %}"
                {% if campo.requerido %}required{% endif %}>
 
       {% elif campo.tipo == 'textarea' %}
         <textarea id="campo_{{ campo.clave }}" name="campo_{{ campo.clave }}"
                   class="form-input" rows="3"
-                  {% if campo.requerido %}required{% endif %}>{% firstof val "" %}</textarea>
+                  {% if campo.requerido %}required{% endif %}>{% if val is not None %}{{ val }}{% endif %}</textarea>
 
       {% elif campo.tipo == 'fecha' %}
         <input type="date" id="campo_{{ campo.clave }}" name="campo_{{ campo.clave }}"
                class="form-input" value="{{ val|default:"" }}"
+               {% if campo.requerido %}required{% endif %}>
+
+      {% elif campo.tipo == 'entero' or campo.tipo == 'numero' %}
+        <input type="number" id="campo_{{ campo.clave }}" name="campo_{{ campo.clave }}"
+               class="form-input"
+               step="{% if campo.tipo == 'entero' %}1{% else %}any{% endif %}"
+               {% if not campo.config_tabla.permitir_negativos %}min="0"{% endif %}
+               value="{% if val is not None and val != '' %}{{ val }}{% endif %}"
                {% if campo.requerido %}required{% endif %}>
 
       {% elif campo.tipo == 'select' %}
@@ -113,7 +121,7 @@
                 class="form-input form-select" {% if campo.requerido %}required{% endif %}>
           <option value="">Seleccione...</option>
           {% for opt in campo.opciones %}
-          <option value="{{ opt|opt_valor }}" {% if val == opt|opt_valor %}selected{% endif %}>{{ opt|opt_etiqueta }}</option>
+          <option value="{{ opt|opt_valor }}" {% if val is not None and val != '' and val|stringformat:"s" == opt|opt_valor|stringformat:"s" %}selected{% endif %}>{{ opt|opt_etiqueta }}</option>
           {% endfor %}
         </select>
 
@@ -176,10 +184,16 @@
     var columnas = {{ campo.config_tabla.columnas|to_json|safe }};
     if (!Array.isArray(columnas)) columnas = [];
     var storedData = {{ respuestas|get_item:campo.clave|to_json|safe }};
-    var maxFilas = {% if campo.config_tabla.max_filas %}{{ campo.config_tabla.max_filas }}{% else %}0{% endif %};
+    var filasFijas = {{ campo.config_tabla.filas_fijas|to_json|safe }};
+    var colFijaClave = {{ campo.config_tabla.columna_fija|to_json|safe }};
+    var esFijas = Array.isArray(filasFijas) && filasFijas.length > 0;
+    var maxFilas = {{ campo.config_tabla.max_filas|entero_seguro }};
     var addBtn = document.querySelector('.tabla-add-btn[data-campo="' + campo_clave + '"]');
+    if (esFijas && addBtn) {
+      addBtn.style.display = 'none';
+    }
     function syncAddButton() {
-      if (!addBtn || !maxFilas) return;
+      if (!addBtn || esFijas || !maxFilas) return;
       addBtn.disabled = tbody.children.length >= maxFilas;
     }
 
@@ -194,6 +208,20 @@
 
     function buildCellControl(col, data) {
       var tipo = String(col.tipo || '').trim().toLowerCase();
+      if (col.solo_lectura) {
+        var wrap = document.createElement('span');
+        var valFijo = (data && data[col.clave] !== undefined && data[col.clave] !== null) ? String(data[col.clave]) : '';
+        var lbl = document.createElement('span');
+        lbl.textContent = valFijo;
+        lbl.style.fontWeight = '600';
+        var hid = document.createElement('input');
+        hid.type = 'hidden';
+        hid.dataset.col = col.clave;
+        hid.value = valFijo;
+        wrap.appendChild(lbl);
+        wrap.appendChild(hid);
+        return wrap;
+      }
       var ctrl;
       if (tipo === 'si_no') {
         ctrl = document.createElement('select');
@@ -237,12 +265,12 @@
         ctrl = document.createElement('input');
         ctrl.type = 'number';
         ctrl.step = '1';
-        ctrl.min = '0';
+        if (!col.permitir_negativos) ctrl.min = '0';
       } else if (tipo === 'numero') {
         ctrl = document.createElement('input');
         ctrl.type = 'number';
         ctrl.step = 'any';
-        ctrl.min = '0';
+        if (!col.permitir_negativos) ctrl.min = '0';
       } else {
         ctrl = document.createElement('input');
         ctrl.type = 'text';
@@ -282,16 +310,18 @@
         tr.appendChild(td);
       });
       var rmTd = document.createElement('td');
-      var rmBtn = document.createElement('button');
-      rmBtn.type = 'button';
-      rmBtn.className = 'btn-remove-row';
-      rmBtn.innerHTML = '&times;';
-      rmBtn.addEventListener('click', function() {
-        tr.remove();
-        renumberRows(campo_clave);
-        syncAddButton();
-      });
-      rmTd.appendChild(rmBtn);
+      if (!esFijas) {
+        var rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'btn-remove-row';
+        rmBtn.innerHTML = '&times;';
+        rmBtn.addEventListener('click', function() {
+          tr.remove();
+          renumberRows(campo_clave);
+          syncAddButton();
+        });
+        rmTd.appendChild(rmBtn);
+      }
       tr.appendChild(rmTd);
       tbody.appendChild(tr);
       renumberRows(campo_clave);
@@ -300,11 +330,19 @@
 
     window.addTablaRow = window.addTablaRow || {};
     window.addTablaRow[campo_clave] = function() {
+      if (esFijas) return;
       if (maxFilas && tbody.children.length >= maxFilas) return;
       buildRow(null);
     };
 
-    if (Array.isArray(storedData) && storedData.length > 0) {
+    if (esFijas) {
+      var baseArr = Array.isArray(storedData) ? storedData : [];
+      filasFijas.forEach(function(etq, idx) {
+        var rowData = (baseArr[idx] && typeof baseArr[idx] === 'object') ? Object.assign({}, baseArr[idx]) : {};
+        if (colFijaClave) rowData[colFijaClave] = etq;
+        buildRow(rowData);
+      });
+    } else if (Array.isArray(storedData) && storedData.length > 0) {
       storedData.forEach(function(row) { buildRow(row); });
     } else {
       buildRow(null);
@@ -321,7 +359,7 @@
           row.querySelectorAll('[data-col]').forEach(function(inp) {
             obj[inp.dataset.col] = inp.value;
           });
-          var hasValues = Object.values(obj).some(function(v) { return String(v).trim(); });
+          var hasValues = esFijas || Object.values(obj).some(function(v) { return String(v).trim(); });
           if (hasValues) result.push(obj);
         });
         var hidden = document.querySelector('.tabla-json[data-campo="' + campo_clave + '"]');

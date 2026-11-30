@@ -35,6 +35,10 @@ NS = {
 #:   finales al exportar PDF (p. ej. ``FS-FOR-028`` con 3.196 filas).
 #: * ``pdf_fit_height``: número de páginas de alto para ``fitToHeight`` en PDF
 #:   (``0`` = automático; ``2`` evita páginas en blanco en ``FS-FOR-004``/``SNd-FOR-005``).
+#: * ``hoja_datos``: nombre de la pestaña a editar/imprimir cuando no es la 1.ª.
+#: * ``pdf_area_fija``: rango fijo (p. ej. ``'A1:H32'``) para ocultar tablas
+#:   auxiliares laterales o boletas duplicadas al generar PDF.
+#: * ``limpiar_celdas``: lista de celdas/rangos a vaciar antes de escribir.
 AJUSTES_FORMATO = {
     'SGC-FOR-017': {
         'rotulo_en_celda': True,
@@ -160,12 +164,15 @@ def _get_existing_style(sheet_xml, ref):
 
 
 def _get_existing_label(sheet_xml, ref, shared_strings):
-    """Get the existing text content of a cell (resolving shared strings)."""
-    for c in sheet_xml.iter(f'{{{NS["s"]}}}c'):
+    """Get the existing text content of a cell (ignoring formula cells)."""
+    ns_s = NS['s']
+    for c in sheet_xml.iter(f'{{{ns_s}}}c'):
         if c.get('r') == ref:
+            if c.find(f'{{{ns_s}}}f') is not None:
+                return ''
             t = c.get('t')
             if t == 's':
-                v = c.find(f'{{{NS["s"]}}}v')
+                v = c.find(f'{{{ns_s}}}v')
                 if v is not None and v.text:
                     try:
                         idx = int(v.text)
@@ -174,18 +181,138 @@ def _get_existing_label(sheet_xml, ref, shared_strings):
                     if 0 <= idx < len(shared_strings):
                         return shared_strings[idx]
             elif t == 'inlineStr':
-                is_el = c.find(f'{{{NS["s"]}}}is')
+                is_el = c.find(f'{{{ns_s}}}is')
                 if is_el is not None:
                     partes = [
-                        t_el.text for t_el in is_el.iter(f'{{{NS["s"]}}}t') if t_el.text
+                        t_el.text for t_el in is_el.iter(f'{{{ns_s}}}t') if t_el.text
                     ]
                     if partes:
                         return ''.join(partes)
             else:
-                v = c.find(f'{{{NS["s"]}}}v')
+                v = c.find(f'{{{ns_s}}}v')
                 if v is not None and v.text:
                     return v.text
     return ''
+
+
+def _normalizar_ruta_zip(base_dir, target):
+    """Normaliza ``Target`` relativo de un ``.rels`` a ruta dentro del ZIP."""
+    target = (target or '').strip().lstrip('/')
+    if not target:
+        return None
+    if target.startswith('xl/'):
+        return target
+    partes = [p for p in (base_dir.rstrip('/') + '/' + target).split('/') if p and p != '.']
+    res = []
+    for p in partes:
+        if p == '..':
+            if res:
+                res.pop()
+        else:
+            res.append(p)
+    return '/'.join(res)
+
+
+def _drawing_en_otra_hoja(zf, nombres_zip, sheet_path):
+    """True si alguna otra hoja referencia ``xl/drawings/drawing1.xml``."""
+    excl = f"xl/worksheets/_rels/{sheet_path.rpartition('/')[2]}.rels"
+    for nombre in nombres_zip:
+        if (
+            nombre.startswith('xl/worksheets/_rels/')
+            and nombre.endswith('.rels')
+            and nombre != excl
+        ):
+            try:
+                rels = etree.fromstring(zf.read(nombre))
+            except Exception:
+                continue
+            for rel in rels:
+                if (rel.get('Type') or '').endswith('/drawing'):
+                    cand = _normalizar_ruta_zip('xl/worksheets', rel.get('Target'))
+                    if cand == 'xl/drawings/drawing1.xml':
+                        return True
+    return False
+
+
+def _resolver_hoja_datos(zf, formato):
+    """Resuelve ruta XML, índice 0-based y drawing de la hoja objetivo."""
+    ns_s = NS['s']
+    hoja_objetivo = str(_ajuste_valor(formato, 'hoja_datos') or '').strip()
+    nombres_zip = set(zf.namelist())
+    sheet_path = 'xl/worksheets/sheet1.xml'
+    hoja_idx = 0
+    drawing_path = (
+        'xl/drawings/drawing1.xml'
+        if 'xl/drawings/drawing1.xml' in nombres_zip
+        and not _drawing_en_otra_hoja(zf, nombres_zip, sheet_path)
+        else None
+    )
+
+    try:
+        wb = etree.fromstring(zf.read('xl/workbook.xml'))
+        rels = etree.fromstring(zf.read('xl/_rels/workbook.xml.rels'))
+    except KeyError:
+        return sheet_path, hoja_idx, drawing_path
+
+    rel_map = {
+        rel.get('Id'): rel.get('Target')
+        for rel in rels
+        if rel.get('Id') and rel.get('Target')
+    }
+    sheets = wb.findall(f'{{{ns_s}}}sheets/{{{ns_s}}}sheet')
+    if not sheets:
+        return sheet_path, hoja_idx, drawing_path
+
+    elegida_idx = 0
+    if hoja_objetivo:
+        obj_low = hoja_objetivo.lower()
+        exact = None
+        ci_match = None
+        for idx, sh in enumerate(sheets):
+            nombre = sh.get('name') or ''
+            if nombre == hoja_objetivo:
+                exact = idx
+                break
+            if ci_match is None and nombre.strip().lower() == obj_low:
+                ci_match = idx
+        if exact is not None:
+            elegida_idx = exact
+        elif ci_match is not None:
+            elegida_idx = ci_match
+        else:
+            raise ValueError(
+                f'La hoja configurada "{hoja_objetivo}" no existe en la plantilla de {getattr(formato, "codigo", "?")}'
+            )
+
+    sh_el = sheets[elegida_idx]
+    rid = sh_el.get(
+        '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id',
+    )
+    target = rel_map.get(rid)
+    resolved = _normalizar_ruta_zip('xl', target) if target else None
+    if resolved and resolved in nombres_zip:
+        sheet_path = resolved
+        hoja_idx = elegida_idx
+    elif hoja_objetivo:
+        raise ValueError(
+            f'La relación XML de la hoja "{hoja_objetivo}" no apunta a un archivo válido en {getattr(formato, "codigo", "?")}'
+        )
+
+    ws_dir, _, ws_file = sheet_path.rpartition('/')
+    rels_sheet = f'{ws_dir}/_rels/{ws_file}.rels'
+    if rels_sheet in nombres_zip:
+        drawing_path = None
+        ws_rels = etree.fromstring(zf.read(rels_sheet))
+        for rel in ws_rels:
+            if (rel.get('Type') or '').endswith('/drawing'):
+                cand = _normalizar_ruta_zip(ws_dir, rel.get('Target'))
+                if cand and cand in nombres_zip:
+                    drawing_path = cand
+                    break
+    elif hoja_idx != 0 or _drawing_en_otra_hoja(zf, nombres_zip, sheet_path):
+        drawing_path = None
+
+    return sheet_path, hoja_idx, drawing_path
 
 
 def exportar_xlsx(solicitud):
@@ -242,10 +369,11 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
             estilos = _EstilosXlsx(zf_in)
             anexos = []
             estado = {}
+            hoja_path, hoja_idx, drawing_path = _resolver_hoja_datos(zf_in, formato)
 
             try:
                 sheet1 = _patch_sheet1(
-                    zf_in.read('xl/worksheets/sheet1.xml'),
+                    zf_in.read(hoja_path),
                     formato, respuestas, shared_strings,
                     estilos=estilos, anexos=anexos, estado=estado,
                 )
@@ -261,7 +389,9 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
             rango_impresion = None
             if para_pdf and sheet1 and not _ajuste(formato, 'pdf_sin_ajuste'):
                 raiz = etree.fromstring(sheet1)
-                rango_impresion = _preparar_pdf_hoja(raiz, zf_in, formato=formato)
+                rango_impresion = _preparar_pdf_hoja(
+                    raiz, zf_in, formato=formato, drawing_path=drawing_path,
+                )
                 sheet1 = _serializar(raiz)
 
             if (estado.get('recalcular') or anexos or para_pdf):
@@ -272,7 +402,7 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
                 if estado.get('recalcular') or anexos:
                     _marcar_recalculo(wb)
                 if para_pdf:
-                    _preparar_pdf_workbook(wb, rango_impresion)
+                    _preparar_pdf_workbook(wb, rango_impresion, hoja_idx=hoja_idx)
                 reemplazos['xl/workbook.xml'] = etree.tostring(
                     wb, xml_declaration=True, encoding='UTF-8',
                     standalone=True,
@@ -283,10 +413,10 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
                     continue
                 data = zf_in.read(item.filename)
 
-                if item.filename == 'xl/worksheets/sheet1.xml' and sheet1:
+                if item.filename == hoja_path and sheet1:
                     data = sheet1
 
-                elif item.filename == 'xl/drawings/drawing1.xml':
+                elif drawing_path and item.filename == drawing_path:
                     data = _patch_drawing1(data, formato, respuestas)
 
                 elif item.filename == 'xl/styles.xml':
@@ -303,6 +433,177 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
         return buf.getvalue()
 
 
+def _opcion_valor_numerico(campo, valor):
+    """Si la opción elegida define ``valor_numerico`` (p. ej. 0, 1, 2), lo retorna."""
+    if valor in (None, '') or not campo.opciones:
+        return None
+    texto = str(valor).strip().lower()
+    for opt in campo.opciones:
+        if not isinstance(opt, dict):
+            continue
+        opt_val = opt.get('valor') if ('valor' in opt and opt.get('valor') is not None) else opt.get('etiqueta', opt.get('label', ''))
+        if str(opt_val).strip().lower() == texto:
+            if opt.get('valor_numerico') is not None:
+                return opt.get('valor_numerico')
+            return None
+    return None
+
+
+def _limpiar_rango_o_celda(root, item):
+    """Limpia una celda (``'D10'``) o rango (``'H12:H16'``) preservando fórmulas."""
+    item = str(item or '').strip().upper()
+    if not item:
+        return
+    if ':' in item:
+        datos = _parse_rango(item)
+        if not datos:
+            return
+        c1, r1, c2, r2 = datos
+        for r in range(r1, r2 + 1):
+            for c in range(c1, c2 + 1):
+                _limpiar_celda(root, f'{_col_letter(c)}{r}', preservar_formula=True)
+    else:
+        _limpiar_celda(root, item, preservar_formula=True)
+
+
+def _limpiar_caches_formulas(root, excluir=None):
+    """Elimina caché ``<v>`` y ``t`` en celdas con fórmula, sin tocar ``<f>``."""
+    ns = NS['s']
+    excluir = excluir or set()
+    for c in root.iter(f'{{{ns}}}c'):
+        if c.get('r') in excluir:
+            continue
+        if c.find(f'{{{ns}}}f') is None:
+            continue
+        for v in list(c.findall(f'{{{ns}}}v')):
+            c.remove(v)
+        if c.get('t') in ('str', 'e', 'b'):
+            c.attrib.pop('t', None)
+
+
+def _aplicar_bloque_tabla(root, config, filas, *, estilos, anchos, fecha_dma, estado):
+    """Escribe un bloque tabular en ``root`` aplicando estilos, merges y limpieza."""
+    fila_inicio = config.get('fila_inicio', 36)
+    max_filas = (
+        config.get('max_filas')
+        or len(config.get('filas_fijas') or [])
+        or 6
+    )
+    columnas = config.get('columnas', [])
+
+    fila_estilo = config.get('estilo_fila')
+    if fila_estilo:
+        cols_estilo = _columnas_estilos_fila(root, fila_estilo, config)
+        forzar_estilo = bool(config.get('estilo_fila_forzar'))
+        existentes_estilo = {
+            c.get('r'): c for c in root.iter(f'{{{NS["s"]}}}c')
+        }
+        for i in range(max_filas):
+            _copiar_estilos_fila(
+                root, fila_estilo, fila_inicio + i,
+                columnas=cols_estilo, forzar=forzar_estilo,
+                existentes=existentes_estilo,
+            )
+
+    for i in range(max_filas):
+        row_num = fila_inicio + i
+        for col_def in columnas:
+            _agregar_merge_columna(root, col_def, row_num)
+
+    if config.get('limpiar_filas'):
+        for i in range(0, max_filas):
+            row_num = fila_inicio + i
+            for col_def in columnas:
+                if col_def.get('solo_lectura') or col_def.get('preservar'):
+                    continue
+                preservar_f = bool(col_def.get('preservar_formula'))
+                for ref in _refs_columna(col_def, row_num):
+                    _limpiar_celda(root, ref, preservar_formula=preservar_f)
+
+    for i, fila_data in enumerate(filas[:max_filas]):
+        if not isinstance(fila_data, dict):
+            continue
+        row_num = fila_inicio + i
+        lineas_max = 1
+        for col_def in columnas:
+            if col_def.get('solo_lectura') or col_def.get('preservar'):
+                continue
+            cell_val = fila_data.get(col_def.get('clave', ''), '')
+            if cell_val in (None, ''):
+                continue
+            _escribir_columna_tabla(
+                root, col_def, row_num, cell_val,
+                estilos=estilos, anchos=anchos, fecha_dma=fecha_dma,
+            )
+            if col_def.get('wrap'):
+                lineas_max = max(
+                    lineas_max,
+                    _lineas_envueltas(
+                        cell_val, _ancho_columna_span(anchos, col_def),
+                    ),
+                )
+        if lineas_max > 1:
+            _set_row_height_max(
+                root, row_num, lineas_max * 15 + 2,
+            )
+
+    if config.get('totales'):
+        actualizadas = _actualizar_totales(root, config, filas[:max_filas])
+        estado.setdefault('formulas_actualizadas', set()).update(actualizadas)
+        estado['recalcular'] = True
+
+
+def _escribir_matriz_puntos(root, matriz_cfg, filas):
+    """Limpia la cuadrícula ``día × banda`` y marca con ``•`` los pares válidos."""
+    col_ini_idx = _col_to_idx(str(matriz_cfg.get('col_inicio') or 'B').strip())
+    try:
+        dias_max = max(1, int(matriz_cfg.get('dias_max', 31)))
+    except (TypeError, ValueError):
+        dias_max = 31
+    mapa_filas = matriz_cfg.get('mapa_filas') or {}
+    clave_dia = matriz_cfg.get('clave_dia', 'dia')
+    clave_banda = matriz_cfg.get('clave_banda', 'banda')
+    marca = str(matriz_cfg.get('marca') or '•')
+
+    filas_unicas = []
+    for v in mapa_filas.values():
+        try:
+            r_int = int(v)
+        except (TypeError, ValueError):
+            continue
+        if r_int > 0:
+            filas_unicas.append(r_int)
+    for row_num in sorted(set(filas_unicas)):
+        for d in range(dias_max):
+            _limpiar_celda(
+                root, f'{_col_letter(col_ini_idx + d)}{row_num}',
+                preservar_formula=True,
+            )
+
+    mapa_int = {}
+    for k, v in mapa_filas.items():
+        try:
+            mapa_int[str(k).strip().lower()] = int(v)
+        except (TypeError, ValueError):
+            continue
+
+    for fila_data in (filas or []):
+        if not isinstance(fila_data, dict):
+            continue
+        dia_num = _numero(fila_data.get(clave_dia))
+        if dia_num is None or not isinstance(dia_num, int) or not (1 <= dia_num <= dias_max):
+            continue
+        raw_banda = fila_data.get(clave_banda)
+        banda = '' if raw_banda is None else str(raw_banda).strip()
+        row_num = mapa_int.get(banda.lower())
+        if not row_num:
+            continue
+        ref = f'{_col_letter(col_ini_idx + dia_num - 1)}{row_num}'
+        style = _get_existing_style(root, ref)
+        cell = _build_inline_cell(ref, marca, style)
+        _replace_or_add_cell(root, cell, ref)
+
+
 def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                   estilos=None, anexos=None, estado=None):
     """Patch sheet1.xml: celdas, tablas y bloques de texto multilínea.
@@ -315,6 +616,9 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
     estilos = estilos or _EstilosXlsx(None)
     anexos = anexos if anexos is not None else []
     estado = estado if estado is not None else {}
+
+    for item in (_ajuste_valor(formato, 'limpiar_celdas') or []):
+        _limpiar_rango_o_celda(root, item)
 
     fecha_dma = _ajuste(formato, 'fecha_dma')
     rotulo_en_celda = _ajuste(formato, 'rotulo_en_celda')
@@ -340,9 +644,26 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                 _replace_or_add_cell(root, cell, ref)
                 continue
 
+        if campo.tipo in ('entero', 'numero') and campo.celda_excel:
+            numero = _numero(valor)
+            if numero is not None:
+                ref = campo.celda_excel.strip().split(':')[0]
+                style = _get_existing_style(root, ref)
+                cell = _build_number_cell(ref, numero, style)
+                _replace_or_add_cell(root, cell, ref)
+            continue
+
         if campo.tipo in ('texto', 'fecha', 'select') and campo.celda_excel:
             ref = campo.celda_excel.strip().split(':')[0]
             style = _get_existing_style(root, ref)
+            if campo.tipo == 'select':
+                val_num = _opcion_valor_numerico(campo, valor)
+                if val_num is not None:
+                    num = _numero(val_num)
+                    if num is not None:
+                        cell = _build_number_cell(ref, num, style)
+                        _replace_or_add_cell(root, cell, ref)
+                        continue
             es_multifila = _en_merge_multifila(ref, merges_hoja)
             if es_multifila or rotulo_en_celda:
                 style = estilos.con_wrap(style)
@@ -409,81 +730,33 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
 
         elif campo.tipo == 'tabla':
             config = campo.config_tabla or {}
-            fila_inicio = config.get('fila_inicio', 36)
-            #: Tope de filas de la tabla en la plantilla (p. ej. 33 en el
-            #: FOR-002 o 6 en las causas del FOR-010). El servidor ya rechaza
-            #: más filas; aquí el tope evita desbordar la plantilla.
-            max_filas = config.get('max_filas', 6)
-            columnas = config.get('columnas', [])
             filas = list(valor) if isinstance(valor, list) else []
-
-            # Estilo de fila de referencia (SGC-FOR-017, FS-FOR-005): se
-            # replica ANTES de limpiar para conservar bordes/formato.
-            fila_estilo = config.get('estilo_fila')
-            if fila_estilo:
-                cols_estilo = _columnas_estilos_fila(root, fila_estilo, config)
-                forzar_estilo = bool(config.get('estilo_fila_forzar'))
-                existentes_estilo = {
-                    c.get('r'): c for c in root.iter(f'{{{NS["s"]}}}c')
-                }
-                for i in range(max_filas):
-                    _copiar_estilos_fila(
-                        root, fila_estilo, fila_inicio + i,
-                        columnas=cols_estilo, forzar=forzar_estilo,
-                        existentes=existentes_estilo,
-                    )
-
-            # Merges declarados por columna (p. ej. C:E de la matriz): se
-            # crean para TODAS las filas de la tabla (datos y sobrantes) para
-            # que la caja quede uniforme. _agregar_merge ignora solapes y
-            # rangos ya cubiertos por la plantilla.
-            for i in range(max_filas):
-                row_num = fila_inicio + i
-                for col_def in columnas:
-                    _agregar_merge_columna(root, col_def, row_num)
-
-            # Limpieza de filas (CA-4): la plantilla puede traer datos de
-            # ejemplo (p. ej. las 6 causas del FOR-010) que no deben
-            # sobrevivir. Se limpian TODAS las filas antes de escribir para
-            # que una fila del usuario con una columna vacía no conserve el
-            # dato de ejemplo de esa celda.
-            if config.get('limpiar_filas'):
-                for i in range(0, max_filas):
-                    row_num = fila_inicio + i
-                    for col_def in columnas:
-                        for ref in _refs_columna(col_def, row_num):
-                            _limpiar_celda(root, ref)
-
             anchos = _anchos_columnas(root)
-            for i, fila_data in enumerate(filas[:max_filas]):
-                row_num = fila_inicio + i
-                lineas_max = 1
-                for col_def in columnas:
-                    cell_val = fila_data.get(col_def.get('clave', ''), '')
-                    if cell_val in (None, ''):
-                        continue
-                    _escribir_columna_tabla(
-                        root, col_def, row_num, cell_val,
-                        estilos=estilos, anchos=anchos, fecha_dma=fecha_dma,
-                    )
-                    if col_def.get('wrap'):
-                        lineas_max = max(
-                            lineas_max,
-                            _lineas_envueltas(
-                                cell_val, _ancho_columna_span(anchos, col_def),
-                            ),
-                        )
-                # Solo se sube la altura (nunca se aplasta la de la
-                # plantilla, p. ej. 121.5/63.75 de las filas 24/25) y solo
-                # si el texto envuelto ocupa más de una línea.
-                if lineas_max > 1:
-                    _set_row_height_max(
-                        root, row_num, lineas_max * 15 + 2,
-                    )
 
-            if config.get('totales'):
-                _actualizar_totales(root, config, filas[:max_filas])
-                estado['recalcular'] = True
+            if config.get('matriz_puntos'):
+                _escribir_matriz_puntos(root, config['matriz_puntos'], filas)
+            elif config.get('bloques_columnas'):
+                offset = 0
+                for bloque in config['bloques_columnas']:
+                    try:
+                        cap = int(bloque.get('max_filas') or 0)
+                    except (TypeError, ValueError):
+                        cap = 0
+                    sub = filas[offset:offset + cap] if cap > 0 else []
+                    _aplicar_bloque_tabla(
+                        root, bloque, sub,
+                        estilos=estilos, anchos=anchos, fecha_dma=fecha_dma, estado=estado,
+                    )
+                    offset += max(0, cap)
+            else:
+                _aplicar_bloque_tabla(
+                    root, config, filas,
+                    estilos=estilos, anchos=anchos, fecha_dma=fecha_dma, estado=estado,
+                )
+
+    if root.find(f'.//{{{NS["s"]}}}f') is not None:
+        estado['recalcular'] = True
+        _limpiar_caches_formulas(root, excluir=estado.get('formulas_actualizadas'))
 
     return etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True)
 
@@ -581,7 +854,7 @@ def _marca_de_opcion(campo, valor):
     opciones sin ``celda_marca`` no se ven afectadas: los formatos existentes
     (FOR-005) que solo declaran ``celda``/``shape`` siguen igual.
     """
-    if not valor or not campo.opciones:
+    if valor in (None, '', []) or not campo.opciones:
         return None
     texto = str(valor).strip().lower()
     for opt in campo.opciones:
@@ -1034,9 +1307,17 @@ def _refs_columna(col_def, row_num):
     return [f'{col}{row_num}'] if col else []
 
 
-def _limpiar_celda(root, ref):
+def _limpiar_celda(root, ref, preservar_formula=False):
     """Deja la celda vacía conservando su estilo (bordes/fuente)."""
     ns = NS['s']
+    if preservar_formula:
+        for existing in root.iter(f'{{{ns}}}c'):
+            if existing.get('r') == ref and existing.find(f'{{{ns}}}f') is not None:
+                for v in list(existing.findall(f'{{{ns}}}v')):
+                    existing.remove(v)
+                if existing.get('t') in ('str', 'e', 'b'):
+                    existing.attrib.pop('t', None)
+                return
     style = _get_existing_style(root, ref)
     cell = etree.Element(f'{{{ns}}}c')
     cell.set('r', ref)
@@ -1057,16 +1338,20 @@ def _build_number_cell(ref, numero, style='0'):
 
 
 def _numero(valor):
-    """Convierte a ``int``/``float``; ``None`` si no es un número válido."""
+    """Convierte a ``int``/``float`` finito; ``None`` si no es un número válido."""
     if isinstance(valor, bool):
         return None
     if isinstance(valor, int):
         return valor
     if isinstance(valor, float):
-        return valor
+        if not math.isfinite(valor):
+            return None
+        return int(valor) if valor.is_integer() else valor
     try:
         numero = float(str(valor).strip().replace(',', '.'))
     except (TypeError, ValueError):
+        return None
+    if not math.isfinite(numero):
         return None
     return int(numero) if numero.is_integer() else numero
 
@@ -1094,20 +1379,20 @@ def _actualizar_cache_formula(root, ref, valor):
 
 
 def _actualizar_totales(root, config, filas):
-    """Recalcula totales/porcentajes de una tabla con columna de fórmula."""
+    """Recalcula totales/porcentajes de una tabla y retorna las celdas actualizadas."""
     totales = config.get('totales') or {}
     fila_total = totales.get('fila')
     col_valor = (totales.get('columna_valor') or '').strip()
     col_pct = (totales.get('columna_porcentaje') or '').strip()
     if not fila_total or not col_valor:
-        return
+        return set()
     clave_valor = None
     for col in (config.get('columnas') or []):
         if (col.get('celda') or '').strip() == col_valor:
             clave_valor = col.get('clave')
             break
     if not clave_valor:
-        return
+        return set()
 
     max_filas = int(
         config.get('max_filas')
@@ -1121,7 +1406,10 @@ def _actualizar_totales(root, config, filas):
     # con caché de los datos de ejemplo y quedarían porcentajes viejos.
     incidencias.extend([None] * (max_filas - len(incidencias)))
     total = sum(v for v in incidencias if isinstance(v, (int, float)))
-    _actualizar_cache_formula(root, f'{col_valor}{fila_total}', total)
+    actualizadas = set()
+    ref_tot = f'{col_valor}{fila_total}'
+    _actualizar_cache_formula(root, ref_tot, total)
+    actualizadas.add(ref_tot)
 
     fila_ini = config.get('fila_inicio', 0)
     if col_pct:
@@ -1133,9 +1421,13 @@ def _actualizar_totales(root, config, filas):
                 )
             else:
                 _actualizar_cache_formula(root, ref, '')
+            actualizadas.add(ref)
+        ref_pct_tot = f'{col_pct}{fila_total}'
         _actualizar_cache_formula(
-            root, f'{col_pct}{fila_total}', 1 if total else 0,
+            root, ref_pct_tot, 1 if total else 0,
         )
+        actualizadas.add(ref_pct_tot)
+    return actualizadas
 
 
 class _EstilosXlsx:
@@ -1405,8 +1697,8 @@ def _quitar_vinculos_externos(zf):
     return reemplazos
 
 
-def _rango_impresion(root, zf):
-    """Área de impresión que cubre las celdas y los dibujos/gráficos."""
+def _rango_impresion(root, zf, drawing_path='xl/drawings/drawing1.xml'):
+    """Área de impresión que cubre las celdas y los dibujos/gráficos de la hoja."""
     max_col = 0
     max_row = 0
     ns = NS['s']
@@ -1421,10 +1713,12 @@ def _rango_impresion(root, zf):
         if simple:
             max_col = _col_to_idx(simple[0])
             max_row = simple[1]
-    try:
-        dibujo = etree.fromstring(zf.read('xl/drawings/drawing1.xml'))
-    except KeyError:
-        dibujo = None
+    dibujo = None
+    if drawing_path:
+        try:
+            dibujo = etree.fromstring(zf.read(drawing_path))
+        except KeyError:
+            dibujo = None
     if dibujo is not None:
         xdr = NS['xdr']
         for etiqueta in ('from', 'to'):
@@ -1543,22 +1837,33 @@ def _podar_hoja_para_pdf(root, col_fin_idx, fila_fin):
     return fila_fin
 
 
-def _preparar_pdf_hoja(root, zf, formato=None):
+def _preparar_pdf_hoja(root, zf, formato=None, drawing_path='xl/drawings/drawing1.xml'):
     """Prepara la hoja del formulario para el PDF (una página de ancho)."""
     ns = NS['s']
-    datos = _parse_rango(_rango_impresion(root, zf))
-    if not datos:
-        return None
-    _, _, col_fin, fila_fin = datos
+    area_fija = _ajuste_valor(formato, 'pdf_area_fija')
+    if area_fija:
+        datos = _parse_rango(area_fija)
+        if not datos:
+            return None
+        col_ini, fila_ini, col_fin, fila_fin = datos
+        rango = (
+            f'${_col_letter(col_ini)}${fila_ini}:'
+            f'${_col_letter(col_fin)}${fila_fin}'
+        )
+    else:
+        datos = _parse_rango(_rango_impresion(root, zf, drawing_path=drawing_path))
+        if not datos:
+            return None
+        _, _, col_fin, fila_fin = datos
 
-    if _ajuste(formato, 'pdf_rango_dinamico'):
-        fila_min = int(_ajuste_valor(formato, 'pdf_fila_min', 20) or 20)
-        ultima = _ultima_fila_con_contenido(root)
-        max_disponible = max(fila_fin, ultima)
-        objetivo = min(max_disponible, max(ultima + 2, fila_min))
-        fila_fin = _podar_hoja_para_pdf(root, col_fin, objetivo)
+        if _ajuste(formato, 'pdf_rango_dinamico'):
+            fila_min = int(_ajuste_valor(formato, 'pdf_fila_min', 20) or 20)
+            ultima = _ultima_fila_con_contenido(root)
+            max_disponible = max(fila_fin, ultima)
+            objetivo = min(max_disponible, max(ultima + 2, fila_min))
+            fila_fin = _podar_hoja_para_pdf(root, col_fin, objetivo)
 
-    rango = f'$A$1:${_col_letter(col_fin)}${fila_fin}'
+        rango = f'$A$1:${_col_letter(col_fin)}${fila_fin}'
 
     sheet_pr = root.find(f'{{{ns}}}sheetPr')
     if sheet_pr is None:
@@ -1579,37 +1884,47 @@ def _preparar_pdf_hoja(root, zf, formato=None):
     return rango
 
 
-def _preparar_pdf_workbook(wb, rango_impresion):
+def _preparar_pdf_workbook(wb, rango_impresion, hoja_idx=0):
     """Oculta las hojas auxiliares y fija el área de impresión del formulario."""
     ns = NS['s']
     hojas = wb.find(f'{{{ns}}}sheets')
     if hojas is None:
         return
-    primera = None
-    for hoja in hojas:
-        if primera is None:
-            primera = hoja
+    lista_hojas = list(hojas)
+    if not lista_hojas or hoja_idx < 0 or hoja_idx >= len(lista_hojas):
+        return
+    objetivo = None
+    for idx, hoja in enumerate(lista_hojas):
+        if idx == hoja_idx:
+            objetivo = hoja
+            hoja.attrib.pop('state', None)
         elif (hoja.get('name') or '').endswith('(Anexo)'):
             # El anexo también se imprime: es donde va el texto que no cupo.
             hoja.attrib.pop('state', None)
         else:
             hoja.set('state', 'hidden')
-    if primera is None or not rango_impresion:
+
+    vistas = wb.find(f'{{{ns}}}bookViews')
+    if vistas is not None:
+        for vista in vistas.findall(f'{{{ns}}}workbookView'):
+            vista.set('activeTab', str(hoja_idx))
+
+    if objetivo is None or not rango_impresion:
         return
-    nombre = (primera.get('name') or '').replace("'", "''")
+    nombre = (objetivo.get('name') or '').replace("'", "''")
 
     definidos = wb.find(f'{{{ns}}}definedNames')
     if definidos is None:
         definidos = etree.Element(f'{{{ns}}}definedNames')
         indice = list(wb).index(hojas) + 1
         wb.insert(indice, definidos)
+    idx_str = str(hoja_idx)
     for viejo in list(definidos):
-        if (viejo.get('name') == '_xlnm.Print_Area'
-                and viejo.get('localSheetId') == '0'):
+        if viejo.get('name') == '_xlnm.Print_Area' and viejo.get('localSheetId') == idx_str:
             definidos.remove(viejo)
     area = etree.SubElement(definidos, f'{{{ns}}}definedName')
     area.set('name', '_xlnm.Print_Area')
-    area.set('localSheetId', '0')
+    area.set('localSheetId', idx_str)
     area.text = f"'{nombre}'!{rango_impresion}"
 
 
@@ -1636,7 +1951,7 @@ def _patch_drawing1(drawing_data, formato, respuestas):
 
     for campo in campos:
         valor = respuestas.get(campo.clave)
-        if not valor or not campo.opciones:
+        if valor in (None, '', []) or not campo.opciones:
             continue
 
         if campo.tipo == 'checkbox_grupo':

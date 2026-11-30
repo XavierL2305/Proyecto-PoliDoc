@@ -1146,3 +1146,339 @@ class Lote3DigitalizacionYRoundTripTest(_BaseConRealMixin, _BaseFase4Test):
             if pdf4:
                 self.assertEqual(len(pypdf.PdfReader(BytesIO(pdf4)).pages), 2)
 
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class Lote4AMotorYValidacionTest(_BaseFase4Test):
+    """Pruebas de las extensiones Lote 4A sobre modelos, validación, export y UI."""
+
+    def test_escalares_numericos_cero_y_select_valor_numerico(self):
+        def build(ws):
+            ws.title = 'Datos'
+            ws['B8'] = 99
+            ws['C8'] = 99.5
+            ws['H12'] = ''
+            ws['H17'] = '=SUM(H12:H13)'
+
+        fmt = self._crear_formato_con_xlsx('FS-FOR-940', build, modo='hibrido')
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='conteo', etiqueta='Conteo', tipo='entero',
+            requerido=True, orden=1, celda_excel='B8',
+        )
+        CampoFormato.objects.create(
+            seccion=sec, clave='peso', etiqueta='Peso', tipo='numero',
+            requerido=True, orden=2, celda_excel='C8',
+        )
+        CampoFormato.objects.create(
+            seccion=sec, clave='puntaje', etiqueta='Puntaje', tipo='select',
+            requerido=True, orden=3, celda_excel='H12',
+            opciones=[
+                {'valor': '2', 'etiqueta': '2 (Cumple)', 'valor_numerico': 2},
+                {'valor': '0', 'etiqueta': '0 (No cumple)', 'valor_numerico': 0},
+                {'valor': '-', 'etiqueta': '- (No aplica)'},
+            ],
+        )
+
+        qd = QueryDict('', mutable=True)
+        qd.update({'campo_conteo': '0', 'campo_peso': '0', 'campo_puntaje': '0'})
+        resp, errores = validar_respuestas(fmt, qd)
+        self.assertEqual(errores, [])
+        self.assertEqual(resp['conteo'], 0)
+        self.assertEqual(resp['peso'], 0)
+        self.assertEqual(resp['puntaje'], '0')
+        self.assertEqual(validar_respuestas_guardadas(fmt, resp), [])
+
+        # Verifica render de 0 en creación, edición y solo lectura
+        client = Client()
+        client.force_login(self.user_fs)
+        post_resp = client.post(reverse('documentos:registro_crear'), {
+            'formato': fmt.id,
+            'via_registro': 'web',
+            'titulo': 'Reg 0',
+            'fecha': '2026-11-30',
+            'campo_conteo': '0',
+            'campo_peso': '0',
+            'campo_puntaje': '0',
+        })
+        self.assertEqual(post_resp.status_code, 302)
+        reg = RegistroFormato.objects.get(formato=fmt)
+        det = client.get(reverse('documentos:registro_detalle', args=[reg.uuid]))
+        self.assertContains(det, '0 (No cumple)')
+        self.assertNotContains(det, '<div class="formato-readonly-value">—</div>')
+        edit_get = client.get(reverse('documentos:registro_editar', args=[reg.uuid]))
+        self.assertContains(edit_get, 'value="0" selected')
+
+        xlsx = exportar_xlsx_formato(fmt, resp, para_pdf=False)
+        wb = openpyxl.load_workbook(BytesIO(xlsx), data_only=False)
+        ws = wb.active
+        self.assertIsInstance(ws['B8'].value, int)
+        self.assertEqual(ws['B8'].value, 0)
+        self.assertEqual(ws['C8'].value, 0)
+        self.assertIsInstance(ws['H12'].value, int)
+        self.assertEqual(ws['H12'].value, 0)
+        self.assertTrue(wb.calculation.fullCalcOnLoad)
+        wb.close()
+
+        # Respuesta '-' en select mixto se escribe como texto y mantiene fórmula H17
+        resp_txt = {'conteo': 4, 'peso': '1.25', 'puntaje': '-'}
+        xlsx_txt = exportar_xlsx_formato(fmt, resp_txt)
+        wb_t = openpyxl.load_workbook(BytesIO(xlsx_txt), data_only=False)
+        self.assertEqual(wb_t.active['H12'].value, '-')
+        self.assertEqual(wb_t.active['H17'].value, '=SUM(H12:H13)')
+        wb_t.close()
+
+    def test_hoja_datos_por_nombre_pdf_area_fija_y_limpieza_formulas(self):
+        import zipfile
+
+        wb_in = openpyxl.Workbook()
+        ws_idl = wb_in.active
+        ws_idl.title = 'FS-IDL-941'
+        for r in range(1, 110):
+            ws_idl[f'A{r}'] = f'IDL {r}'
+        ws_datos = wb_in.create_sheet('DATOS REALES')
+        ws_datos['A1'] = 'ENCABEZADO'
+        ws_datos['B8'] = 'Viejo'
+        ws_datos['C8'] = 'Sucio'
+        ws_datos['D10'] = '=A1'
+        ws_datos['D11'] = '=SUM(B11:B12)'
+        ws_datos['P5'] = 'AUXILIAR FUERA AREA'
+        ws_extra = wb_in.create_sheet('EXTRA')
+        ws_extra['A1'] = 'X'
+        buf = BytesIO()
+        wb_in.save(buf)
+        wb_in.close()
+
+        fmt = Formato.objects.create(
+            codigo='FS-FOR-941', nombre='Multihoja Test',
+            departamento=self.depto_fs, modo_registro='hibrido', activo=True,
+        )
+        fmt.plantilla_xlsx.save(
+            'f941.xlsx', SimpleUploadedFile('f941.xlsx', buf.getvalue()), save=False,
+        )
+        fmt._omitir_preview_pdf = True
+        fmt._omitir_lista_maestra = True
+        fmt.save()
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='dato', etiqueta='Dato', tipo='texto',
+            celda_excel='B8', orden=1,
+        )
+        CampoFormato.objects.create(
+            seccion=sec, clave='etq_formula', etiqueta='Formula', tipo='texto',
+            celda_excel='D10', orden=2,
+        )
+
+        # Añade caché viejo al XML de D10 y D11 en sheet2.xml dentro del ZIP
+        with zipfile.ZipFile(fmt.plantilla_xlsx.path, 'r') as zf:
+            xml2 = etree.fromstring(zf.read('xl/worksheets/sheet2.xml'))
+            ns_s = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+            for c in xml2.iter(f'{{{ns_s}}}c'):
+                if c.get('r') == 'D10':
+                    c.set('t', 'str')
+                    v = c.find(f'{{{ns_s}}}v')
+                    if v is None:
+                        v = etree.SubElement(c, f'{{{ns_s}}}v')
+                    v.text = 'CACHE_VIEJO'
+                elif c.get('r') == 'D11':
+                    v = c.find(f'{{{ns_s}}}v')
+                    if v is None:
+                        v = etree.SubElement(c, f'{{{ns_s}}}v')
+                    v.text = '999'
+            nuevo_xml2 = etree.tostring(xml2, xml_declaration=True, encoding='UTF-8', standalone=True)
+            out_buf = BytesIO()
+            with zipfile.ZipFile(out_buf, 'w', zipfile.ZIP_DEFLATED) as zout:
+                for it in zf.infolist():
+                    zout.writestr(it, nuevo_xml2 if it.filename == 'xl/worksheets/sheet2.xml' else zf.read(it.filename))
+        Path(fmt.plantilla_xlsx.path).write_bytes(out_buf.getvalue())
+
+        ajustes = {
+            'FS-FOR-941': {
+                'hoja_datos': 'DATOS REALES',
+                'pdf_area_fija': 'A1:H25',
+                'limpiar_celdas': ['C8'],
+                'rotulo_en_celda': True,
+            },
+        }
+        with patch.dict('documentos.services.exportacion.AJUSTES_FORMATO', ajustes):
+            xlsx_pdf = exportar_xlsx_formato(
+                fmt, {'dato': 'Nuevo', 'etq_formula': 'ValorManual'}, para_pdf=True,
+            )
+
+        wb_out = openpyxl.load_workbook(BytesIO(xlsx_pdf), data_only=False)
+        self.assertEqual(wb_out.worksheets[0].sheet_state, 'hidden')
+        self.assertEqual(wb_out.worksheets[1].sheet_state, 'visible')
+        self.assertEqual(wb_out.worksheets[2].sheet_state, 'hidden')
+        self.assertEqual(wb_out.worksheets[1]['B8'].value, 'Viejo Nuevo')
+        self.assertIsNone(wb_out.worksheets[1]['C8'].value)
+        # _get_existing_label ignoró <f> y no concatenó CACHE_VIEJO
+        self.assertEqual(wb_out.worksheets[1]['D10'].value, 'ValorManual')
+        self.assertEqual(wb_out.worksheets[1]['D11'].value, '=SUM(B11:B12)')
+        self.assertEqual(wb_out.worksheets[1].print_area, "'DATOS REALES'!$A$1:$H$25")
+        self.assertTrue(wb_out.calculation.fullCalcOnLoad)
+        wb_out.close()
+
+        # Verifica que caché <v> de D11 se eliminó y activeTab = 1
+        with zipfile.ZipFile(BytesIO(xlsx_pdf)) as zout:
+            s2 = etree.fromstring(zout.read('xl/worksheets/sheet2.xml'))
+            ns_s = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+            d11 = next(c for c in s2.iter(f'{{{ns_s}}}c') if c.get('r') == 'D11')
+            self.assertIsNotNone(d11.find(f'{{{ns_s}}}f'))
+            self.assertIsNone(d11.find(f'{{{ns_s}}}v'))
+            wb_xml = etree.fromstring(zout.read('xl/workbook.xml'))
+            view = wb_xml.find(f'.//{{{ns_s}}}workbookView')
+            self.assertEqual(view.get('activeTab'), '1')
+
+    def test_permitir_negativos_filas_fijas_matriz_puntos_y_bloques_columnas(self):
+        # 1) filas_fijas + permitir_negativos
+        def build_fijas(ws):
+            ws['B10'] = 'ENERO'
+            ws['B11'] = 'FEBRERO'
+            ws['B12'] = 'MARZO'
+            ws['F10'] = '=C10-D10'
+
+        fmt_f = self._crear_formato_con_xlsx('FS-FOR-942', build_fijas, modo='hibrido')
+        sec_f = SeccionFormato.objects.create(formato=fmt_f, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec_f, clave='meses', etiqueta='Meses', tipo='tabla',
+            requerido=True, orden=1,
+            config_tabla={
+                'fila_inicio': 10, 'fila_fin': 12, 'max_filas': 3,
+                'limpiar_filas': True,
+                'filas_fijas': ['ENERO', 'FEBRERO', 'MARZO'],
+                'columna_fija': 'mes',
+                'columnas': [
+                    {'clave': 'mes', 'etiqueta': 'Mes', 'celda': 'B', 'solo_lectura': True},
+                    {'clave': 'diff', 'etiqueta': 'Diferencia', 'celda': 'C',
+                     'tipo': 'numero', 'permitir_negativos': True},
+                    {'clave': 'f_col', 'etiqueta': 'F', 'celda': 'F', 'preservar': True},
+                ],
+            },
+        )
+        # Requerido falla si todas las columnas editables están vacías
+        qd_vacia = QueryDict('', mutable=True)
+        qd_vacia.update({'campo_meses': json.dumps([
+            {'mes': 'ENERO', 'diff': ''},
+            {'mes': 'FEBRERO', 'diff': ''},
+            {'mes': 'MARZO', 'diff': ''},
+        ])})
+        _, errs_vacia = validar_respuestas(fmt_f, qd_vacia)
+        self.assertTrue(any('obligatorio' in e for e in errs_vacia))
+
+        qd_f = QueryDict('', mutable=True)
+        qd_f.update({'campo_meses': json.dumps([
+            {'mes': 'X', 'diff': ''},
+            {'mes': 'Y', 'diff': '-3.5'},
+            {'mes': 'Z', 'diff': '0'},
+        ])})
+        resp_f, errs_f = validar_respuestas(fmt_f, qd_f)
+        self.assertEqual(errs_f, [])
+        self.assertEqual(resp_f['meses'][0]['mes'], 'ENERO')
+        self.assertEqual(resp_f['meses'][1]['diff'], -3.5)
+        xlsx_f = exportar_xlsx_formato(fmt_f, resp_f)
+        wb_f = openpyxl.load_workbook(BytesIO(xlsx_f), data_only=False)
+        ws_f = wb_f.active
+        self.assertEqual(ws_f['B10'].value, 'ENERO')
+        self.assertIsNone(ws_f['C10'].value)
+        self.assertEqual(ws_f['C11'].value, -3.5)
+        self.assertEqual(ws_f['C12'].value, 0)
+        self.assertEqual(ws_f['F10'].value, '=C10-D10')
+        wb_f.close()
+
+        # 2) matriz_puntos
+        def build_mat(ws):
+            ws['B12'] = '•'  # punto viejo a limpiar
+            ws['D14'] = 'viejo'
+
+        fmt_m = self._crear_formato_con_xlsx('FS-FOR-943', build_mat, modo='hibrido')
+        sec_m = SeccionFormato.objects.create(formato=fmt_m, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec_m, clave='lecturas', etiqueta='Lecturas', tipo='tabla',
+            requerido=True, orden=1,
+            config_tabla={
+                'max_filas': 31,
+                'matriz_puntos': {
+                    'col_inicio': 'B',
+                    'dias_max': 5,
+                    'mapa_filas': {'20': 12, '15': 14},
+                },
+                'columnas': [
+                    {'clave': 'dia', 'etiqueta': 'Día', 'tipo': 'entero'},
+                    {'clave': 'banda', 'etiqueta': 'Banda', 'tipo': 'select',
+                     'opciones': ['20', '15']},
+                ],
+            },
+        )
+        # Rechaza 1.5, día duplicado y banda inválida
+        qd_mbad = QueryDict('', mutable=True)
+        qd_mbad.update({'campo_lecturas': json.dumps([
+            {'dia': '1.5', 'banda': '99'},
+            {'dia': '2', 'banda': '20'},
+            {'dia': '2', 'banda': '15'},
+        ])})
+        _, errs_mbad = validar_respuestas(fmt_m, qd_mbad)
+        self.assertGreaterEqual(len(errs_mbad), 3)
+
+        qd_mok = QueryDict('', mutable=True)
+        qd_mok.update({'campo_lecturas': json.dumps([
+            {'dia': '2', 'banda': '20'},
+            {'dia': '4', 'banda': '15'},
+        ])})
+        resp_mok, errs_mok = validar_respuestas(fmt_m, qd_mok)
+        self.assertEqual(errs_mok, [])
+        wb_m = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(fmt_m, resp_mok)))
+        ws_m = wb_m.active
+        self.assertIsNone(ws_m['B12'].value)
+        self.assertIsNone(ws_m['D14'].value)
+        self.assertEqual(ws_m['C12'].value, '•')
+        self.assertEqual(ws_m['E14'].value, '•')
+        wb_m.close()
+
+        # 3) bloques_columnas
+        fmt_b = self._crear_formato_con_xlsx('FS-FOR-944', lambda ws: ws.__setitem__('A11', 'VIEJO'), modo='hibrido')
+        sec_b = SeccionFormato.objects.create(formato=fmt_b, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec_b, clave='items', etiqueta='Items', tipo='tabla',
+            requerido=True, orden=1,
+            config_tabla={
+                'max_filas': 4,
+                'bloques_columnas': [
+                    {
+                        'fila_inicio': 11, 'max_filas': 2, 'limpiar_filas': True,
+                        'columnas': [{'clave': 'cod', 'etiqueta': 'Cod', 'celda': 'A'}],
+                    },
+                    {
+                        'fila_inicio': 11, 'max_filas': 2, 'limpiar_filas': True,
+                        'columnas': [{'clave': 'cod', 'etiqueta': 'Cod', 'celda': 'F'}],
+                    },
+                ],
+                'columnas': [{'clave': 'cod', 'etiqueta': 'Cod'}],
+            },
+        )
+        wb_b = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(
+            fmt_b, {'items': [{'cod': 'C1'}, {'cod': 'C2'}, {'cod': 'C3'}]},
+        )))
+        ws_b = wb_b.active
+        self.assertEqual(ws_b['A11'].value, 'C1')
+        self.assertEqual(ws_b['A12'].value, 'C2')
+        self.assertEqual(ws_b['F11'].value, 'C3')
+        self.assertIsNone(ws_b['F12'].value)
+        wb_b.close()
+
+        # 4) Rechaza JSON corrupto en tabla, filas_fijas con cardinalidad distinta y soporta banda=0 entero
+        qd_bad_json = QueryDict('', mutable=True)
+        qd_bad_json.update({'campo_items': '{no-json'})
+        _, errs_json = validar_respuestas(fmt_b, qd_bad_json)
+        self.assertTrue(any('inválidos' in e for e in errs_json))
+
+        qd_fijas_corto = QueryDict('', mutable=True)
+        qd_fijas_corto.update({'campo_meses': json.dumps([{'mes': 'ENERO', 'diff': '1'}])})
+        _, errs_corto = validar_respuestas(fmt_f, qd_fijas_corto)
+        self.assertTrue(any('fijas' in e for e in errs_corto))
+
+        wb_m0 = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(
+            fmt_m, {'lecturas': [{'dia': 3.0, 'banda': '20'}]},
+        )))
+        # Si _numero(3.0) normaliza a int 3, marca D12 aun con float 3.0
+        self.assertEqual(wb_m0.active['D12'].value, '•')
+        wb_m0.close()
