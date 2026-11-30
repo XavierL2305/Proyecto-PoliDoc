@@ -177,6 +177,38 @@ def _cols_vencimiento_fs_for_005():
     return cols
 
 
+MESES_ABREV = (
+    ('ene', 'Ene'), ('feb', 'Feb'), ('mar', 'Mar'), ('abr', 'Abr'),
+    ('may', 'May'), ('jun', 'Jun'), ('jul', 'Jul'), ('ago', 'Ago'),
+    ('sep', 'Sep'), ('oct', 'Oct'), ('nov', 'Nov'), ('dic', 'Dic'),
+)
+
+
+def _col_letra(idx):
+    """Convierte índice de columna 1-based (1=A, 27=AA) en letra Excel."""
+    res = ''
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        res = chr(65 + rem) + res
+    return res
+
+
+def _cols_meses(col_inicio_idx, *, tipo, opciones=None):
+    """Genera las 12 columnas mensuales consecutivas desde ``col_inicio_idx``."""
+    cols = []
+    for offset, (clave, etiqueta) in enumerate(MESES_ABREV):
+        col = {
+            'clave': clave,
+            'etiqueta': etiqueta,
+            'celda': _col_letra(col_inicio_idx + offset),
+            'tipo': tipo,
+        }
+        if opciones is not None:
+            col['opciones'] = list(opciones)
+        cols.append(col)
+    return cols
+
+
 DEFINICIONES_DIGITALES = {
     'SNd-FOR-001': {
         'lote': 2,
@@ -919,6 +951,375 @@ DEFINICIONES_DIGITALES = {
                                         'CLIENTE EXCLUIDO DE POSTVENTA',
                                     ],
                                 },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    # -----------------------------------------------------------------
+    # LOTE 4: 5 formatos tabulares limpios
+    # -----------------------------------------------------------------
+    'FS-FOR-014': {
+        'lote': 4,
+        'secciones': [
+            {
+                'titulo': 'Identificación del Plan',
+                'campos': [
+                    {
+                        'clave': 'anio',
+                        'etiqueta': 'Año',
+                        'tipo': 'entero',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B9',
+                        'ayuda': 'Año del plan (ej. 2026)',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Cronograma Mensual por Proveedor',
+                'campos': [
+                    {
+                        'clave': 'proveedores',
+                        'etiqueta': 'Plan de control de plagas y roedores',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 11,
+                            'fila_fin': 11,
+                            'max_filas': 25,
+                            'limpiar_filas': True,
+                            'estilo_fila': 11,
+                            'estilo_fila_forzar': True,
+                            'columnas': [
+                                {
+                                    'clave': 'proveedor',
+                                    'etiqueta': 'Proveedor',
+                                    'celda': 'A',
+                                    'wrap': True,
+                                },
+                                *_cols_meses(2, tipo='select', opciones=['X']),
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-021': {
+        'lote': 4,
+        'secciones': [
+            {
+                'titulo': 'Registro de Desinfección de Utensilios',
+                'campos': [
+                    {
+                        'clave': 'registros',
+                        'etiqueta': 'Registros diarios de desinfección',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 11,
+                            'fila_fin': 41,
+                            'max_filas': 31,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'dia',
+                                    'etiqueta': 'Día',
+                                    'celda': 'A',
+                                    'tipo': 'fecha',
+                                },
+                                {
+                                    'clave': 'turno',
+                                    'etiqueta': 'Turno',
+                                    'celda': 'B',
+                                    'tipo': 'marca_opciones',
+                                    'opciones': ['M', 'T'],
+                                    'celdas_marca': {'M': 'B', 'T': 'C'},
+                                },
+                                {
+                                    'clave': 'temp_c',
+                                    'etiqueta': 'T °C (o N/A)',
+                                    'celda': 'D',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'metodo',
+                                    'etiqueta': 'Método (Manual/Máquina)',
+                                    'celda': 'E',
+                                    'merge': 'E:I',
+                                    'wrap': True,
+                                    'tipo': 'combo',
+                                    'opciones': ['MANUAL', 'MAQUINA'],
+                                },
+                                {
+                                    'clave': 'quimico',
+                                    'etiqueta': 'Químico usado',
+                                    'celda': 'J',
+                                    'merge': 'J:K',
+                                    'wrap': True,
+                                    'tipo': 'combo',
+                                    'opciones': [
+                                        'CLORO',
+                                        'AMONIO CUATERNARIO (QUATS)',
+                                        'N/A',
+                                    ],
+                                },
+                                {
+                                    'clave': 'secado',
+                                    'etiqueta': 'Secado',
+                                    'celda': 'L',
+                                    'tipo': 'si_no',
+                                    'celda_si': 'L',
+                                    'celda_no': 'M',
+                                    'marca': 'X',
+                                },
+                                {
+                                    'clave': 'firma',
+                                    'etiqueta': 'Firma',
+                                    'celda': 'N',
+                                    'merge': 'N:O',
+                                    'wrap': True,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-027': {
+        'lote': 4,
+        'secciones': [
+            {
+                'titulo': 'Requisitos de las Partes Interesadas',
+                'campos': [
+                    {
+                        'clave': 'requisitos',
+                        'etiqueta': 'Partes interesadas y requisitos pertinentes',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 11,
+                            'fila_fin': 25,
+                            'max_filas': 15,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'partes_interesadas',
+                                    'etiqueta': 'Partes interesadas',
+                                    'celda': 'A',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'necesidades_expectativas',
+                                    'etiqueta': 'Necesidades y expectativas',
+                                    'celda': 'B',
+                                    'merge': 'B:C',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'requisitos',
+                                    'etiqueta': 'Requisitos',
+                                    'celda': 'D',
+                                    'merge': 'D:F',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'responsable',
+                                    'etiqueta': 'Responsable de cumplimiento',
+                                    'celda': 'G',
+                                    'merge': 'G:H',
+                                    'wrap': True,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-010': {
+        'lote': 4,
+        'secciones': [
+            {
+                'titulo': 'Datos de la Solicitud',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'F8',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Productos Solicitados',
+                'campos': [
+                    {
+                        'clave': 'requerimientos',
+                        'etiqueta': 'Lista de requerimientos',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 11,
+                            'fila_fin': 27,
+                            'max_filas': 17,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'item',
+                                    'etiqueta': 'Ítem',
+                                    'celda': 'A',
+                                    'tipo': 'entero',
+                                },
+                                {
+                                    'clave': 'codigo',
+                                    'etiqueta': 'Código del producto',
+                                    'celda': 'B',
+                                },
+                                {
+                                    'clave': 'descripcion',
+                                    'etiqueta': 'Descripción del producto',
+                                    'celda': 'C',
+                                    'merge': 'C:D',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'cantidad',
+                                    'etiqueta': 'Cantidad',
+                                    'celda': 'E',
+                                    'tipo': 'numero',
+                                },
+                                {
+                                    'clave': 'observacion',
+                                    'etiqueta': 'Observación',
+                                    'celda': 'F',
+                                    'merge': 'F:G',
+                                    'wrap': True,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Responsables',
+                'campos': [
+                    {
+                        'clave': 'realizado_por',
+                        'etiqueta': 'Realizado por',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B29',
+                    },
+                    {
+                        'clave': 'revisado_por',
+                        'etiqueta': 'Revisado por',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E29',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-007': {
+        'lote': 4,
+        'secciones': [
+            {
+                'titulo': 'Política de la Calidad',
+                'campos': [
+                    {
+                        'clave': 'politica_calidad',
+                        'etiqueta': 'Política de la calidad',
+                        'tipo': 'textarea',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'celda_excel': 'A11:B14',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Objetivos e Indicadores Mensuales',
+                'campos': [
+                    {
+                        'clave': 'objetivos',
+                        'etiqueta': 'Matriz de objetivos e indicadores',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 11,
+                            'fila_fin': 14,
+                            'max_filas': 4,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'objetivo_general',
+                                    'etiqueta': 'Objetivo general',
+                                    'celda': 'C',
+                                    'merge': 'C:D',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'objetivo_especifico',
+                                    'etiqueta': 'Objetivo específico',
+                                    'celda': 'E',
+                                    'merge': 'E:F',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'procesos',
+                                    'etiqueta': 'Procesos',
+                                    'celda': 'G',
+                                    'merge': 'G:H',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'responsable',
+                                    'etiqueta': 'Responsable',
+                                    'celda': 'I',
+                                    'merge': 'I:J',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'nombre_indicador',
+                                    'etiqueta': 'Nombre del indicador',
+                                    'celda': 'K',
+                                    'merge': 'K:L',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'formula_indicador',
+                                    'etiqueta': 'Fórmula del indicador',
+                                    'celda': 'M',
+                                    'merge': 'M:N',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'meta',
+                                    'etiqueta': 'Meta',
+                                    'celda': 'O',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'frecuencia',
+                                    'etiqueta': 'Frecuencia',
+                                    'celda': 'P',
+                                    'wrap': True,
+                                },
+                                *_cols_meses(17, tipo='numero'),
                             ],
                         },
                     },

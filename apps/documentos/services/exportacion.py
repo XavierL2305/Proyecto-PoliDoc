@@ -39,6 +39,8 @@ NS = {
 #: * ``pdf_area_fija``: rango fijo (p. ej. ``'A1:H32'``) para ocultar tablas
 #:   auxiliares laterales o boletas duplicadas al generar PDF.
 #: * ``limpiar_celdas``: lista de celdas/rangos a vaciar antes de escribir.
+#: * ``reemplazos_formulas``: mapa ``{celda_ref: (viejo, nuevo)}`` para
+#:   corregir subcadenas puntuales en fórmulas no compartidas ni matriciales.
 AJUSTES_FORMATO = {
     'SGC-FOR-017': {
         'rotulo_en_celda': True,
@@ -56,6 +58,25 @@ AJUSTES_FORMATO = {
         'fecha_dma': True,
         'pdf_rango_dinamico': True,
         'pdf_fila_min': 20,
+    },
+    # Lote 4: formatos tabulares
+    'FS-FOR-014': {
+        'rotulo_en_celda': True,
+        'pdf_rango_dinamico': True,
+        'pdf_fila_min': 12,
+    },
+    'FS-FOR-021': {
+        'fecha_dma': True,
+        'pdf_area_fija': 'A1:O41',
+    },
+    'FS-FOR-027': {
+        'hoja_datos': 'REQUISITOS DE LAS PARTES INTERE',
+    },
+    'FS-FOR-010': {
+        'fecha_dma': True,
+    },
+    'FS-FOR-007': {
+        'pdf_area_fija': 'A1:AD14',
     },
 }
 
@@ -188,7 +209,7 @@ def _get_existing_label(sheet_xml, ref, shared_strings):
                     ]
                     if partes:
                         return ''.join(partes)
-            else:
+            elif t == 'str':
                 v = c.find(f'{{{ns_s}}}v')
                 if v is not None and v.text:
                     return v.text
@@ -381,6 +402,9 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
                 sheet1 = None
 
             reemplazos = _quitar_vinculos_externos(zf_in)
+            descartar_calc_chain = bool(sheet1) and 'xl/calcChain.xml' in zf_in.namelist()
+            if descartar_calc_chain:
+                _descartar_calc_chain(zf_in, reemplazos)
             nuevos = {}
             if anexos:
                 reemplazos, nuevos = _preparar_anexo(
@@ -410,6 +434,8 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
 
             for item in zf_in.infolist():
                 if item.filename.startswith('xl/externalLinks/'):
+                    continue
+                if descartar_calc_chain and item.filename == 'xl/calcChain.xml':
                     continue
                 data = zf_in.read(item.filename)
 
@@ -604,6 +630,38 @@ def _escribir_matriz_puntos(root, matriz_cfg, filas):
         _replace_or_add_cell(root, cell, ref)
 
 
+def _aplicar_reemplazos_formulas(root, reemplazos, estado=None):
+    """Parchea subcadenas en fórmulas específicas (no compartidas/array)."""
+    if not isinstance(reemplazos, dict) or not reemplazos:
+        return
+    ns_s = NS['s']
+    por_ref = {
+        (c.get('r') or '').strip().upper(): c
+        for c in root.iter(f'{{{ns_s}}}c')
+        if c.get('r')
+    }
+    for raw_ref, par in reemplazos.items():
+        ref = str(raw_ref or '').strip().upper()
+        if not ref or not isinstance(par, (tuple, list)) or len(par) != 2:
+            continue
+        viejo, nuevo = par
+        if not isinstance(viejo, str) or not isinstance(nuevo, str) or not viejo:
+            continue
+        c = por_ref.get(ref)
+        if c is None:
+            continue
+        f_el = c.find(f'{{{ns_s}}}f')
+        if f_el is None or f_el.get('t') in ('shared', 'array'):
+            continue
+        if f_el.text and viejo in f_el.text:
+            f_el.text = f_el.text.replace(viejo, nuevo)
+            for v_el in list(c.findall(f'{{{ns_s}}}v')):
+                c.remove(v_el)
+            c.attrib.pop('t', None)
+            if estado is not None:
+                estado['recalcular'] = True
+
+
 def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                   estilos=None, anexos=None, estado=None):
     """Patch sheet1.xml: celdas, tablas y bloques de texto multilínea.
@@ -619,6 +677,7 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
 
     for item in (_ajuste_valor(formato, 'limpiar_celdas') or []):
         _limpiar_rango_o_celda(root, item)
+    _aplicar_reemplazos_formulas(root, _ajuste_valor(formato, 'reemplazos_formulas'), estado)
 
     fecha_dma = _ajuste(formato, 'fecha_dma')
     rotulo_en_celda = _ajuste(formato, 'rotulo_en_celda')
@@ -649,7 +708,15 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
             if numero is not None:
                 ref = campo.celda_excel.strip().split(':')[0]
                 style = _get_existing_style(root, ref)
-                cell = _build_number_cell(ref, numero, style)
+                rotulo = ''
+                if rotulo_en_celda:
+                    rotulo = _get_existing_label(root, ref, shared_strings).strip()
+                if rotulo or getattr(campo, 'incluir_etiqueta', False):
+                    prefijo = rotulo or f'{campo.etiqueta}:'
+                    style = estilos.con_wrap(style)
+                    cell = _build_inline_cell(ref, f'{prefijo} {numero}', style)
+                else:
+                    cell = _build_number_cell(ref, numero, style)
                 _replace_or_add_cell(root, cell, ref)
             continue
 
@@ -708,7 +775,7 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                 )
                 continue
             ref = celda
-            style = _get_existing_style(root, ref)
+            style = estilos.con_wrap(_get_existing_style(root, ref))
             existing_label = _get_existing_label(
                 root, ref, shared_strings,
             ).strip()
@@ -1148,6 +1215,23 @@ def _copiar_estilos_fila(root, fila_origen, fila_destino, columnas=None, *,
         cell.set('s', style)
         _replace_or_add_cell(root, cell, ref)
         existentes[ref] = cell
+
+    if forzar:
+        data = root.find(f'{{{ns}}}sheetData')
+        if data is not None:
+            ht_orig = _get_row_height(root, fila_origen)
+            dest_str = str(fila_destino)
+            for row in data.findall(f'{{{ns}}}row'):
+                if row.get('r') == dest_str:
+                    if ht_orig is not None:
+                        row.set('ht', f'{min(ht_orig, 409):.1f}')
+                        row.set('customHeight', '1')
+                    else:
+                        actual = _get_row_height(root, fila_destino)
+                        if actual is not None and actual < 15.0:
+                            row.attrib.pop('ht', None)
+                            row.attrib.pop('customHeight', None)
+                    break
 
 
 def _ancho_columna_span(anchos, col_def):
@@ -1634,6 +1718,45 @@ def _preparar_anexo(zf, formato, anexos, previos=None):
     return reemplazos, nuevos
 
 
+def _filtrar_xml_parte(zf, nombre, reemplazos, predicado_eliminar):
+    """Elimina hijos XML de ``nombre`` que cumplen ``predicado_eliminar``."""
+    raw = reemplazos.get(nombre)
+    if raw is None:
+        if nombre not in zf.namelist():
+            return
+        raw = zf.read(nombre)
+    tree = etree.fromstring(raw)
+    cambio = False
+    for el in list(tree):
+        if predicado_eliminar(el):
+            tree.remove(el)
+            cambio = True
+    if cambio:
+        reemplazos[nombre] = _serializar(tree)
+
+
+def _descartar_calc_chain(zf, reemplazos):
+    """Elimina referencias a ``calcChain.xml`` tras borrar o parchear fórmulas."""
+    _filtrar_xml_parte(
+        zf,
+        'xl/_rels/workbook.xml.rels',
+        reemplazos,
+        lambda rel: (
+            (rel.get('Type') or '').endswith('/calcChain')
+            or 'calcChain.xml' in (rel.get('Target') or '')
+        ),
+    )
+    _filtrar_xml_parte(
+        zf,
+        '[Content_Types].xml',
+        reemplazos,
+        lambda ov: (
+            'calcChain' in (ov.get('ContentType') or '')
+            or (ov.get('PartName') or '').endswith('/calcChain.xml')
+        ),
+    )
+
+
 def _quitar_vinculos_externos(zf):
     """Elimina los vínculos externos de la plantilla.
 
@@ -1672,28 +1795,21 @@ def _quitar_vinculos_externos(zf):
     if cambio:
         reemplazos['xl/workbook.xml'] = _serializar(wb)
 
-    rels = etree.fromstring(zf.read('xl/_rels/workbook.xml.rels'))
-    cambio = False
-    for rel in list(rels):
-        tipo = rel.get('Type') or ''
-        destino = rel.get('Target') or ''
-        if (
-            tipo.endswith('/externalLink')
-            or destino.startswith('externalLinks/')
-        ):
-            rels.remove(rel)
-            cambio = True
-    if cambio:
-        reemplazos['xl/_rels/workbook.xml.rels'] = _serializar(rels)
-
-    tipos = etree.fromstring(zf.read('[Content_Types].xml'))
-    cambio = False
-    for override in list(tipos):
-        if 'externalLink' in (override.get('ContentType') or ''):
-            tipos.remove(override)
-            cambio = True
-    if cambio:
-        reemplazos['[Content_Types].xml'] = _serializar(tipos)
+    _filtrar_xml_parte(
+        zf,
+        'xl/_rels/workbook.xml.rels',
+        reemplazos,
+        lambda rel: (
+            (rel.get('Type') or '').endswith('/externalLink')
+            or (rel.get('Target') or '').startswith('externalLinks/')
+        ),
+    )
+    _filtrar_xml_parte(
+        zf,
+        '[Content_Types].xml',
+        reemplazos,
+        lambda ov: 'externalLink' in (ov.get('ContentType') or ''),
+    )
     return reemplazos
 
 
