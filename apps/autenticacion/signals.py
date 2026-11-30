@@ -61,8 +61,13 @@ def on_user_logged_out(sender, request, user, **kwargs):
 def sync_departamento_jefe(sender, instance, **kwargs):
     """
     Cuando se guarda un usuario, sincronizar Departamento.jefe
-    con su PerfilUsuario.rol.
+    con su PerfilUsuario.rol (omitiendo updates triviales como ``last_login``
+    y sin desplazar una jefatura ya ocupada por otro usuario).
     """
+    update_fields = kwargs.get('update_fields')
+    if update_fields is not None and set(update_fields).issubset({'last_login'}):
+        return
+
     try:
         perfil = instance.perfil
     except Exception:
@@ -73,17 +78,14 @@ def sync_departamento_jefe(sender, instance, **kwargs):
         return  # No tiene departamento
 
     if perfil.rol == 'jefe_departamento':
-        # Este usuario es jefe → asignarlo como jefe del departamento
-        if dept.jefe != instance:
+        if dept.jefe_id is None:
             dept.jefe = instance
             dept.save(update_fields=['jefe'])
             logger.info(f"Sync: {instance.username} asignado como jefe de {dept.nombre}")
-    else:
-        # Este usuario ya no es jefe → verificar si era el jefe actual
-        if dept.jefe == instance:
-            dept.jefe = None
-            dept.save(update_fields=['jefe'])
-            logger.info(f"Sync: {instance.username} removido como jefe de {dept.nombre}")
+    elif dept.jefe_id == instance.id:
+        dept.jefe = None
+        dept.save(update_fields=['jefe'])
+        logger.info(f"Sync: {instance.username} removido como jefe de {dept.nombre}")
 
 
 @receiver(pre_save, sender=PerfilUsuario)
@@ -104,80 +106,10 @@ def capture_old_departamento(sender, instance, **kwargs):
 
 @receiver(post_save, sender=PerfilUsuario)
 def sync_departamento_jefe_from_profile(sender, instance, **kwargs):
-    """
-    Sincroniza Departamento.jefe con el rol del perfil y gestiona la cadena
-    de aprobación cuando cambian los jefes.
+    """Delega en el servicio central de jefaturas la sincronización de perfil."""
+    from autenticacion.services.jefaturas import sincronizar_jefe_desde_perfil
 
-    Casos:
-      - Sale del depto/rol: si era jefe de un depto, los pasos evaluador
-        pendientes se reasignan al jefe restante o quedan en espera. Si era
-        jefe de GG, los pasos autorizador vuelven a espera.
-      - Entra como jefe: se activan los pasos en espera (evaluador si es de
-        depto, autorizador si es de GG).
-
-    Idempotente: en logins normales (_old_rol == rol, depto sin cambio) no hace nada.
-    """
-    from documentos.services import (
-        reasignar_pendientes_departamento,
-        reasignar_autorizadores_gg,
-        desasignar_autorizadores_gg,
+    sincronizar_jefe_desde_perfil(
+        instance,
+        propagate_errors=bool(getattr(instance, '_propagar_error_jefatura', False)),
     )
-
-    user = instance.usuario
-    dept = instance.departamento
-    old_id = getattr(instance, '_old_departamento_id', None)
-    old_rol = getattr(instance, '_old_rol', None)
-    new_dept_id = dept.id if dept else None
-
-    # --- CASO 1: Sale del depto anterior (cambió depto o dejó de ser jefe) ---
-    dejo_de_ser_jefe = (old_rol == 'jefe_departamento' and instance.rol != 'jefe_departamento')
-    cambio_depto_anterior = (old_id and old_id != new_dept_id and old_rol == 'jefe_departamento')
-    if old_id and (dejo_de_ser_jefe or cambio_depto_anterior):
-        try:
-            old_dept = Departamento.objects.filter(pk=old_id).select_related('jefe').first()
-            if old_dept:
-                if old_dept.codigo == 'GG':
-                    desasignar_autorizadores_gg(user, user)
-                else:
-                    destino = old_dept.jefe
-                    if destino is None or destino == user:
-                        destino = None
-                    reasignar_pendientes_departamento(old_dept, destino, user)
-                logger.info(f'Signal: {user.username} salió de {old_dept.codigo}')
-        except Exception as e:
-            logger.error(f'Error gestionando salida de jefe: {e}')
-
-    # --- Sincronizar Departamento.jefe ---
-    if old_id and old_id != new_dept_id:
-        Departamento.objects.filter(pk=old_id, jefe=user).update(jefe=None)
-        logger.info(f'Sync profile: {user.username} removido como jefe del depto anterior (id={old_id})')
-
-    if dept is None:
-        return
-
-    if instance.rol == 'jefe_departamento':
-        if dept.jefe != user:
-            dept.jefe = user
-            dept.save(update_fields=['jefe'])
-            logger.info(f'Sync profile: {user.username} asignado como jefe de {dept.nombre}')
-    else:
-        if dept.jefe == user:
-            dept.jefe = None
-            dept.save(update_fields=['jefe'])
-            logger.info(f'Sync profile: {user.username} removido como jefe de {dept.nombre}')
-
-    # --- CASO 2: Entra como jefe del depto actual ---
-    entro_a_jefe = (old_rol != 'jefe_departamento')
-    cambio_depto = (old_id != new_dept_id)
-    if instance.rol == 'jefe_departamento' and (entro_a_jefe or cambio_depto):
-        try:
-            if dept.codigo == 'GG':
-                reasignar_autorizadores_gg(user, user)
-            else:
-                reasignar_pendientes_departamento(dept, user, user)
-            logger.info(
-                f'Signal: {user.username} entró como jefe de {dept.codigo}, '
-                f'cadena actualizada'
-            )
-        except Exception as e:
-            logger.error(f'Error reasignando al nuevo jefe: {e}')

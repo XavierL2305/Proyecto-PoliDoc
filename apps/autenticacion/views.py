@@ -10,8 +10,10 @@ from django.core.cache import cache
 from django.http import JsonResponse
 from django.utils import timezone
 from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
 from django.db.models import Q, Count
 from .models import PerfilUsuario, Notificacion
+from .services.jefaturas import activar_jefatura_departamento
 from documentos.models import (
     Documento, SolicitudDescarga,
     VersionDocumento, AsignacionDocumento, Departamento
@@ -730,35 +732,122 @@ def _parse_json_usuario_admin(request, *, require_perfil: bool = True):
     return (data, usuario, perfil_obj), None
 
 
+def _parse_departamento_id(data):
+    """Valida ``departamento_id``: ``None``/``''`` para remover o entero 32-bit positivo."""
+    raw = data.get('departamento_id')
+    if raw is None or raw == '':
+        return None, None
+    if isinstance(raw, bool):
+        return None, JsonResponse({'error': 'departamento_id inválido'}, status=400)
+    try:
+        dept_id = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None, JsonResponse({'error': 'departamento_id inválido'}, status=400)
+    if dept_id <= 0 or dept_id > 2_147_483_647:
+        return None, JsonResponse({'error': 'departamento_id inválido'}, status=400)
+    return dept_id, None
+
+
 @login_required(login_url='/login/')
 def asignar_departamento_usuario(request):
-    """API: Asignar departamento a un usuario (solo Admin)"""
+    """API: Asignar o remover departamento a un usuario (solo Admin)."""
     parsed, error_resp = _parse_json_usuario_admin(request)
     if error_resp is not None:
         return error_resp
-    data, usuario, perfil_usuario = parsed
-    departamento_id = data.get('departamento_id')
+    data, usuario, perfil_snap = parsed
 
-    if departamento_id:
-        try:
-            dept = Departamento.objects.get(id=departamento_id)
-        except (Departamento.DoesNotExist, TypeError, ValueError):
-            return JsonResponse({'error': 'Departamento no encontrado'}, status=404)
-        perfil_usuario.departamento = dept
-        perfil_usuario.departamento_texto = dept.nombre
-        perfil_usuario.save(update_fields=['departamento', 'departamento_texto'])
-        return JsonResponse({
-            'success': True,
-            'mensaje': f'Departamento "{dept.nombre}" asignado a {usuario.get_full_name() or usuario.username}'
-        })
-    else:
-        perfil_usuario.departamento = None
-        perfil_usuario.departamento_texto = ''
-        perfil_usuario.save(update_fields=['departamento', 'departamento_texto'])
-        return JsonResponse({
-            'success': True,
-            'mensaje': f'Departamento removido a {usuario.get_full_name() or usuario.username}'
-        })
+    dept_id, err_dept = _parse_departamento_id(data)
+    if err_dept is not None:
+        return err_dept
+
+    try:
+        with transaction.atomic():
+            perfil_usuario = (
+                PerfilUsuario.objects.select_for_update()
+                .select_related('usuario', 'departamento')
+                .get(pk=perfil_snap.pk)
+            )
+            depto_anterior = perfil_usuario.departamento
+            ids_a_bloquear = {
+                pk for pk in (
+                    depto_anterior.pk if depto_anterior else None,
+                    dept_id,
+                )
+                if pk is not None
+            }
+            deptos_locked = {
+                d.pk: d
+                for d in (
+                    Departamento.objects.select_for_update()
+                    .select_related('jefe')
+                    .filter(Q(pk__in=ids_a_bloquear) | Q(jefe=usuario))
+                    .order_by('pk')
+                )
+            }
+
+            if dept_id is not None:
+                dept = deptos_locked.get(dept_id)
+                if dept is None:
+                    return JsonResponse({'error': 'Departamento no encontrado'}, status=404)
+
+                if (
+                    perfil_usuario.rol == 'jefe_departamento'
+                    and dept.jefe_id is not None
+                    and dept.jefe_id != usuario.id
+                ):
+                    jefe_actual = dept.jefe.get_full_name() or dept.jefe.username
+                    return JsonResponse(
+                        {'error': f'El departamento "{dept.nombre}" ya tiene jefe asignado ({jefe_actual}).'},
+                        status=409,
+                    )
+
+                if depto_anterior and depto_anterior.pk == dept.pk:
+                    if perfil_usuario.rol == 'jefe_departamento' and dept.jefe_id is None:
+                        activar_jefatura_departamento(dept, usuario, actor=request.user)
+                    if perfil_usuario.departamento_texto != dept.nombre:
+                        perfil_usuario.departamento_texto = dept.nombre
+                        perfil_usuario.save(update_fields=['departamento_texto'])
+                    return JsonResponse({
+                        'success': True,
+                        'mensaje': f'Departamento "{dept.nombre}" asignado a {usuario.get_full_name() or usuario.username}',
+                    })
+
+                # Limpia cualquier jefatura residual distinta del depto_anterior antes de guardar
+                # (depto_anterior se limpia tras procesar salida de aprobaciones en el signal).
+                excluir_ids = {dept.pk}
+                if depto_anterior is not None:
+                    excluir_ids.add(depto_anterior.pk)
+                Departamento.objects.filter(jefe=usuario).exclude(pk__in=excluir_ids).update(jefe=None)
+
+                perfil_usuario.departamento = dept
+                perfil_usuario.departamento_texto = dept.nombre
+                perfil_usuario._propagar_error_jefatura = True
+                perfil_usuario.save(update_fields=['departamento', 'departamento_texto'])
+                return JsonResponse({
+                    'success': True,
+                    'mensaje': f'Departamento "{dept.nombre}" asignado a {usuario.get_full_name() or usuario.username}',
+                })
+
+            if depto_anterior is None and perfil_usuario.departamento_texto == '':
+                Departamento.objects.filter(jefe=usuario).update(jefe=None)
+                return JsonResponse({
+                    'success': True,
+                    'mensaje': f'Departamento removido a {usuario.get_full_name() or usuario.username}',
+                })
+
+            perfil_usuario.departamento = None
+            perfil_usuario.departamento_texto = ''
+            perfil_usuario._propagar_error_jefatura = True
+            perfil_usuario.save(update_fields=['departamento', 'departamento_texto'])
+            return JsonResponse({
+                'success': True,
+                'mensaje': f'Departamento removido a {usuario.get_full_name() or usuario.username}',
+            })
+    except IntegrityError:
+        return JsonResponse(
+            {'error': 'Conflicto de concurrencia al actualizar la jefatura del departamento.'},
+            status=409,
+        )
 
 
 @login_required(login_url='/login/')

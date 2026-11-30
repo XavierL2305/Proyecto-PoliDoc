@@ -1,3 +1,4 @@
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -86,6 +87,62 @@ class Command(BaseCommand):
         },
     ]
 
+    # Cuentas estrictamente sintéticas para FS y SNd (no existen en AD).
+    USUARIOS_FS_SND = [
+        {
+            'username': 'test_jefe_fs',
+            'first_name': 'Jefe Prueba',
+            'last_name': 'Fuente de Soda',
+            'rol': 'jefe_departamento',
+            'grupo_ldap': 'doc_jefes',
+            'depto_codigo': 'FS',
+            'cedula': '90000101',
+            'empleado': 'PRB-FS-JEF',
+            'es_admin_django': False,
+            'usa_password_admin': False,
+            'base': False,
+        },
+        {
+            'username': 'test_trab_fs',
+            'first_name': 'Trabajador Prueba',
+            'last_name': 'Fuente de Soda',
+            'rol': 'trabajador',
+            'grupo_ldap': 'doc_trabajador',
+            'depto_codigo': 'FS',
+            'cedula': '90000102',
+            'empleado': 'PRB-FS-TRA',
+            'es_admin_django': False,
+            'usa_password_admin': False,
+            'base': False,
+        },
+        {
+            'username': 'test_jefe_snd',
+            'first_name': 'Jefe Prueba',
+            'last_name': 'Nutrición y Dietética',
+            'rol': 'jefe_departamento',
+            'grupo_ldap': 'doc_jefes',
+            'depto_codigo': 'SNd',
+            'cedula': '90000201',
+            'empleado': 'PRB-SND-JEF',
+            'es_admin_django': False,
+            'usa_password_admin': False,
+            'base': False,
+        },
+        {
+            'username': 'test_trab_snd',
+            'first_name': 'Trabajador Prueba',
+            'last_name': 'Nutrición y Dietética',
+            'rol': 'trabajador',
+            'grupo_ldap': 'doc_trabajador',
+            'depto_codigo': 'SNd',
+            'cedula': '90000202',
+            'empleado': 'PRB-SND-TRA',
+            'es_admin_django': False,
+            'usa_password_admin': False,
+            'base': False,
+        },
+    ]
+
     def add_arguments(self, parser):
         parser.add_argument(
             '--password',
@@ -106,39 +163,74 @@ class Command(BaseCommand):
             ),
         )
         parser.add_argument(
+            '--incluir-fs-snd',
+            action='store_true',
+            help='Incluye las cuentas sintéticas locales test_jefe/trab para FS y SNd',
+        )
+        parser.add_argument(
+            '--solo-fs-snd',
+            action='store_true',
+            help='Crea/actualiza únicamente las cuentas sintéticas locales FS y SNd',
+        )
+        parser.add_argument(
+            '--forzar-jefe',
+            action='store_true',
+            help='Permite reemplazar un jefe ya asignado en el departamento destino',
+        )
+        parser.add_argument(
             '--borrar',
             action='store_true',
             help='Elimina los usuarios de prueba en vez de crearlos',
         )
 
+    def _seleccionar_usuarios(self, options):
+        """Devuelve la lista de definiciones según --solo-fs-snd / --incluir-fs-snd."""
+        if options.get('solo_fs_snd') and options.get('incluir_fs_snd'):
+            raise CommandError('No combine --solo-fs-snd e --incluir-fs-snd.')
+        if options.get('solo_fs_snd'):
+            return list(self.USUARIOS_FS_SND)
+        if options.get('incluir_fs_snd'):
+            return list(self.USUARIOS) + list(self.USUARIOS_FS_SND)
+        return list(self.USUARIOS)
+
     def handle(self, *args, **options):
-        usernames = [u['username'] for u in self.USUARIOS]
+        usuarios_def = self._seleccionar_usuarios(options)
+        usernames = [u['username'] for u in usuarios_def]
 
         if options['borrar']:
             self._borrar(usernames)
             return
 
-        depto_base = self._obtener_departamento(options['departamento'])
-        depto_gg = self._obtener_departamento(self.DEPARTAMENTO_GG)
-
+        deptos_cache = {}
         creados = 0
         actualizados = 0
         resumen = []
 
         with transaction.atomic():
-            for datos in self.USUARIOS:
+            for datos in usuarios_def:
+                depto_codigo = options['departamento'] if datos['base'] else datos['depto_codigo']
+                if depto_codigo and depto_codigo not in deptos_cache:
+                    deptos_cache[depto_codigo] = self._obtener_departamento(depto_codigo)
+                depto = deptos_cache.get(depto_codigo)
+
+                if (
+                    depto is not None
+                    and datos['rol'] == 'jefe_departamento'
+                    and depto.jefe_id is not None
+                    and depto.jefe.username != datos['username']
+                    and not options.get('forzar_jefe')
+                ):
+                    raise CommandError(
+                        f'El departamento "{depto.codigo}" ya tiene como jefe a '
+                        f'"{depto.jefe.username}". Use --forzar-jefe para reemplazarlo.'
+                    )
+
+            for datos in usuarios_def:
                 username = datos['username']
                 existia = User.objects.filter(username=username).exists()
 
-                depto_codigo = datos['depto_codigo']
-                if datos['base']:
-                    depto_codigo = options['departamento']
-                if depto_codigo == self.DEPARTAMENTO_GG:
-                    depto = depto_gg
-                elif depto_codigo == self.DEPARTAMENTO_BASE or datos['base']:
-                    depto = depto_base
-                else:
-                    depto = None
+                depto_codigo = options['departamento'] if datos['base'] else datos['depto_codigo']
+                depto = deptos_cache.get(depto_codigo)
 
                 password = (
                     options['admin_password']
@@ -154,10 +246,9 @@ class Command(BaseCommand):
                         'is_active': True,
                         'is_staff': datos['es_admin_django'],
                         'is_superuser': datos['es_admin_django'],
+                        'password': make_password(password),
                     },
                 )
-                user.set_password(password)
-                user.save()
 
                 PerfilUsuario.objects.update_or_create(
                     usuario=user,
@@ -204,11 +295,20 @@ class Command(BaseCommand):
 
     def _borrar(self, usernames):
         eliminados = 0
-        for username in usernames:
-            borrados, _ = User.objects.filter(username=username).delete()
-            if borrados:
-                eliminados += 1
-                self.stdout.write(f'  Eliminado: {username}')
+        with transaction.atomic():
+            # Libera primero la jefatura para que pasos pendientes pasen a espera en vez de perderse por CASCADE.
+            for perfil in PerfilUsuario.objects.filter(
+                usuario__username__in=usernames,
+                rol='jefe_departamento',
+            ).select_related('usuario', 'departamento'):
+                perfil.rol = 'trabajador'
+                perfil.save(update_fields=['rol'])
+
+            for username in usernames:
+                borrados, _ = User.objects.filter(username=username).delete()
+                if borrados:
+                    eliminados += 1
+                    self.stdout.write(f'  Eliminado: {username}')
         self.stdout.write(
             self.style.SUCCESS(
                 f'Usuarios de prueba eliminados: {eliminados}'
