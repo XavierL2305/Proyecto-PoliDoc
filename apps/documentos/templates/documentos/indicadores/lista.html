@@ -1,0 +1,168 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Indicadores de Gestión - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ind-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem; }
+  .ind-header h1 { font-size:1.45rem; font-weight:700; margin:0; }
+  .ind-sub { font-size:.875rem; color:var(--color-muted); margin:.25rem 0 0; }
+  .ind-filters { display:flex; gap:.65rem; flex-wrap:wrap; align-items:flex-end; margin-bottom:1.25rem; background:var(--color-surface); padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-lg); }
+  .ind-table { width:100%; table-layout:fixed; min-width:960px; }
+  .ind-table th { white-space:nowrap; }
+  .ind-table td { white-space:normal; vertical-align:top; overflow-wrap:anywhere; }
+  .ind-name { display:block; font-weight:700; line-height:1.35; overflow-wrap:anywhere; }
+  .ind-obj { font-size:.8rem; color:var(--color-muted); margin-top:.25rem; line-height:1.35; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .ind-formula-pill { display:inline-block; max-width:100%; white-space:normal; overflow-wrap:anywhere; line-height:1.35; background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); padding:.25rem .55rem; font-size:.78rem; }
+  .ind-nowrap { white-space:nowrap !important; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="ind-header">
+  <div>
+    <h1><i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i> Indicadores de Gestión</h1>
+    <p class="ind-sub">
+      {% if es_admin %}
+        Catálogo reutilizable entre Descripciones de Procesos (DPR) y base para métricas ({{ total_activos }} activos).
+      {% else %}
+        Indicadores de tu departamento ({% for d in departamentos_visibles %}{{ d.codigo }}{% if not forloop.last %}, {% endif %}{% endfor %} · {{ total_activos }} activos).
+      {% endif %}
+    </p>
+  </div>
+  {% if puede_gestionar %}
+  <a href="{% url 'documentos:indicador_crear' %}" class="btn btn--primary btn--sm">
+    <i class="fa-solid fa-plus"></i> Nuevo Indicador
+  </a>
+  {% endif %}
+</div>
+
+<form method="get" class="ind-filters">
+  <div class="form-group" style="margin:0; flex:1 1 240px;">
+    <label class="form-label" for="id_q">Buscar</label>
+    <input id="id_q" type="text" name="q" value="{{ q }}" class="form-input" placeholder="Nombre, objetivo, responsable o código de DPR…">
+  </div>
+  <div class="form-group" style="margin:0; flex:0 1 160px;">
+    <label class="form-label" for="id_frecuencia">Frecuencia</label>
+    <select id="id_frecuencia" name="frecuencia" class="form-input form-select">
+      <option value="">Todas</option>
+      {% for k, lbl in frecuencias %}
+      <option value="{{ k }}" {% if frecuencia_filter == k %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="margin:0; flex:0 1 190px;">
+    <label class="form-label" for="id_tipo">Tipo cálculo</label>
+    <select id="id_tipo" name="tipo_calculo" class="form-input form-select">
+      <option value="">Todos</option>
+      {% for k, lbl in tipos_calculo %}
+      <option value="{{ k }}" {% if tipo_filter == k %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="margin:0; flex:0 1 130px;">
+    <label class="form-label" for="id_estado">Estado</label>
+    <select id="id_estado" name="estado" class="form-input form-select">
+      <option value="activos" {% if estado_filter == 'activos' %}selected{% endif %}>Activos</option>
+      <option value="inactivos" {% if estado_filter == 'inactivos' %}selected{% endif %}>Inactivos</option>
+      <option value="todos" {% if estado_filter == 'todos' %}selected{% endif %}>Todos</option>
+    </select>
+  </div>
+  {% if es_admin %}
+  <div class="form-group" style="margin:0; flex:0 1 200px;">
+    <label class="form-label" for="id_depto_filter">Departamento</label>
+    <select id="id_depto_filter" name="departamento" class="form-input form-select">
+      <option value="">Todos</option>
+      {% for d in departamentos_visibles %}
+      <option value="{{ d.id }}" {% if depto_filter == d.id|stringformat:'s' %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <button type="submit" class="btn btn--primary btn--sm"><i class="fa-solid fa-filter"></i> Filtrar</button>
+  {% if q or frecuencia_filter or tipo_filter or depto_filter or estado_filter != 'activos' %}
+  <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">Limpiar</a>
+  {% endif %}
+</form>
+
+<div class="table-container">
+  <div class="table-wrapper">
+    {% if indicadores %}
+    <table class="table table--hover ind-table">
+      <colgroup>
+        <col style="width:28%;">
+        <col style="width:25%;">
+        <col style="width:9%;">
+        <col style="width:14%;">
+        <col style="width:7%;">
+        <col style="width:10%;">
+        <col style="width:7%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>Indicador y objetivo</th>
+          <th>Fórmula</th>
+          <th>Frecuencia</th>
+          <th>Responsable</th>
+          <th>Meta</th>
+          <th>DPRs que lo respaldan</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ind in indicadores %}
+        <tr>
+          <td>
+            <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+            {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
+            <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
+          </td>
+          <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
+          <td class="ind-nowrap">{{ ind.get_frecuencia_display }}</td>
+          <td>{{ ind.responsable_cargo|default:"—" }}</td>
+          <td class="ind-nowrap">{{ ind.meta_display|default:"—" }}</td>
+          <td>
+            {% with usos=ind.usos_dpr.all %}
+              {% if usos %}
+                <div style="display:flex; flex-wrap:wrap; gap:.3rem;">
+                  {% for u in usos %}
+                  <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--info" style="text-decoration:none;">{{ u.documento.codigo }}</a>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <span style="color:var(--color-muted); font-size:.8rem;">Sin vincular</span>
+              {% endif %}
+            {% endwith %}
+          </td>
+          <td class="ind-nowrap" style="text-align:right;">
+            <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
+            {% if puede_gestionar %}
+            <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="padding:2.5rem; text-align:center; color:var(--color-muted);">
+      <i class="fa-solid fa-chart-line" style="font-size:2rem; margin-bottom:.5rem;"></i>
+      <p style="margin:0;">No hay indicadores que coincidan con tu búsqueda.</p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{% if page_obj.has_other_pages %}
+<div style="display:flex; justify-content:center; gap:.5rem; margin-top:1rem;">
+  {% if page_obj.has_previous %}
+  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&q={{ q|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Anterior</a>
+  {% endif %}
+  <span style="align-self:center; font-size:.85rem; color:var(--color-muted);">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+  {% if page_obj.has_next %}
+  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&q={{ q|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Siguiente</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

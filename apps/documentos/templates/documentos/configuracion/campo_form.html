@@ -232,12 +232,14 @@
     for (var j = 0; j < filas.length; j++) {
       var sel = filas[j].querySelector('.col-tipo');
       var esSiNo = !!sel && sel.value === 'si_no';
-      var esOpciones = !!sel && (sel.value === 'combo' || sel.value === 'select');
-      hayNormal = hayNormal || !esSiNo;
+      var esMarcaOpc = !!sel && sel.value === 'marca_opciones';
+      var sinCeldaUnica = esSiNo || esMarcaOpc;
+      var esOpciones = !!sel && (sel.value === 'combo' || sel.value === 'select' || esMarcaOpc);
+      hayNormal = hayNormal || !sinCeldaUnica;
       haySiNo = haySiNo || esSiNo;
       hayOpciones = hayOpciones || esOpciones;
       var celdaCell = filas[j].querySelector('.col-celda-cell');
-      if (celdaCell) celdaCell.style.display = (av && !esSiNo) ? '' : 'none';
+      if (celdaCell) celdaCell.style.display = (av && !sinCeldaUnica) ? '' : 'none';
       var opCell = filas[j].querySelector('.col-opciones-cell');
       if (opCell) opCell.style.display = (av && esOpciones) ? '' : 'none';
       var siNos = filas[j].querySelectorAll('.col-sino');
@@ -281,8 +283,10 @@
     data = (data && typeof data === 'object') ? data : {};
     var row = document.createElement('tr');
     row.__orig = data;
-    var etiqueta = data.etiqueta || data.valor || '';
-    var valor = data.valor || '';
+    var etiqueta = (data.etiqueta !== undefined && data.etiqueta !== null)
+      ? String(data.etiqueta)
+      : ((data.valor !== undefined && data.valor !== null) ? String(data.valor) : '');
+    var valor = (data.valor !== undefined && data.valor !== null) ? String(data.valor) : '';
     var celda = data.celda || '';
     var shape = data.shape || '';
     var celdaMarca = data.celda_marca || '';
@@ -323,7 +327,10 @@
     var clave = data.clave || '';
     var celda = data.celda || '';
     var tipo = data.tipo || '';
-    var opciones = Array.isArray(data.opciones) ? data.opciones.join(', ') : '';
+    var tieneOpcionesObj = Array.isArray(data.opciones) && data.opciones.some(function(o) {
+      return o && typeof o === 'object';
+    });
+    var opciones = (!tieneOpcionesObj && Array.isArray(data.opciones)) ? data.opciones.join(', ') : '';
     row.innerHTML =
       '<td><input type="text" class="form-input col-etag" placeholder="Ej. Actividad" value="' + escHtml(etiqueta) + '"></td>' +
       '<td><input type="text" class="form-input col-clave" placeholder="Ej. actividad" value="' + escHtml(clave) + '"></td>' +
@@ -333,14 +340,31 @@
         '<option value="combo">Combo libre + recientes</option>' +
         '<option value="select">Selección fija</option>' +
         '<option value="fecha">Fecha</option>' +
+        '<option value="hora">Hora (HH:MM)</option>' +
+        '<option value="entero">Entero</option>' +
+        '<option value="numero">Número</option>' +
         '<option value="si_no">Marca si/no</option>' +
+        '<option value="marca_opciones">Marca en columnas (X)</option>' +
       '</select></td>' +
       '<td class="col-opciones-cell" style="display:none;"><input type="text" class="form-input col-opciones" placeholder="Opciones separadas por coma" value="' + escHtml(opciones) + '"></td>' +
       '<td class="col-celda-cell" style="display:none;"><input type="text" class="form-input col-celda" placeholder="A" value="' + escHtml(celda) + '"></td>' +
       '<td class="col-sino" style="display:none;"><input type="text" class="form-input col-celda-si" placeholder="G" value="' + escHtml(data.celda_si || '') + '" title="Celda cuando el valor es sí"></td>' +
       '<td class="col-sino" style="display:none;"><input type="text" class="form-input col-celda-no" placeholder="H" value="' + escHtml(data.celda_no || '') + '" title="Celda cuando el valor es no"></td>' +
       '<td><button type="button" class="btn-icon" onclick="this.closest(\'tr\').remove(); sincronizar()" title="Eliminar">✕</button></td>';
-    row.querySelector('.col-tipo').value = tipo;
+    var tipoSel = row.querySelector('.col-tipo');
+    if (tipo && !Array.prototype.some.call(tipoSel.options, function(o) { return o.value === tipo; })) {
+      var extraOpt = document.createElement('option');
+      extraOpt.value = tipo;
+      extraOpt.textContent = tipo;
+      tipoSel.appendChild(extraOpt);
+    }
+    tipoSel.value = tipo;
+    if (tieneOpcionesObj) {
+      var opInput = row.querySelector('.col-opciones');
+      opInput.dataset.structured = '1';
+      opInput.placeholder = 'Opciones estructuradas (JSON conservado)';
+      opInput.readOnly = true;
+    }
     tbody.appendChild(row);
     sincronizar();
   };
@@ -376,6 +400,7 @@
   if (hiddenVal.indexOf('"celda"') !== -1 || hiddenVal.indexOf('"shape"') !== -1 ||
       hiddenVal.indexOf('"celda_marca"') !== -1 ||
       tablaHiddenVal.indexOf('"fila_inicio"') !== -1 ||
+      tablaHiddenVal.indexOf('"celdas_marca"') !== -1 ||
       tablaHiddenVal.indexOf('"celda_si"') !== -1) {
     var chk = document.getElementById('toggle-avanzado');
     if (chk) chk.checked = true;
@@ -405,7 +430,8 @@
         document.querySelectorAll('#opciones-body tr').forEach(function(row) {
           var etag = row.querySelector('.opt-etag').value.trim();
           if (!etag) return;
-          var valorOpt = row.querySelector('.opt-val').value.trim() || etag;
+          var valorRaw = row.querySelector('.opt-val').value.trim();
+          var valorOpt = (valorRaw !== '') ? valorRaw : etag;
           var celda = row.querySelector('.opt-celda').value.trim();
           var shape = row.querySelector('.opt-shape').value.trim();
           var celdaMarca = row.querySelector('.opt-celda-marca').value.trim();
@@ -441,22 +467,38 @@
           obj.etiqueta = etag;
           obj.clave = clave;
           var colTipo = row.querySelector('.col-tipo').value;
+          var opInput = row.querySelector('.col-opciones');
           if (colTipo === 'si_no') {
             obj.tipo = 'si_no';
             asignar(obj, 'celda_si', row.querySelector('.col-celda-si').value.trim());
             asignar(obj, 'celda_no', row.querySelector('.col-celda-no').value.trim());
             delete obj.celda;
+            delete obj.celdas_marca;
+          } else if (colTipo === 'marca_opciones') {
+            obj.tipo = 'marca_opciones';
+            delete obj.celda;
+            delete obj.celda_si;
+            delete obj.celda_no;
           } else {
             if (colTipo) { obj.tipo = colTipo; } else { delete obj.tipo; }
             delete obj.celda_si;
             delete obj.celda_no;
+            delete obj.celdas_marca;
             asignar(obj, 'celda', row.querySelector('.col-celda').value.trim());
           }
-          var opInput = row.querySelector('.col-opciones');
-          var ops = (opInput ? opInput.value : '').split(',')
-            .map(function (v) { return v.trim(); })
-            .filter(function (v) { return v; });
-          if (ops.length) { obj.opciones = ops; } else { delete obj.opciones; }
+          if (
+            opInput && opInput.dataset.structured === '1'
+            && (colTipo === 'select' || colTipo === 'marca_opciones')
+            && Array.isArray((row.__orig || {}).opciones)
+          ) {
+            obj.opciones = row.__orig.opciones;
+          } else {
+            if (opInput) { delete opInput.dataset.structured; }
+            var ops = (opInput ? opInput.value : '').split(',')
+              .map(function (v) { return v.trim(); })
+              .filter(function (v) { return v; });
+            if (ops.length) { obj.opciones = ops; } else { delete obj.opciones; }
+          }
           cols.push(obj);
         });
         var config = Object.assign({}, configOriginal);

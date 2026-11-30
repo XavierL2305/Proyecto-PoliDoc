@@ -1,0 +1,445 @@
+{% extends 'base_app.html' %}
+{% load static formato_extras %}
+
+{% block title %}
+  {% if modo == 'modificar' %}Modificar {{ documento.codigo }} (SGC-FOR-017)
+  {% elif modo == 'editar_borrador' %}Editar Borrador {{ documento.codigo }}
+  {% else %}Nueva Descripción de Procesos (SGC-FOR-017){% endif %} - POLIDOC
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=4">
+<style>
+  .dpr-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  .dpr-grid-3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; }
+  @media (max-width:900px) { .dpr-grid-2, .dpr-grid-3 { grid-template-columns:1fr; } }
+  .dpr-empresa-group { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:.6rem; }
+  .dpr-empresa-opt { display:flex; align-items:center; gap:.5rem; padding:.6rem .75rem; border:1px solid var(--color-border); border-radius:var(--radius); cursor:pointer; background:var(--color-surface); transition:all var(--transition); }
+  .dpr-empresa-opt:has(input:checked) { border-color:var(--color-primary); background:var(--color-primary-light); }
+  .dpr-empresa-opt input:checked + span { font-weight:700; color:var(--color-primary); }
+  .dpr-codigo-badge { display:inline-flex; align-items:center; gap:.45rem; background:var(--color-primary-light); color:var(--color-primary); padding:.35rem .75rem; border-radius:var(--radius); font-weight:700; }
+  .dpr-dyn-row, .dpr-sipoc-row { display:flex; gap:.5rem; align-items:center; margin-bottom:.5rem; }
+  .dpr-sipoc-row input { flex:1; }
+  .dpr-ind-search-wrap { position:relative; margin-bottom:1rem; }
+  .dpr-ind-results { position:absolute; z-index:40; left:0; right:0; top:100%; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius); box-shadow:var(--shadow-md); max-height:280px; overflow-y:auto; margin-top:.25rem; }
+  .dpr-search-item { width:100%; border:none; border-bottom:1px solid var(--color-border); background:transparent; padding:.6rem .85rem; display:flex; justify-content:space-between; align-items:center; gap:.75rem; text-align:left; cursor:pointer; }
+  .dpr-search-item:hover { background:var(--color-bg); }
+  .dpr-search-main { display:flex; flex-direction:column; gap:.15rem; }
+  .dpr-search-main small { color:var(--color-muted); font-size:.78rem; }
+  .dpr-search-empty { padding:.9rem; text-align:center; color:var(--color-muted); font-size:.85rem; }
+  .dpr-ind-obj { font-size:.78rem; color:var(--color-muted); margin-top:.2rem; line-height:1.35; overflow-wrap:anywhere; }
+  .dpr-ind-meta { font-size:.76rem; color:var(--color-primary); margin-top:.2rem; }
+  .dpr-formula-chip { display:inline-block; max-width:100%; white-space:normal; overflow-wrap:anywhere; line-height:1.35; background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); padding:.2rem .5rem; font-size:.78rem; }
+  .dpr-ind-table td { white-space:normal; vertical-align:top; overflow-wrap:anywhere; }
+  .dpr-modal-overlay { position:fixed; inset:0; background:rgba(15,23,42,.55); z-index:900; display:flex; align-items:center; justify-content:center; padding:1rem; }
+  .dpr-modal-overlay[hidden], .dpr-modal [hidden], .dpr-ind-results[hidden] { display:none !important; }
+  .dpr-modal { background:var(--color-surface); border-radius:var(--radius-lg); width:100%; max-width:640px; max-height:90vh; overflow-y:auto; box-shadow:var(--shadow-lg); border:1px solid var(--color-border); }
+  .dpr-modal-head { display:flex; justify-content:space-between; align-items:center; padding:1rem 1.25rem; border-bottom:1px solid var(--color-border); }
+  .dpr-modal-body { padding:1.15rem 1.25rem; display:grid; gap:.85rem; }
+  .dpr-modal-foot { display:flex; justify-content:flex-end; gap:.5rem; padding:.85rem 1.25rem; border-top:1px solid var(--color-border); }
+  .depto-tags { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; }
+  .depto-tag { display:inline-flex; align-items:center; gap:.375rem; padding:.375rem .75rem; font-size:.8125rem; font-weight:500; background:var(--color-primary-light); color:var(--color-primary); border-radius:50px; transition:all var(--transition); }
+  .depto-tag-remove { display:flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:50%; background:none; border:none; cursor:pointer; color:inherit; font-size:.75rem; transition:background var(--transition); }
+  .depto-tag-remove:hover { background:rgba(0,0,0,.1); }
+  [data-theme="dark"] .depto-tag { background:rgba(37,99,235,.2); color:#60A5FA; }
+  [data-theme="dark"] .depto-tag-remove:hover { background:rgba(255,255,255,.15); }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
+  <div>
+    <h1 style="font-size:1.45rem; font-weight:700; margin:0;">
+      <i class="fa-solid fa-file-lines" style="color:var(--color-primary);"></i>
+      {% if modo == 'modificar' %}
+        Planilla de Cambio Digital — {{ documento.codigo }}
+      {% elif modo == 'editar_borrador' %}
+        Editar Borrador DPR — {{ documento.codigo }}
+      {% else %}
+        Nueva Descripción de Procesos (SGC-FOR-017)
+      {% endif %}
+    </h1>
+    <p style="color:var(--color-muted); font-size:.875rem; margin:.25rem 0 0;">
+      Al guardar se genera automáticamente el PDF oficial SGC-FOR-017{% if modo != 'modificar' %} y la planilla SGC-FOR-001{% endif %}.
+    </p>
+  </div>
+  <span id="dpr-codigo-preview" class="dpr-codigo-badge">{{ codigo_preview }}</span>
+</div>
+
+<form id="dpr-main-form" method="post" novalidate
+      data-api-seq-url="{% url 'documentos:siguiente_secuencia' %}"
+      data-api-ind-buscar="{% url 'documentos:api_indicadores_buscar' %}"
+      data-api-ind-crear="{% url 'documentos:api_indicador_crear' %}"
+      data-depto-id="{{ auto_departamento_id }}"
+      data-empresa-actual="{{ empresa_seleccionada }}"
+      data-codigo-locked="{% if modo == 'crear' %}false{% else %}true{% endif %}">
+  {% csrf_token %}
+  <input type="hidden" id="id_flujograma_json" value="{{ flujograma_json }}">
+  <input type="hidden" id="id_datos_dpr_json" name="datos_dpr_json" value="">
+
+  {% if modo == 'modificar' %}
+  <div class="form-card" style="margin-bottom:1.25rem; border-left:4px solid var(--color-primary);">
+    <div class="form-card-header"><h3><i class="fa-solid fa-code-branch"></i> Justificación de la modificación (Planilla de Cambios)</h3></div>
+    <div class="form-card-body">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="id_justificacion">¿Qué se modifica y por qué? *</label>
+        <textarea id="id_justificacion" name="justificacion" rows="2" class="form-input" placeholder="Describe el propósito de esta actualización al proceso…">{{ justificacion_val }}</textarea>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- 1. Identificación del Proceso -->
+  <div class="form-card" style="margin-bottom:1.25rem;">
+    <div class="form-card-header"><h3>1. Identificación del Proceso (SGC-FOR-017)</h3></div>
+    <div class="form-card-body" style="display:grid; gap:1rem;">
+      {% if modo == 'crear' %}
+      <div>
+        <label class="form-label">Empresa *</label>
+        <div class="dpr-empresa-group">
+          {% for cod, nom in empresas_choices %}
+          <label class="dpr-empresa-opt">
+            <input type="radio" name="empresa" value="{{ cod }}" class="form-radio" style="margin-top:0;" {% if empresa_seleccionada == cod %}checked{% endif %}>
+            <span><strong>{{ cod }}</strong> — {{ nom }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="dpr-grid-3">
+        {% if modo == 'crear' %}
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_secuencia_dpr">Secuencia *</label>
+          <input id="id_secuencia_dpr" type="text" name="secuencia" class="form-input" value="{{ secuencia_val }}">
+        </div>
+        {% endif %}
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_nombre">Nombre del proceso *</label>
+          <input id="id_nombre" type="text" name="nombre" class="form-input" value="{{ nombre_val }}" required placeholder="Ej. Almacenamiento">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_tipo_proceso">Tipo de proceso</label>
+          <select id="id_tipo_proceso" class="form-input form-select">
+            {% for k, lbl in tipos_proceso_choices %}
+            <option value="{{ k }}" {% if datos_dpr.tipo_proceso == k %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_clasificacion">Clasificación ISO</label>
+          <select id="id_clasificacion" name="clasificacion" class="form-input form-select">
+            {% for k, lbl in clasificacion_choices %}
+            <option value="{{ k }}" {% if clasificacion_sel == k %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="dpr-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_dueno_proceso">Dueño (líder) del proceso *</label>
+          <input id="id_dueno_proceso" type="text" class="form-input" value="{{ datos_dpr.dueno_proceso }}" placeholder="Ej. Administrador (ADM)">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_cliente">Cliente del proceso</label>
+          <input id="id_cliente" type="text" class="form-input" value="{{ datos_dpr.cliente }}" placeholder="Ej. Paciente / Cliente / Departamentos">
+        </div>
+      </div>
+
+      <div>
+        <label class="form-label">Participa (cargos/actores)</label>
+        <div id="dpr-participa-list"></div>
+        <button type="button" id="dpr-add-participa" class="btn btn--ghost btn--sm">
+          <i class="fa-solid fa-plus"></i> Agregar participante
+        </button>
+      </div>
+
+      <div class="dpr-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_objetivo_general">Objetivo general *</label>
+          <textarea id="id_objetivo_general" rows="3" class="form-input" placeholder="Valor que aporta el proceso al SGC…">{{ datos_dpr.objetivo_general }}</textarea>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_alcance">Alcance *</label>
+          <textarea id="id_alcance" rows="3" class="form-input" placeholder="Aplica a… Inicia con… y finaliza con…">{{ datos_dpr.alcance }}</textarea>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="id_descripcion">Resumen / Descripción breve del documento</label>
+        <input id="id_descripcion" type="text" name="descripcion" class="form-input" value="{{ descripcion_val }}" placeholder="Descripción corta para ficha y planilla SGC">
+      </div>
+
+      {% if modo != 'modificar' %}
+      <div class="dpr-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_periodo_vigencia">Permanencia Activo / Vigencia (SGC-FOR-006)</label>
+          <select id="id_periodo_vigencia" name="periodo_vigencia" class="form-input form-select">
+            <option value="">— Hasta que cambie de versión o edición —</option>
+            {% for p in periodos_activos %}
+            <option value="{{ p.id }}" {% if periodo_vigencia_sel == p.id|stringformat:'s' %}selected{% endif %}>{{ p.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_periodo_retencion">Permanencia Inactivo / Retención (SGC-FOR-006)</label>
+          <select id="id_periodo_retencion" name="periodo_retencion" class="form-input form-select">
+            <option value="">— N/A (Sin período de retención) —</option>
+            {% for p in periodos_activos %}
+            <option value="{{ p.id }}" {% if periodo_retencion_sel == p.id|stringformat:'s' %}selected{% endif %}>{{ p.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- 2. Matriz SIPOC & Constructor Visual de Flujograma -->
+  <div class="form-card" style="margin-bottom:1.25rem;">
+    <div class="form-card-header"><h3>2. Entradas, Secuencia (Flujograma) y Salidas del Proceso</h3></div>
+    <div class="form-card-body" style="display:grid; gap:1.25rem;">
+      <div>
+        <label class="form-label">Fuentes de la entrada ↔ Entradas del proceso</label>
+        <div id="dpr-sipoc-list"></div>
+        <button type="button" id="dpr-add-sipoc" class="btn btn--ghost btn--sm">
+          <i class="fa-solid fa-plus"></i> Agregar entrada SIPOC
+        </button>
+      </div>
+
+      <div>
+        <label class="form-label">Secuencia del proceso (Constructor de Flujograma SGC-FOR-017)</label>
+        {% include 'documentos/_dpr_flujograma_workspace.html' %}
+      </div>
+
+      <div class="dpr-grid-3">
+        <div>
+          <label class="form-label">Responsables por actividad</label>
+          <div id="dpr-responsables-list"></div>
+          <button type="button" id="dpr-add-responsable" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-plus"></i> Agregar responsable
+          </button>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_salidas_proceso">Salidas del proceso *</label>
+          <textarea id="id_salidas_proceso" rows="4" class="form-input" placeholder="Ej. Productos almacenados / Alimentos servidos">{{ datos_dpr.salidas_proceso }}</textarea>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_receptores_proceso">Receptores del proceso *</label>
+          <textarea id="id_receptores_proceso" rows="4" class="form-input" placeholder="Ej. Toda la estructura organizativa / Pacientes y clientes">{{ datos_dpr.receptores_proceso }}</textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Recursos, Información Documentada e Interacción -->
+  <div class="form-card" style="margin-bottom:1.25rem;">
+    <div class="form-card-header"><h3>3. Recursos, Información Documentada e Interacción</h3></div>
+    <div class="form-card-body" style="display:grid; gap:1rem;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="id_recursos">Recursos necesarios para el proceso</label>
+        <textarea id="id_recursos" rows="2" class="form-input" placeholder="Recursos Humanos, Recursos Financieros, Recursos Materiales y Tecnológicos">{{ datos_dpr.recursos }}</textarea>
+      </div>
+
+      <div>
+        <label class="form-label">Documentos del SGC referenciados (Información documentada interna)</label>
+        {% include 'documentos/_documentos_selector.html' with selector=selector_relacionados %}
+      </div>
+
+      <div>
+        <label class="form-label">Normativa externa / documentos adicionales</label>
+        <div id="dpr-info-extra-list"></div>
+        <button type="button" id="dpr-add-info-extra" class="btn btn--ghost btn--sm">
+          <i class="fa-solid fa-plus"></i> Agregar documento/ley externa
+        </button>
+      </div>
+
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="id_interaccion_procesos">Interacción de estos procesos</label>
+        <input id="id_interaccion_procesos" type="text" class="form-input" value="{{ datos_dpr.interaccion_procesos }}">
+      </div>
+
+      <div class="form-group" style="margin:0; padding-top:.75rem; border-top:1px solid var(--color-border);">
+        <label class="form-label" for="dpr-depto-select">Distribución / Departamentos afectados</label>
+        <div class="form-checkbox-wrapper" style="align-items:center; margin-bottom:.75rem;">
+          <input id="id_afecta_todos" type="checkbox" name="afecta_todos" class="form-checkbox" style="margin-top:0;" {% if afecta_todos_sel %}checked{% endif %}>
+          <label for="id_afecta_todos" class="form-checkbox-label" style="font-weight:600; color:var(--color-text); cursor:pointer;">Todos los departamentos</label>
+          <span class="form-label-help" data-tooltip="Si está marcado, el documento aplica a todas las áreas (incluye automáticamente los departamentos futuros)." data-tooltip-position="right" tabindex="0" aria-label="Si está marcado, el documento aplica a todas las áreas (incluye automáticamente los departamentos futuros)."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+        </div>
+        <select id="dpr-depto-select" class="form-input form-select" {% if afecta_todos_sel %}disabled{% endif %}>
+          <option value="">Seleccione un departamento...</option>
+          {% for d in departamentos_catalogo %}
+          <option value="{{ d.id }}" data-nombre="{{ d.codigo }} — {{ d.nombre }}">{{ d.codigo }} — {{ d.nombre }}</option>
+          {% endfor %}
+        </select>
+        <div id="dpr-depto-tags" class="depto-tags"></div>
+        <div id="dpr-depto-hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Indicadores de Gestión (Catálogo reutilizable + Creación inline) -->
+  <div class="form-card" style="margin-bottom:1.25rem;">
+    <div class="form-card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
+      <h3 style="margin:0;"><i class="fa-solid fa-chart-line"></i> 4. Indicadores de Gestión</h3>
+      <button type="button" id="dpr-btn-open-ind-modal" class="btn btn--primary btn--sm">
+        <i class="fa-solid fa-plus"></i> Crear nuevo indicador
+      </button>
+    </div>
+    <div class="form-card-body">
+      <div class="dpr-ind-search-wrap">
+        <label class="form-label" for="dpr-ind-search">Buscar o reutilizar indicador existente (muestra los más recientes/usados al enfocar)</label>
+        <input id="dpr-ind-search" type="text" class="form-input" autocomplete="off" placeholder="Escribe nombre, objetivo, responsable o código de DPR…">
+        <div id="dpr-ind-results" class="dpr-ind-results" hidden></div>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table class="table dpr-ind-table" style="width:100%;">
+          <thead>
+            <tr>
+              <th>Indicador</th>
+              <th>Fórmula / Meta</th>
+              <th>Frecuencia en este DPR</th>
+              <th>Responsable en este DPR</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="dpr-indicadores-tbody"></tbody>
+        </table>
+      </div>
+      <div id="dpr-indicadores-empty" style="padding:1rem; text-align:center; color:var(--color-muted); font-size:.875rem;">
+        No hay indicadores vinculados todavía. Busca uno existente arriba o crea uno nuevo.
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Planilla SGC-FOR-001 automática -->
+  {% if formato_dinamico %}
+  {% formato_visible_edicion formato_dinamico as formato_ok %}
+  {% if formato_ok %}
+  <div class="form-card" style="margin-bottom:1.25rem;">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-file-circle-plus"></i> 5. Planilla {{ formato_dinamico.codigo }} — {{ formato_dinamico.nombre }}</h3>
+    </div>
+    <div class="form-card-body">
+      {% include 'documentos/_formato_dinamico.html' with formato=formato_dinamico respuestas=respuestas_formato read_only=False %}
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+
+  <div style="display:flex; justify-content:flex-end; gap:.75rem; flex-wrap:wrap; margin-bottom:2rem;">
+    <a href="{% if documento %}{% url 'documentos:detalle' tipo=tipo documento_id=documento.uuid %}{% else %}{% url 'documentos:mis_documentos' %}{% endif %}" class="btn btn--ghost">
+      Cancelar
+    </a>
+    <button type="submit" name="accion" value="borrador" class="btn btn--ghost">
+      <i class="fa-regular fa-floppy-disk"></i> Guardar borrador
+    </button>
+    <button type="submit" name="accion" value="enviar" class="btn btn--primary">
+      <i class="fa-solid fa-paper-plane"></i>
+      {% if modo == 'modificar' %}Enviar Planilla de Cambio{% else %}Generar PDF SGC-FOR-017 y Enviar a Aprobación{% endif %}
+    </button>
+  </div>
+</form>
+
+<!-- Modal inline para crear un nuevo Indicador en el catálogo -->
+<div id="dpr-ind-modal" class="dpr-modal-overlay" hidden>
+  <div class="dpr-modal" role="dialog" aria-modal="true" aria-labelledby="dpr-ind-modal-title">
+    <div class="dpr-modal-head">
+      <h3 id="dpr-ind-modal-title" style="margin:0;"><i class="fa-solid fa-chart-line"></i> Nuevo Indicador de Gestión</h3>
+      <button type="button" id="dpr-ind-modal-close" class="btn btn--ghost btn--xs" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="dpr-modal-body">
+      <div id="dpr-ind-modal-error" class="alert alert--danger" hidden></div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="m_ind_nombre">Nombre del indicador *</label>
+        <input id="m_ind_nombre" type="text" class="form-input" placeholder="Ej. % de Cumplimiento de la Planificación">
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="m_ind_objetivo">Objetivo del indicador *</label>
+        <textarea id="m_ind_objetivo" rows="2" class="form-input" placeholder="Para qué se mide este indicador…"></textarea>
+      </div>
+      <div class="dpr-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_tipo">Tipo de cálculo</label>
+          <select id="m_ind_tipo" class="form-input form-select">
+            {% for k, lbl in tipos_calculo_choices %}
+            <option value="{{ k }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_unidad">Unidad</label>
+          <input id="m_ind_unidad" type="text" class="form-input" value="%">
+        </div>
+      </div>
+      <div class="dpr-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_num">Numerador (A)</label>
+          <input id="m_ind_num" type="text" class="form-input" placeholder="Ej. Planes de acción ejecutados">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_den">Denominador (B)</label>
+          <input id="m_ind_den" type="text" class="form-input" placeholder="Ej. Total de planes de acción">
+        </div>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="m_ind_libre">Fórmula libre (opcional)</label>
+        <input id="m_ind_libre" type="text" class="form-input">
+      </div>
+      <div style="padding:.55rem .75rem; background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); font-size:.82rem;">
+        Vista previa fórmula: <strong id="dpr-ind-modal-preview"></strong>
+      </div>
+      <div class="dpr-grid-3">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_freq">Frecuencia base</label>
+          <select id="m_ind_freq" class="form-input form-select">
+            {% for k, lbl in frecuencias_choices %}
+            <option value="{{ k }}" {% if k == 'mensual' %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_meta_op">Criterio meta</label>
+          <select id="m_ind_meta_op" class="form-input form-select">
+            {% for k, lbl in operadores_meta_choices %}
+            <option value="{{ k }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="m_ind_meta_val">Valor meta</label>
+          <input id="m_ind_meta_val" type="number" step="0.01" class="form-input">
+        </div>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="m_ind_resp">Responsable por defecto</label>
+        <input id="m_ind_resp" type="text" class="form-input" placeholder="Ej. Asistente de Fuente de Soda">
+      </div>
+    </div>
+    <div class="dpr-modal-foot">
+      <button type="button" id="dpr-ind-modal-cancel" class="btn btn--ghost btn--sm">Cancelar</button>
+      <button type="button" id="dpr-ind-modal-save" class="btn btn--primary btn--sm">
+        <i class="fa-solid fa-check"></i> Crear y vincular
+      </button>
+    </div>
+  </div>
+</div>
+
+{{ datos_dpr|json_script:"dpr-initial-datos" }}
+{{ indicadores_iniciales|json_script:"dpr-initial-indicadores" }}
+{{ frecuencias_choices|json_script:"dpr-frecuencias-data" }}
+{{ deptos_afectados_ids|json_script:"dpr-initial-deptos-afectados" }}
+{% endblock %}
+
+{% block extra_js %}
+<script defer src="{% static 'js/organigrama/state.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/viewport.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/router.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/renderer.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/editor.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/app.js' %}?v=5"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=2"></script>
+{% endblock %}

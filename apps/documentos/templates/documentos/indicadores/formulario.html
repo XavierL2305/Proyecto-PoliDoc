@@ -1,0 +1,138 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}{% if modo == 'editar' %}Editar {{ indicador.nombre }}{% else %}Nuevo Indicador{% endif %} - POLIDOC{% endblock %}
+
+{% block app_content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
+  <div>
+    <h1 style="font-size:1.35rem; margin:0;">
+      <i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i>
+      {% if modo == 'editar' %}Editar Indicador{% else %}Nuevo Indicador de Gestión{% endif %}
+    </h1>
+    <p style="color:var(--color-muted); font-size:.85rem; margin:.25rem 0 0;">
+      Define la fórmula estructurada (numerador / denominador) para poder reutilizarlo en varios DPRs y medir resultados periódicos.
+    </p>
+  </div>
+  <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">
+    <i class="fa-solid fa-arrow-left"></i> Volver al catálogo
+  </a>
+</div>
+
+<form method="post" class="form-card">
+  {% csrf_token %}
+  <div class="form-card-body" style="display:grid; gap:1rem;">
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="ind_nombre">Nombre del indicador *</label>
+      <input id="ind_nombre" type="text" name="nombre" class="form-input" value="{{ valores.nombre|default:'' }}" required>
+      <small style="color:var(--color-muted); display:block; margin-top:.3rem;">
+        Identificador único conforme a SGC-FOR-017 y SGC-PRG-001 (sin código documental propio; el código oficial lo aporta el DPR que lo respalda).
+      </small>
+    </div>
+
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="ind_objetivo">Objetivo del indicador *</label>
+      <textarea id="ind_objetivo" name="objetivo" rows="2" class="form-input" required>{{ valores.objetivo|default:'' }}</textarea>
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 140px; gap:1rem;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_tipo_calculo">Tipo de cálculo</label>
+        <select id="ind_tipo_calculo" name="tipo_calculo" class="form-input form-select">
+          {% for k, lbl in tipos_calculo %}
+          <option value="{{ k }}" {% if valores.tipo_calculo == k %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_unidad">Unidad</label>
+        <input id="ind_unidad" type="text" name="unidad" class="form-input" value="{{ valores.unidad|default:'%' }}">
+      </div>
+    </div>
+
+    <div id="grupo-fraccion" style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_num">Numerador (A)</label>
+        <input id="ind_num" type="text" name="etiqueta_numerador" class="form-input" value="{{ valores.etiqueta_numerador|default:'' }}" placeholder="Ej. Planes de acción ejecutados">
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_den">Denominador (B)</label>
+        <input id="ind_den" type="text" name="etiqueta_denominador" class="form-input" value="{{ valores.etiqueta_denominador|default:'' }}" placeholder="Ej. Total de planes de acción">
+      </div>
+    </div>
+
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="ind_formula_txt">Fórmula en texto (opcional si llenas Numerador/Denominador)</label>
+      <input id="ind_formula_txt" type="text" name="formula_texto" class="form-input" value="{{ valores.formula_texto|default:'' }}" placeholder="Solo necesario para fórmulas libres o anotación personalizada">
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_freq">Frecuencia por defecto</label>
+        <select id="ind_freq" name="frecuencia" class="form-input form-select">
+          {% for k, lbl in frecuencias %}
+          <option value="{{ k }}" {% if valores.frecuencia == k %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_meta_op">Criterio de meta</label>
+        <select id="ind_meta_op" name="meta_operador" class="form-input form-select">
+          {% for k, lbl in operadores_meta %}
+          <option value="{{ k }}" {% if valores.meta_operador == k %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_meta_val">Valor meta</label>
+        <input id="ind_meta_val" type="number" step="0.01" name="meta_valor" class="form-input" value="{{ valores.meta_valor|default:'' }}">
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="ind_resp">Cargo responsable por defecto</label>
+        <input id="ind_resp" type="text" name="responsable_cargo" class="form-input" value="{{ valores.responsable_cargo|default:'' }}" placeholder="Ej. Asistente de Fuente de Soda">
+      </div>
+      <div class="form-group" style="margin:0;">
+        {% if es_admin %}
+          <label class="form-label" for="ind_depto">Departamento (opcional)</label>
+          <select id="ind_depto" name="departamento" class="form-input form-select">
+            <option value="">Global / Cualquier área</option>
+            {% for d in departamentos %}
+            <option value="{{ d.id }}" {% if valores.departamento == d.id|stringformat:'s' %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
+            {% endfor %}
+          </select>
+        {% elif departamentos|length > 1 %}
+          <label class="form-label" for="ind_depto">Departamento *</label>
+          <select id="ind_depto" name="departamento" class="form-input form-select" required>
+            {% for d in departamentos %}
+            <option value="{{ d.id }}" {% if valores.departamento == d.id|stringformat:'s' %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
+            {% endfor %}
+          </select>
+        {% else %}
+          <label class="form-label" for="ind_depto_ro">Departamento</label>
+          {% for d in departamentos %}
+          <input type="hidden" name="departamento" value="{{ d.id }}">
+          <input id="ind_depto_ro" type="text" class="form-input" value="{{ d.codigo }} — {{ d.nombre }}" readonly>
+          {% endfor %}
+        {% endif %}
+      </div>
+    </div>
+
+    {% if modo == 'editar' %}
+    <label class="form-checkbox-wrapper" style="align-items:center;">
+      <input id="ind_activo" type="checkbox" name="activo" class="form-checkbox" style="margin-top:0;" {% if valores.activo %}checked{% endif %}>
+      <span class="form-checkbox-label" style="color:var(--color-text); font-weight:500;">Indicador activo</span>
+    </label>
+    {% endif %}
+
+    <div style="display:flex; justify-content:flex-end; gap:.75rem; padding-top:.5rem; border-top:1px solid var(--color-border);">
+      <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost">Cancelar</a>
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-floppy-disk"></i> Guardar Indicador
+      </button>
+    </div>
+  </div>
+</form>
+{% endblock %}

@@ -914,19 +914,20 @@
       );
 
       var arrowLbl = document.createElement('label');
-      arrowLbl.style.display = 'flex';
+      arrowLbl.className = 'form-checkbox-wrapper';
       arrowLbl.style.alignItems = 'center';
-      arrowLbl.style.gap = '0.4rem';
       arrowLbl.style.fontSize = '0.82rem';
       var arrowChk = document.createElement('input');
       arrowChk.type = 'checkbox';
       arrowChk.className = 'form-checkbox';
+      arrowChk.style.marginTop = '0';
       arrowChk.checked = Boolean(edge.arrowEnd);
       arrowChk.addEventListener('change', function () {
         store.updateEdge(edge.id, { arrowEnd: arrowChk.checked });
       });
       arrowLbl.appendChild(arrowChk);
       var arrowTxt = document.createElement('span');
+      arrowTxt.className = 'form-checkbox-label';
       arrowTxt.textContent = 'Mostrar flecha en destino';
       arrowLbl.appendChild(arrowTxt);
       inspectorBodyEl.appendChild(arrowLbl);

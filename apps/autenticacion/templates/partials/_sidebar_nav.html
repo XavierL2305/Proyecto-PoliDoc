@@ -59,10 +59,18 @@
               <i class="fa-solid fa-diagram-project" aria-hidden="true"></i><span>Mapa de Procesos</span>
             </a>
             {% endif %}
-            <a href="{% url 'documentos:registros_lista' %}" class="sidebar-item sidebar-item--child {% if 'registro' in url_name %}active{% endif %}"{% if 'registro' in url_name %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-clipboard-check" aria-hidden="true"></i><span>Registros</span>
+            <a href="{% url 'documentos:registros_lista' %}" class="sidebar-item sidebar-item--child {% if 'registro' in url_name or url_name == 'formato_descargar_plantilla' %}active{% endif %}"{% if 'registro' in url_name or url_name == 'formato_descargar_plantilla' %} aria-current="page"{% endif %}>
+              <i class="fa-solid fa-clipboard-check" aria-hidden="true"></i><span>Formularios y Registros</span>
             </a>
             {% if user.perfil.ejerce_jefatura or user.perfil.es_administrador %}
+            <a href="{% url 'documentos:indicadores_lista' %}" class="sidebar-item sidebar-item--child {% if 'indicador' in url_name %}active{% endif %}"{% if 'indicador' in url_name %} aria-current="page"{% endif %}>
+              <i class="fa-solid fa-chart-line" aria-hidden="true"></i><span>Indicadores</span>
+            </a>
+            {% if nav_contexto_anual %}
+            <a href="{% url 'documentos:contexto_lista' %}" class="sidebar-item sidebar-item--child {% if 'contexto_' in url_name %}active{% endif %}"{% if 'contexto_' in url_name %} aria-current="page"{% endif %}>
+              <i class="fa-solid fa-compass" aria-hidden="true"></i><span>Contexto Anual</span>
+            </a>
+            {% endif %}
             <a href="{% url 'documentos:bandeja_aprobaciones' %}" class="sidebar-item sidebar-item--child {% if url_name == 'bandeja_aprobaciones' %}active{% endif %}"{% if url_name == 'bandeja_aprobaciones' %} aria-current="page"{% endif %}>
               <i class="fa-solid fa-stamp" aria-hidden="true"></i><span>Bandeja de aprobaciones</span>
             </a>

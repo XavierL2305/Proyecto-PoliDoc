@@ -194,7 +194,7 @@
         <p class="org-modal-desc">Elige si deseas sobrescribir la versión vigente o generar una nueva versión en el historial.</p>
 
         <label class="org-radio-card">
-          <input type="radio" name="org_version_mode" value="keep" checked>
+          <input type="radio" name="org_version_mode" value="keep" class="form-radio" checked>
           <div>
             <strong>Conservar versión actual (v<span id="org-save-cur-ver">{{ documento.version_actual }}</span>)</strong>
             <small>Actualiza esta versión en caliente sin incrementar el número.</small>
@@ -202,7 +202,7 @@
         </label>
 
         <label class="org-radio-card">
-          <input type="radio" name="org_version_mode" value="bump">
+          <input type="radio" name="org_version_mode" value="bump" class="form-radio">
           <div>
             <strong>Subir a nueva versión (v<span id="org-save-cur-ver-2">{{ documento.version_actual }}</span> → v<span id="org-save-next-ver">{{ documento.proxima_version }}</span>)</strong>
             <small>Conserva la versión anterior en el historial y registra la nueva versión como vigente.</small>
@@ -248,35 +248,35 @@
           <label class="org-form-label">Formato de descarga</label>
           <div class="org-format-grid" id="org-export-formats">
             <label class="org-format-card">
-              <input type="radio" name="org_export_format" value="pdf" checked>
+              <input type="radio" name="org_export_format" value="pdf" class="form-radio" checked>
               <div>
                 <strong>PDF</strong>
                 <small>Institucional SGC</small>
               </div>
             </label>
             <label class="org-format-card">
-              <input type="radio" name="org_export_format" value="vsdx">
+              <input type="radio" name="org_export_format" value="vsdx" class="form-radio">
               <div>
                 <strong>VSDX</strong>
                 <small>Microsoft Visio</small>
               </div>
             </label>
             <label class="org-format-card">
-              <input type="radio" name="org_export_format" value="odg">
+              <input type="radio" name="org_export_format" value="odg" class="form-radio">
               <div>
                 <strong>ODG</strong>
                 <small>LibreOffice Draw</small>
               </div>
             </label>
             <label class="org-format-card">
-              <input type="radio" name="org_export_format" value="png">
+              <input type="radio" name="org_export_format" value="png" class="form-radio">
               <div>
                 <strong>PNG</strong>
                 <small>Imagen alta DPI</small>
               </div>
             </label>
             <label class="org-format-card">
-              <input type="radio" name="org_export_format" value="svg">
+              <input type="radio" name="org_export_format" value="svg" class="form-radio">
               <div>
                 <strong>SVG</strong>
                 <small>Vectorial web</small>
@@ -287,7 +287,7 @@
 
         <div class="org-form-group" id="org-export-paper-group">
           <label class="org-form-label" for="org-export-paper">Tamaño de hoja (PDF)</label>
-          <select id="org-export-paper" class="form-input">
+          <select id="org-export-paper" class="form-input form-select">
             <option value="auto" selected>Automático (ajustado al tamaño)</option>
             <option value="letter">Carta horizontal (Letter)</option>
             <option value="a4">A4 horizontal</option>

@@ -81,10 +81,10 @@ def puede_gestionar_distribucion_registro(usuario, registro):
     if registro.responsable_id == usuario.id:
         return True
     documento = documento_de_contexto(registro)
-    if documento is None:
-        return False
     from ..jefatura import es_jefe_efectivo
 
+    if documento is None:
+        return es_jefe_efectivo(usuario, registro.formato.departamento)
     return es_jefe_efectivo(usuario, documento.departamento)
 
 

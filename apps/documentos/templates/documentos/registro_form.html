@@ -3,17 +3,47 @@
 
 {% block title %}{% if edicion %}Editar{% else %}Nuevo{% endif %} registro - POLIDOC{% endblock %}
 
+{% block extra_css %}
+<style>
+  .via-selector {
+    display: flex;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg-alt);
+    margin-bottom: 1rem;
+  }
+  .via-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  [hidden] { display: none !important; }
+</style>
+{% endblock %}
+
 {% block app_content %}
 <div class="form-card" style="max-width:900px;margin:0 auto;">
-  <div class="form-card-header">
-    <h3>
-      {% if edicion %}Editar{% else %}Nuevo{% endif %} registro ·
-      {{ formato.codigo }} — {{ formato.nombre }}
-    </h3>
-    <p style="font-size:.8rem;color:var(--color-muted);margin:.35rem 0 0;">
-      Edición {{ formato.edicion }} · versión {{ formato.version }}.
-      El código del formato se repite en cada registro.
-    </p>
+  <div class="form-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
+    <div>
+      <h3>
+        {% if edicion %}Editar{% else %}Nuevo{% endif %} registro ·
+        {{ formato.codigo }} — {{ formato.nombre }}
+      </h3>
+      <p style="font-size:.8rem;color:var(--color-muted);margin:.35rem 0 0;">
+        Edición {{ formato.edicion }} · versión {{ formato.version }} · {{ formato.get_frecuencia_display }}.
+      </p>
+    </div>
+    {% if formato.plantilla_xlsx %}
+    <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=formato.id tipo='xlsx' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-file-excel"></i> Descargar plantilla XLSX
+    </a>
+    {% endif %}
   </div>
   <form method="post" enctype="multipart/form-data">
     {% csrf_token %}
@@ -28,38 +58,107 @@
       </div>
       {% endif %}
 
+      {% if formato.modo_registro == 'archivo' %}
+      <div class="alert alert--info" style="margin-bottom:1rem;">
+        <strong>Registro mediante archivo adjunto:</strong> descarga la plantilla oficial, llénala y adjunta el archivo terminado (.xlsx o .pdf).
+      </div>
+      {% elif formato.modo_registro == 'hibrido' %}
+      <div class="via-selector">
+        <span style="font-size:0.85rem;font-weight:600;color:var(--color-muted);">Modalidad de llenado:</span>
+        <label class="via-option">
+          <input type="radio" name="via_registro" value="web" class="form-radio" {% if via_registro != 'archivo' %}checked{% endif %}>
+          Formulario digital en línea
+        </label>
+        <label class="via-option">
+          <input type="radio" name="via_registro" value="archivo" class="form-radio" {% if via_registro == 'archivo' %}checked{% endif %}>
+          Subir plantilla XLSX/PDF llenada
+        </label>
+      </div>
+      {% endif %}
+
       <div class="form-group">
-        <label class="form-label">Título <span style="color:var(--color-danger);">*</span></label>
+        <label class="form-label" for="{{ form.titulo.id_for_label }}">Título <span style="color:var(--color-danger);">*</span></label>
         {{ form.titulo }}
         {% if form.titulo.errors %}<p class="form-error">{{ form.titulo.errors|join:', ' }}</p>{% endif %}
       </div>
       <div class="form-group">
-        <label class="form-label">Descripción</label>
+        <label class="form-label" for="{{ form.descripcion.id_for_label }}">Descripción</label>
         {{ form.descripcion }}
       </div>
       <div style="display:flex;gap:1rem;flex-wrap:wrap;">
         <div class="form-group" style="flex:1 1 200px;">
-          <label class="form-label">Fecha</label>
+          <label class="form-label" for="{{ form.fecha.id_for_label }}">Fecha</label>
           {{ form.fecha }}
         </div>
         <div class="form-group" style="flex:2 1 280px;">
-          <label class="form-label">Archivo (opcional)</label>
+          <label class="form-label" for="{{ form.archivo.id_for_label }}">
+            Archivo
+            <span id="etiqueta-archivo-req" {% if formato.modo_registro != 'archivo' and via_registro != 'archivo' %}hidden{% endif %} style="color:var(--color-danger);">*</span>
+            <span id="etiqueta-archivo-opt" {% if formato.modo_registro == 'archivo' or via_registro == 'archivo' %}hidden{% endif %}>(opcional)</span>
+          </label>
           {{ form.archivo }}
+          {% if edicion and registro.archivo %}
+          <p style="font-size:0.75rem;color:var(--color-muted);margin:0.3rem 0 0;">
+            Actual: <a href="{% url 'documentos:registro_descargar_archivo' registro_uuid=registro.uuid %}">Descargar adjunto actual</a>
+          </p>
+          {% endif %}
+          {% if form.archivo.errors %}<p class="form-error">{{ form.archivo.errors|join:', ' }}</p>{% endif %}
         </div>
       </div>
 
-      <hr style="margin:1.25rem 0;">
-      {% include 'documentos/_formato_dinamico.html' with formato=formato respuestas=respuestas read_only=False %}
+      {% if formato.modo_registro != 'archivo' %}
+      <div id="bloque-formulario-web" {% if formato.modo_registro == 'hibrido' and via_registro == 'archivo' %}hidden{% endif %}>
+        <fieldset id="fieldset-formulario-web" style="border:0;padding:0;margin:0;min-width:0;" {% if formato.modo_registro == 'hibrido' and via_registro == 'archivo' %}disabled{% endif %}>
+          <hr style="margin:1.25rem 0;">
+          {% include 'documentos/_formato_dinamico.html' with formato=formato respuestas=respuestas read_only=False %}
+        </fieldset>
+      </div>
+      {% endif %}
+
+      {% if not formato.requiere_aprobacion %}
+      <div class="form-checkbox-wrapper" style="margin-top:1rem;padding:0.75rem 1rem;border:1px solid var(--color-border);border-radius:var(--radius);background:var(--color-bg-alt);">
+        <input type="checkbox" name="cerrar_directo" id="id_cerrar_directo" value="1" class="form-checkbox">
+        <label class="form-checkbox-label" for="id_cerrar_directo">
+          <strong>Guardar y completar directamente</strong> (este formato operativo no requiere revisión ni firma)
+        </label>
+      </div>
+      {% endif %}
     </div>
     <div class="form-card-footer">
       {% if edicion %}
       <a class="btn btn--ghost"
          href="{% url 'documentos:registro_detalle' registro_uuid=registro.uuid %}">Cancelar</a>
       {% else %}
-      <a class="btn btn--ghost" href="{% url 'documentos:registros_lista' %}">Cancelar</a>
+      <a class="btn btn--ghost" href="{% url 'documentos:registro_formato_lista' codigo=formato.codigo %}">Cancelar</a>
       {% endif %}
       <button type="submit" class="btn btn--primary">Guardar registro</button>
     </div>
   </form>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% if formato.modo_registro == 'hibrido' %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var radios = document.querySelectorAll('input[name="via_registro"]');
+  var bloqueWeb = document.getElementById('bloque-formulario-web');
+  var fieldsetWeb = document.getElementById('fieldset-formulario-web');
+  var reqTag = document.getElementById('etiqueta-archivo-req');
+  var optTag = document.getElementById('etiqueta-archivo-opt');
+  if (!radios.length || !bloqueWeb) return;
+
+  var syncVia = function () {
+    var sel = document.querySelector('input[name="via_registro"]:checked');
+    var esArchivo = sel && sel.value === 'archivo';
+    bloqueWeb.hidden = esArchivo;
+    if (fieldsetWeb) fieldsetWeb.disabled = esArchivo;
+    if (reqTag) reqTag.hidden = !esArchivo;
+    if (optTag) optTag.hidden = esArchivo;
+  };
+  radios.forEach(function (r) { r.addEventListener('change', syncVia); });
+  syncVia();
+});
+</script>
+{% endif %}
 {% endblock %}

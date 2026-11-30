@@ -30,7 +30,7 @@
         <div class="formato-readonly-value">{% firstof val "—" %}</div>
 
       {% elif campo.tipo == 'select' %}
-        <div class="formato-readonly-value">{% firstof val "—" %}</div>
+        <div class="formato-readonly-value">{{ val|etiqueta_opcion:campo.opciones }}</div>
 
       {% elif campo.tipo == 'checkbox_grupo' %}
         <div class="formato-readonly-value">
@@ -55,7 +55,7 @@
               <tr>
                 <td>{{ forloop.counter }}</td>
                 {% for col in campo.config_tabla.columnas %}
-                <td>{{ fila|get_item:col.clave }}</td>
+                <td>{{ fila|etiqueta_celda_tabla:col }}</td>
                 {% endfor %}
               </tr>
               {% endfor %}
@@ -110,7 +110,7 @@
 
       {% elif campo.tipo == 'select' %}
         <select id="campo_{{ campo.clave }}" name="campo_{{ campo.clave }}"
-                class="form-input" {% if campo.requerido %}required{% endif %}>
+                class="form-input form-select" {% if campo.requerido %}required{% endif %}>
           <option value="">Seleccione...</option>
           {% for opt in campo.opciones %}
           <option value="{{ opt|opt_valor }}" {% if val == opt|opt_valor %}selected{% endif %}>{{ opt|opt_etiqueta }}</option>
@@ -121,7 +121,7 @@
         <div class="formato-checkbox-group">
           {% for opt in campo.opciones %}
           <label class="formato-checkbox-item">
-            <input type="checkbox" name="campo_{{ campo.clave }}" value="{{ opt|opt_valor }}"
+            <input type="checkbox" class="form-checkbox" name="campo_{{ campo.clave }}" value="{{ opt|opt_valor }}"
                    {% if opt|opt_valor in val|a_lista %}checked{% endif %}>
             {{ opt|opt_etiqueta }}
           </label>
@@ -171,15 +171,104 @@
   {% campo_visible_edicion campo as campo_ok %}
   {% if campo.tipo == 'tabla' and campo_ok %}
   (function() {
-    var campo_clave = '{{ campo.clave }}';
+    var campo_clave = {{ campo.clave|to_json|safe }};
     var tbody = document.querySelector('[data-campo="' + campo_clave + '"] .tabla-body');
     var columnas = {{ campo.config_tabla.columnas|to_json|safe }};
+    if (!Array.isArray(columnas)) columnas = [];
     var storedData = {{ respuestas|get_item:campo.clave|to_json|safe }};
     var maxFilas = {% if campo.config_tabla.max_filas %}{{ campo.config_tabla.max_filas }}{% else %}0{% endif %};
     var addBtn = document.querySelector('.tabla-add-btn[data-campo="' + campo_clave + '"]');
     function syncAddButton() {
       if (!addBtn || !maxFilas) return;
       addBtn.disabled = tbody.children.length >= maxFilas;
+    }
+
+    function normSiNoVal(v) {
+      if (v === true) return 'si';
+      if (v === false) return 'no';
+      var low = String(v).trim().toLowerCase();
+      if (low === 'si' || low === 'sí' || low === 's' || low === '1' || low === 'true' || low === 'x') return 'si';
+      if (low === 'no' || low === 'n' || low === '0' || low === 'false') return 'no';
+      return '';
+    }
+
+    function buildCellControl(col, data) {
+      var tipo = String(col.tipo || '').trim().toLowerCase();
+      var ctrl;
+      if (tipo === 'si_no') {
+        ctrl = document.createElement('select');
+        [['', '—'], ['si', 'Sí'], ['no', 'No']].forEach(function(par) {
+          var optEl = document.createElement('option');
+          optEl.value = par[0];
+          optEl.textContent = par[1];
+          ctrl.appendChild(optEl);
+        });
+      } else if (tipo === 'select' || tipo === 'marca_opciones') {
+        ctrl = document.createElement('select');
+        var optVacia = document.createElement('option');
+        optVacia.value = '';
+        optVacia.textContent = 'Seleccione…';
+        ctrl.appendChild(optVacia);
+        (col.opciones || []).forEach(function(op) {
+          var optEl = document.createElement('option');
+          if (op && typeof op === 'object') {
+            optEl.value = (op.valor !== undefined && op.valor !== null)
+              ? String(op.valor)
+              : String(op.etiqueta || '');
+            optEl.textContent = String(
+              (op.etiqueta !== undefined && op.etiqueta !== null) ? op.etiqueta : optEl.value
+            );
+          } else {
+            optEl.value = String(op);
+            optEl.textContent = String(op);
+          }
+          ctrl.appendChild(optEl);
+        });
+      } else if (tipo === 'textarea') {
+        ctrl = document.createElement('textarea');
+        ctrl.rows = 2;
+      } else if (tipo === 'fecha') {
+        ctrl = document.createElement('input');
+        ctrl.type = 'date';
+      } else if (tipo === 'hora') {
+        ctrl = document.createElement('input');
+        ctrl.type = 'time';
+      } else if (tipo === 'entero') {
+        ctrl = document.createElement('input');
+        ctrl.type = 'number';
+        ctrl.step = '1';
+        ctrl.min = '0';
+      } else if (tipo === 'numero') {
+        ctrl = document.createElement('input');
+        ctrl.type = 'number';
+        ctrl.step = 'any';
+        ctrl.min = '0';
+      } else {
+        ctrl = document.createElement('input');
+        ctrl.type = 'text';
+        if (tipo === 'combo' && Array.isArray(col.opciones) && col.opciones.length) {
+          var listId = 'dl_' + campo_clave + '_' + col.clave;
+          if (!document.getElementById(listId)) {
+            var dl = document.createElement('datalist');
+            dl.id = listId;
+            col.opciones.forEach(function(op) {
+              var optEl = document.createElement('option');
+              optEl.value = (op && typeof op === 'object')
+                ? String((op.valor !== undefined && op.valor !== null) ? op.valor : (op.etiqueta || ''))
+                : String(op);
+              dl.appendChild(optEl);
+            });
+            (tbody.parentNode.parentNode || tbody.parentNode).appendChild(dl);
+          }
+          ctrl.setAttribute('list', listId);
+        }
+      }
+      ctrl.dataset.col = col.clave;
+      ctrl.autocomplete = 'off';
+      if (data && data[col.clave] !== undefined && data[col.clave] !== null && data[col.clave] !== '') {
+        ctrl.value = (tipo === 'si_no') ? normSiNoVal(data[col.clave]) : String(data[col.clave]);
+      }
+      return ctrl;
     }
 
     function buildRow(data) {
@@ -189,12 +278,7 @@
       tr.appendChild(numTd);
       columnas.forEach(function(col) {
         var td = document.createElement('td');
-        var inp = document.createElement('input');
-        inp.type = 'text';
-        inp.dataset.col = col.clave;
-        inp.autocomplete = 'off';
-        if (data && data[col.clave]) inp.value = data[col.clave];
-        td.appendChild(inp);
+        td.appendChild(buildCellControl(col, data));
         tr.appendChild(td);
       });
       var rmTd = document.createElement('td');
@@ -234,10 +318,10 @@
         var result = [];
         rows.forEach(function(row) {
           var obj = {};
-          row.querySelectorAll('input[type="text"]').forEach(function(inp) {
+          row.querySelectorAll('[data-col]').forEach(function(inp) {
             obj[inp.dataset.col] = inp.value;
           });
-          var hasValues = Object.values(obj).some(function(v) { return v.trim(); });
+          var hasValues = Object.values(obj).some(function(v) { return String(v).trim(); });
           if (hasValues) result.push(obj);
         });
         var hidden = document.querySelector('.tabla-json[data-campo="' + campo_clave + '"]');

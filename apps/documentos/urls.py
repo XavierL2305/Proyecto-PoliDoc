@@ -1,6 +1,10 @@
 from django.urls import path
 from . import views
 from . import api
+from . import views_contexto
+from . import views_dpr
+from . import views_hub_formatos
+from . import views_indicadores
 from . import views_organigrama
 
 app_name = 'documentos'
@@ -155,8 +159,9 @@ urlpatterns = [
     path('delegaciones/', views.delegaciones_jefatura, name='delegaciones_jefatura'),
     path('delegaciones/<int:deleg_id>/revocar/', views.revocar_delegacion, name='revocar_delegacion'),
 
-    # Registros de formato (DEBE ir antes del genérico <str:tipo>/<uuid:/>)
-    path('registros/', views.registros_lista, name='registros_lista'),
+    # Registros de formato y Hub Operativo (DEBE ir antes del genérico <str:tipo>/<uuid:/>)
+    path('registros/', views_hub_formatos.registros_hub, name='registros_lista'),
+    path('registros/formato/<str:codigo>/', views_hub_formatos.registro_formato_lista, name='registro_formato_lista'),
     path('registros/nuevo/', views.registro_crear, name='registro_crear'),
     path('registros/<uuid:registro_uuid>/', views.registro_detalle, name='registro_detalle'),
     path('registros/<uuid:registro_uuid>/editar/', views.registro_editar, name='registro_editar'),
@@ -165,10 +170,12 @@ urlpatterns = [
     path('registros/<uuid:registro_uuid>/rechazar/', views.registro_rechazar, name='registro_rechazar'),
     path('registros/<uuid:registro_uuid>/xlsx/', views.registro_xlsx, name='registro_xlsx'),
     path('registros/<uuid:registro_uuid>/pdf/', views.registro_pdf, name='registro_pdf'),
+    path('registros/<uuid:registro_uuid>/archivo/', views_hub_formatos.registro_descargar_archivo, name='registro_descargar_archivo'),
     path('registros/<uuid:registro_uuid>/distribuir/', views.registro_distribuir, name='registro_distribuir'),
     path('registros/<uuid:registro_uuid>/distribucion/<int:dist_id>/acuse/', views.registro_subir_acuse, name='registro_subir_acuse'),
     path('registros/<uuid:registro_uuid>/distribucion/<int:dist_id>/revocar/', views.registro_revocar_distribucion, name='registro_revocar_distribucion'),
     path('registros/<uuid:registro_uuid>/constancia/<str:formato>/', views.registro_constancia, name='registro_constancia'),
+    path('formatos/<int:formato_id>/plantilla/<str:tipo>/', views_hub_formatos.formato_descargar_plantilla, name='formato_descargar_plantilla'),
 
     # Organigrama y Mapa de Procesos Interactivos (DEBE ir antes del genérico <str:tipo>/<uuid:/>)
     path('organigrama/', views_organigrama.organigrama_index, name='organigrama_index'),
@@ -185,6 +192,26 @@ urlpatterns = [
     path('mapa-procesos/accesos/<int:usuario_id>/revocar/', views_organigrama.mapa_procesos_acceso_revocar, name='mapa_procesos_acceso_revocar'),
     path('mapa-procesos/<str:empresa>/constructor/', views_organigrama.mapa_procesos_constructor, name='mapa_procesos_constructor'),
     path('mapa-procesos/<uuid:documento_id>/visor/', views_organigrama.mapa_procesos_visor, name='mapa_procesos_visor'),
+
+    # Catálogo escalable de Indicadores de Gestión + modificación digital DPR
+    path('indicadores/', views_indicadores.indicadores_lista, name='indicadores_lista'),
+    path('indicadores/nuevo/', views_indicadores.indicador_crear, name='indicador_crear'),
+    path('indicadores/<uuid:indicador_uuid>/', views_indicadores.indicador_detalle, name='indicador_detalle'),
+    path('indicadores/<uuid:indicador_uuid>/editar/', views_indicadores.indicador_editar, name='indicador_editar'),
+    path('api/indicadores/buscar/', views_indicadores.api_indicadores_buscar, name='api_indicadores_buscar'),
+    path('api/indicadores/crear/', views_indicadores.api_indicador_crear, name='api_indicador_crear'),
+    path('dpr/<uuid:documento_id>/modificar/', views_dpr.dpr_modificar, name='dpr_modificar'),
+
+    # Fase 0: Contexto Anual de la Organización (Porter + PESTEL -> FODA -> Riesgos -> PTR/PAO)
+    path('contexto-anual/', views_contexto.contexto_lista, name='contexto_lista'),
+    path('contexto-anual/iniciar/', views_contexto.contexto_iniciar, name='contexto_iniciar'),
+    path('contexto-anual/<uuid:analisis_uuid>/', views_contexto.contexto_workspace, name='contexto_workspace'),
+    path('contexto-anual/<uuid:analisis_uuid>/estado/', views_contexto.contexto_cambiar_estado, name='contexto_cambiar_estado'),
+    path('contexto-anual/<uuid:analisis_uuid>/descargar/<str:formato>/', views_contexto.contexto_descargar, name='contexto_descargar'),
+    path('api/contexto-anual/<uuid:analisis_uuid>/factores/', views_contexto.api_contexto_guardar_factores, name='api_contexto_guardar_factores'),
+    path('api/contexto-anual/<uuid:analisis_uuid>/riesgos/', views_contexto.api_contexto_guardar_riesgos, name='api_contexto_guardar_riesgos'),
+    path('api/contexto-anual/<uuid:analisis_uuid>/planes/', views_contexto.api_contexto_guardar_planes, name='api_contexto_guardar_planes'),
+    path('api/contexto-anual/<uuid:analisis_uuid>/meta/', views_contexto.api_contexto_guardar_meta, name='api_contexto_guardar_meta'),
 
     # Detalle, editar, eliminar (genérico - DEBE ir después de rutas específicas)
     path('<str:tipo>/<uuid:documento_id>/', views.detalle_documento, name='detalle'),
@@ -274,8 +301,11 @@ urlpatterns = [
     path('configuracion/transferencia-masiva/', views.transferencia_masiva, name='transferencia_masiva'),
     path('configuracion/roles-permisos/', views.roles_permisos, name='roles_permisos'),
     path('configuracion/formatos/', views.formatos_lista, name='formatos_lista'),
+    path('configuracion/formatos/api/siguiente-codigo/', views_hub_formatos.api_formato_siguiente_codigo, name='api_formato_siguiente_codigo'),
     path('configuracion/formatos/nuevo/', views.formato_crear, name='formato_crear'),
     path('configuracion/formatos/<int:formato_id>/editar/', views.formato_editar, name='formato_editar'),
+    path('configuracion/formatos/<int:formato_id>/accesos/', views_hub_formatos.formato_accesos, name='formato_accesos'),
+    path('configuracion/formatos/<int:formato_id>/accesos/<int:usuario_id>/revocar/', views_hub_formatos.formato_acceso_revocar, name='formato_acceso_revocar'),
     path('configuracion/formatos/<int:formato_id>/desactivar/', views.formato_eliminar, name='formato_eliminar'),
     path('configuracion/formatos/<int:formato_id>/reactivar/', views.formato_reactivar, name='formato_reactivar'),
     path('configuracion/formatos/<int:formato_id>/constructor/', views.formato_constructor, name='formato_constructor'),

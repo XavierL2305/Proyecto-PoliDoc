@@ -70,7 +70,7 @@
       <i class="fa-solid fa-eye"></i> Preview
     </a>
     {% if formato.plantilla_xlsx %}
-    <a href="{{ formato.plantilla_xlsx.url }}" class="btn btn--ghost btn--sm" download>
+    <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=formato.id tipo='xlsx' %}" class="btn btn--ghost btn--sm">
       <i class="fa-solid fa-file-excel"></i> Plantilla XLSX
     </a>
     {% endif %}

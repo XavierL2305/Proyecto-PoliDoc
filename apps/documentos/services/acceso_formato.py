@@ -232,3 +232,150 @@ def revocar_tipo(usuario, tipo_o_key):
     return AccesoFormato.objects.filter(
         tipo_documento__key=key, usuario=usuario, activo=True,
     ).update(activo=False)
+
+
+# ---------------------------------------------------------------------------
+# Formularios operativos por departamento (Hub de Formularios y Registros)
+# ---------------------------------------------------------------------------
+
+#: Formatos con vista exclusiva propia (no se llenan desde el Hub genérico).
+CODIGOS_VISTA_EXCLUSIVA = frozenset({
+    'SGC-FOR-006', 'SGC-FOR-007', 'SGC-FOR-009',
+})
+
+
+def _deptos_del_formato(formato):
+    ids = set()
+    if formato.departamento_id:
+        ids.add(formato.departamento_id)
+    for depto in formato.departamentos_compartidos.all():
+        ids.add(depto.id)
+    return ids
+
+
+def mapa_concesiones_usuario(usuario):
+    """Precarga ``{formato_id: nivel}`` de concesiones activas en una query."""
+    if not _autenticado(usuario):
+        return {}
+    return dict(
+        AccesoFormato.objects.filter(
+            usuario=usuario, activo=True, formato_id__isnull=False,
+        ).values_list('formato_id', 'nivel')
+    )
+
+
+def _concesion_suficiente(usuario, formato, para_crear, concesiones_map=None):
+    if concesiones_map is not None:
+        nivel = concesiones_map.get(formato.id)
+        if not nivel:
+            return False
+        return nivel == NIVEL_EDITAR if para_crear else True
+    actual = concesion(usuario, formato)
+    if actual is None:
+        return False
+    return actual.nivel == NIVEL_EDITAR if para_crear else True
+
+
+def puede_usar_formato(usuario, formato, *, para_crear=True,
+                       concesiones_map=None, jefados=None):
+    """Quién ve el formato en el Hub (``para_crear=False``) o crea registros.
+
+    Reglas por ``visibilidad``: ``todos`` (cualquier autenticado),
+    ``departamento`` (dueño/compartidos o su jefatura), ``jefaturas`` (jefes
+    efectivos, incl. delegados) y ``restringido`` (solo ``AccesoFormato``).
+    Una concesión activa de ``AccesoFormato`` siempre habilita (``editar``
+    para crear). El administrador siempre puede.
+    """
+    from ..jefatura import departamentos_jefados
+
+    if not _autenticado(usuario) or formato is None or not formato.activo:
+        return False
+    if para_crear and (
+        not formato.permite_registros
+        or formato.codigo in CODIGOS_VISTA_EXCLUSIVA
+    ):
+        return False
+    if es_administrador(usuario):
+        return True
+    visibilidad = formato.visibilidad
+    if visibilidad == 'todos':
+        return True
+    if _concesion_suficiente(
+        usuario, formato, para_crear, concesiones_map=concesiones_map,
+    ):
+        return True
+    deptos = _deptos_del_formato(formato)
+    jefados_set = (
+        jefados if jefados is not None else departamentos_jefados(usuario)
+    )
+    perfil = getattr(usuario, 'perfil', None)
+    if visibilidad == 'departamento':
+        if perfil is not None and perfil.departamento_id in deptos:
+            return True
+        return bool(jefados_set & deptos)
+    if visibilidad == 'jefaturas':
+        if not jefados_set:
+            return False
+        if not deptos or bool(jefados_set & deptos):
+            return True
+        depto_dueno = getattr(formato, 'departamento', None)
+        return bool(depto_dueno and depto_dueno.codigo == 'SGC')
+    return False
+
+
+def formatos_accesibles(usuario, *, solo_registrables=False,
+                        excluir_exclusivos=True):
+    """Lista de formatos activos que ``usuario`` puede ver/usar en el Hub."""
+    from ..jefatura import departamentos_jefados
+    from ..models import Formato
+
+    qs = Formato.objects.filter(activo=True).select_related(
+        'departamento', 'documento_procedimiento',
+    ).prefetch_related('departamentos_compartidos').order_by('codigo')
+    if solo_registrables:
+        qs = qs.filter(permite_registros=True)
+
+    es_admin = es_administrador(usuario)
+    concesiones_map = None if es_admin else mapa_concesiones_usuario(usuario)
+    jefados = None if es_admin else departamentos_jefados(usuario)
+
+    resultado = []
+    for formato in qs:
+        if excluir_exclusivos and formato.codigo in CODIGOS_VISTA_EXCLUSIVA:
+            continue
+        if puede_usar_formato(
+            usuario,
+            formato,
+            para_crear=solo_registrables,
+            concesiones_map=concesiones_map,
+            jefados=jefados,
+        ):
+            resultado.append(formato)
+    return resultado
+
+
+def sugerir_siguiente_codigo_formato(departamento):
+    """Siguiente ``{DEPTO}-FOR-NNN`` consultando ``Formato`` y ``Documento``."""
+    import re
+
+    from ..models import Documento, Formato
+
+    prefijo = (getattr(departamento, 'codigo', '') or '').strip()
+    if not prefijo:
+        return ''
+    patron = re.compile(
+        rf'^{re.escape(prefijo)}-FOR-(\d+)$', re.IGNORECASE,
+    )
+    maximo = 0
+    codigos = list(
+        Formato.objects.filter(codigo__istartswith=f'{prefijo}-FOR-')
+        .values_list('codigo', flat=True)
+    ) + list(
+        Documento.objects.filter(codigo__istartswith=f'{prefijo}-FOR-')
+        .values_list('codigo', flat=True)
+    )
+    for codigo in codigos:
+        encontrado = patron.match(codigo or '')
+        if encontrado:
+            maximo = max(maximo, int(encontrado.group(1)))
+    return f'{prefijo}-FOR-{maximo + 1:03d}'

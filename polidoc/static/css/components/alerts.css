@@ -14,6 +14,10 @@
   animation: alertSlideIn 0.2s ease;
 }
 
+.alert[hidden] {
+  display: none !important;
+}
+
 @keyframes alertSlideIn {
   from {
     opacity: 0;

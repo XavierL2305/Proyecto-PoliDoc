@@ -1,0 +1,517 @@
+"""Catálogo oficial declarativo de los 38 formularios XLSX (Fase 3).
+
+Incluye:
+- 33 formularios de Fuente de Soda (``FS-FOR-001`` .. ``FS-FOR-033``).
+- 5 formularios de Servicio de Nutrición y Dietética (``SNd-FOR-001`` .. ``SNd-FOR-005``).
+
+Todos se dan de alta inicialmente en ``modo_registro='archivo'`` (plantilla XLSX
+descargable y subida de archivo llenado), enlazados a su procedimiento padre y
+sincronizados en Lista Maestra ``SGC-FOR-006``. ``FS-FOR-022..025`` mantienen
+``permite_registros=False`` para evitar duplicar el módulo interactivo de Fase 0
+(``contexto-anual/``).
+"""
+from pathlib import Path
+import unicodedata
+
+
+CODIGOS_CONTEXTO_ANUAL = frozenset({
+    'FS-FOR-022',
+    'FS-FOR-023',
+    'FS-FOR-024',
+    'FS-FOR-025',
+})
+
+
+def _item(
+    codigo,
+    nombre,
+    fecha_vigencia,
+    documento_procedimiento_codigo,
+    procedimiento,
+    archivo_relativo,
+    *,
+    departamento_codigo='FS',
+    departamentos_compartidos=(),
+    visibilidad='departamento',
+    permite_registros=True,
+    requiere_aprobacion=False,
+    frecuencia='evento',
+):
+    return {
+        'codigo': codigo,
+        'nombre': nombre,
+        'version': '1',
+        'edicion': '1',
+        'fecha_vigencia': fecha_vigencia,
+        'documento_procedimiento_codigo': documento_procedimiento_codigo,
+        'procedimiento': procedimiento,
+        'departamento_codigo': departamento_codigo,
+        'departamentos_compartidos': tuple(departamentos_compartidos),
+        'visibilidad': visibilidad,
+        'modo_registro': 'archivo',
+        'permite_registros': permite_registros,
+        'requiere_aprobacion': requiere_aprobacion,
+        'frecuencia': frecuencia,
+        'requiere_contexto_documento': False,
+        'aplica_creacion': False,
+        'aplica_modificacion': False,
+        'aplica_eliminacion': False,
+        'archivo_relativo': archivo_relativo,
+    }
+
+
+FORMATOS_OFICIALES = (
+    _item(
+        'FS-FOR-001',
+        'Registro de No Conformidades en Almacén',
+        '2025-07-01',
+        'FS-PRE-008',
+        'FS-PRE-008 Almacenamiento',
+        'FS-FOR-001 Registro de no conformidades en almacén.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='evento',
+    ),
+    _item(
+        'FS-FOR-002',
+        'Registro Control de Almuerzos',
+        '2026-04-09',
+        'FS-PRE-011',
+        'FS-PRE-011 Preparación de Alimentos',
+        'FS-FOR-002 Registro Control de Almuerzos.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-003',
+        'Registro de Tabulación Consulta de Coincidencia',
+        '2025-07-01',
+        'FS-PRE-013',
+        'FS-PRE-013 Entrega de Alimentos',
+        'FS-FOR-003 Registro de tabulaciòn consulta de coincidencia.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='mensual',
+    ),
+    _item(
+        'FS-FOR-004',
+        'Información del Proveedor',
+        '2025-09-11',
+        'FS-PRE-001',
+        'FS-PRE-001 Provisión Externa — Fuente de Soda',
+        'FS-FOR-004 Informe de Proveedor.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='evento',
+    ),
+    _item(
+        'FS-FOR-005',
+        'Registro de Proveedores',
+        '2025-09-10',
+        'FS-PRE-001',
+        'FS-PRE-001 Provisión Externa — Fuente de Soda',
+        'FS-FOR-005 Registro de Proveedores.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='mensual',
+    ),
+    _item(
+        'FS-FOR-006',
+        'Evaluación de Proveedores',
+        '2025-09-12',
+        'FS-PRE-001',
+        'FS-PRE-001 Provisión Externa — Fuente de Soda',
+        'FS-FOR-006 Evaluaciòn de Proveedores.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='semestral',
+    ),
+    _item(
+        'FS-FOR-007',
+        'Objetivos de la Calidad y Planificación para Lograrlos',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-007 Obj cal y pla para lograrlos.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-008',
+        'Presupuesto',
+        '2025-07-01',
+        'FS-PRE-006',
+        'FS-PRE-006 Recepción del Cliente Corporativo',
+        'FS-FOR-008 Presupuesto.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='evento',
+    ),
+    _item(
+        'FS-FOR-009',
+        'Orden de Compra',
+        '2025-12-12',
+        'FS-PRE-002',
+        'FS-PRE-002 Ejecución de Compras',
+        'FS-FOR-009 Orden de Compra.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='evento',
+    ),
+    _item(
+        'FS-FOR-010',
+        'Solicitud de Requerimientos',
+        '2026-01-09',
+        'FS-PRE-002',
+        'FS-PRE-002 Ejecución de Compras',
+        'FS-FOR-010 Solicitud de Requerimientos.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='semanal',
+    ),
+    _item(
+        'FS-FOR-011',
+        'Control de Temperatura y Humedad de Almacenamiento',
+        '2026-01-28',
+        'FS-PRE-008',
+        'FS-PRE-008 Almacenamiento',
+        'FS-FOR-011 Control de temperaturas y humedades.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-012',
+        'Control de Temperatura de Almacenamiento — Refrigerador',
+        '2026-01-28',
+        'FS-PRE-008',
+        'FS-PRE-008 Almacenamiento',
+        'FS-FOR-012 Control de temperaturas.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-013',
+        'Control de Temperatura de Almacenamiento — Congelador',
+        '2026-01-28',
+        'FS-PRE-008',
+        'FS-PRE-008 Almacenamiento',
+        'FS-FOR-013 Control de temperaturas.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-014',
+        'Plan de Control de Plagas y Roedores',
+        '2026-01-28',
+        'FS-PRE-008',
+        'FS-PRE-008 Almacenamiento (ref. también en FS-PRE-010 POES)',
+        'FS-FOR-014 Plan de Control de Plagas y Roedores.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='mensual',
+    ),
+    _item(
+        'FS-FOR-015',
+        'Requisiciones Internas',
+        '2026-02-23',
+        'FS-PRE-009',
+        'FS-PRE-009 Control de Mercancía a través de Inventarios',
+        'FS-FOR-015 Requisiciones Internas.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='evento',
+    ),
+    _item(
+        'FS-FOR-016',
+        'Consumos de Producción',
+        '2026-02-23',
+        'FS-PRE-011',
+        'FS-PRE-011 Preparación de Alimentos',
+        'FS-FOR-016 Consumos de Producciòn.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-017',
+        'Conteo Entrega de Guardia',
+        '2026-02-23',
+        'FS-PRE-009',
+        'FS-PRE-009 Control de Mercancía a través de Inventarios',
+        'FS-FOR-017 Conteo entrega de guardia.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-018',
+        'Reposición de Mercancía para la Prestación del Servicio',
+        '2026-02-23',
+        'FS-PRE-009',
+        'FS-PRE-009 Control de Mercancía a través de Inventarios',
+        'FS-FOR-018 Reposición de mercancia.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-019',
+        'Requisición Interna de Insumos de Limpieza',
+        '2026-03-06',
+        'FS-PRE-010',
+        'FS-PRE-010 Procedimiento Operativo Estandarizado de Saneamiento (POES)',
+        'FS-FOR-019 Requisición Interna.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='semanal',
+    ),
+    _item(
+        'FS-FOR-020',
+        'Planificación de Menú',
+        '2026-04-24',
+        'FS-PRE-011',
+        'FS-PRE-011 Preparación de Alimentos',
+        'FS-FOR-020 Planificación de Menú.xlsx',
+        requiere_aprobacion=True,
+        frecuencia='semanal',
+    ),
+    _item(
+        'FS-FOR-021',
+        'Registro de Desinfección de Utensilios',
+        '2026-04-29',
+        'FS-PRE-012',
+        'FS-PRE-012 Lavado de Utensilios',
+        'FS-FOR-021 Registro de Desinfección de utensilios.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'FS-FOR-022',
+        'Contexto de la Organización',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-022 Contexto de la Organización.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        permite_registros=False,
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-023',
+        'Análisis de Riesgos',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-023 Analisis de Riesgos.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        permite_registros=False,
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-024',
+        'Plan para Tratamiento de Riesgos (PTR)',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-024 Plan de Tratamiento para Riesgos.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        permite_registros=False,
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-025',
+        'Plan para Abordar Oportunidades (PAO)',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-025 Plan de Tratamiento para abordar oportunidades.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        permite_registros=False,
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-026',
+        'Partes Interesadas',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-026 Partes Interesadas.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-027',
+        'Requisitos Pertinentes de las Partes Interesadas',
+        '2025-03-18',
+        'FS-DPR-001',
+        'FS-DPR-001 Planificación Estratégica',
+        'FS-FOR-027 Requisitos de partes interesadas.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-028',
+        'Registro de Llamadas al Cliente',
+        '2026-06-11',
+        'FS-PRE-015',
+        'FS-PRE-015 Post Venta — Fuente de Soda Policlínica',
+        'FS-FOR-028 Registro de llamadas al cliente.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='evento',
+    ),
+    _item(
+        'FS-FOR-029',
+        'Control de Inventario de Utensilios',
+        '2026-05-20',
+        'FS-PRE-009',
+        'FS-PRE-009 Control de Mercancía a través de Inventarios',
+        'FS-FOR-029 Inventario de Utensilios.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='mensual',
+    ),
+    _item(
+        'FS-FOR-030',
+        'Plan de la Comunicación',
+        '2026-08-10',
+        None,
+        '7.4 Comunicación — Plan de la Comunicación',
+        'FS-FOR-030 Plan de la Comunicación Fuente.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        requiere_aprobacion=True,
+        frecuencia='anual',
+    ),
+    _item(
+        'FS-FOR-031',
+        'Método para Realizar la Medición de las Encuestas',
+        '2026-06-03',
+        'FS-PRE-014',
+        'FS-PRE-014 Medición de la Satisfacción del Cliente',
+        'FS-FOR-031 Método para realizar la medición de las encuestas.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='mensual',
+    ),
+    _item(
+        'FS-FOR-032',
+        'Encuesta de Satisfacción del Cliente',
+        '2026-06-03',
+        'FS-PRE-014',
+        'FS-PRE-014 Medición de la Satisfacción del Cliente',
+        'FS-FOR-032 Encuesta de Satisfacción.xlsx',
+        requiere_aprobacion=False,
+        frecuencia='mensual',
+    ),
+    _item(
+        'FS-FOR-033',
+        'Análisis y Evaluación de la Encuesta de Satisfacción',
+        '2026-06-03',
+        'FS-PRE-014',
+        'FS-PRE-014 Medición de la Satisfacción del Cliente',
+        'FS-FOR-033 Analisis y Evaluación de la encuesta de satisfacción.xlsx',
+        departamentos_compartidos=('GG', 'SGC'),
+        visibilidad='jefaturas',
+        requiere_aprobacion=True,
+        frecuencia='mensual',
+    ),
+    _item(
+        'SNd-FOR-001',
+        'Plan de Dietas',
+        '2025-08-01',
+        'SNd-PRE-001',
+        'SNd-PRE-001 Planificación del Menú de Dietas para Pacientes',
+        'Servicio de Dietetica/SNd-FOR-001 Plan de Dietas.xlsx',
+        departamento_codigo='SNd',
+        departamentos_compartidos=('FS',),
+        visibilidad='departamento',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'SNd-FOR-002',
+        'Solicitud de Insumos de Dietas',
+        '2025-08-01',
+        'SNd-PRE-002',
+        'SNd-PRE-002 Solicitud de Dietas (y ref. en SNd-PRE-001)',
+        'Servicio de Dietetica/SNd-FOR-002 Solicitud de Insumos de Dietas.xlsx',
+        departamento_codigo='SNd',
+        departamentos_compartidos=('FS',),
+        visibilidad='departamento',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'SNd-FOR-003',
+        'Registro de Dietas Servidas Correctamente',
+        '2025-07-04',
+        'SNd-PRE-003',
+        'SNd-PRE-003 Servir Dietas para Pacientes',
+        'Servicio de Dietetica/SNd-FOR-003 Registro de Dietas servidas correctamente.xlsx',
+        departamento_codigo='SNd',
+        departamentos_compartidos=('FS',),
+        visibilidad='departamento',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'SNd-FOR-004',
+        'Registro de Dietas No Entregadas por Alta Médica',
+        '2025-07-04',
+        'SNd-PRE-004',
+        'SNd-PRE-004 Entregar Dietas para Pacientes',
+        'Servicio de Dietetica/SNd-FOR-004 Registro de Dietas no entregadas por alta mèdica.xlsx',
+        departamento_codigo='SNd',
+        departamentos_compartidos=('FS',),
+        visibilidad='departamento',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+    _item(
+        'SNd-FOR-005',
+        'Confirmación de Entrega de Dietas',
+        '2025-09-11',
+        'SNd-PRE-004',
+        'SNd-PRE-004 Entregar Dietas para Pacientes',
+        'Servicio de Dietetica/SNd-FOR-005 Registro de Dietas Entregadas.xlsx',
+        departamento_codigo='SNd',
+        departamentos_compartidos=('FS',),
+        visibilidad='departamento',
+        requiere_aprobacion=False,
+        frecuencia='diaria',
+    ),
+)
+
+
+def _sin_tildes(texto):
+    nfkd = unicodedata.normalize('NFKD', texto or '')
+    return ''.join(c for c in nfkd if not unicodedata.combining(c)).casefold()
+
+
+def resolver_ruta_xlsx(fuente_dir, item):
+    """Resuelve el XLSX fuente tolerando NFC/NFD y tildes graves/agudas."""
+    base = Path(fuente_dir)
+    directa = base / item['archivo_relativo']
+    if directa.is_file():
+        return directa
+
+    subcarpeta = directa.parent
+    if not subcarpeta.is_dir():
+        return None
+
+    objetivo_nfc = unicodedata.normalize('NFC', directa.name).casefold()
+    objetivo_plano = _sin_tildes(directa.name)
+    prefijo = _sin_tildes(item['codigo'])
+    candidatos = sorted(
+        p for p in subcarpeta.iterdir()
+        if p.is_file() and p.suffix.lower() == '.xlsx'
+    )
+    for candidato in candidatos:
+        if unicodedata.normalize('NFC', candidato.name).casefold() == objetivo_nfc:
+            return candidato
+    for candidato in candidatos:
+        if _sin_tildes(candidato.name) == objetivo_plano:
+            return candidato
+    for candidato in candidatos:
+        nombre_plano = _sin_tildes(candidato.name)
+        if nombre_plano.startswith(f'{prefijo} ') or nombre_plano == f'{prefijo}.xlsx':
+            return candidato
+    return None

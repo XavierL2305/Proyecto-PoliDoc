@@ -1,0 +1,1148 @@
+"""Tests de Fase 4: Digitalización web interactiva (Lote 1, Lote 2 y Lote 3)."""
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+from django.conf import settings
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.http import QueryDict
+from django.test import Client, override_settings
+from django.urls import reverse
+from lxml import etree
+import openpyxl
+
+from autenticacion.models import PerfilUsuario
+from documentos.forms import validar_respuestas, validar_respuestas_guardadas
+from documentos.models import (
+    CampoFormato, Departamento, Documento, Formato, RegistroFormato,
+    SeccionFormato, TipoDocumento,
+)
+from documentos.services import registros as svc_reg
+from documentos.services.exportacion import (
+    _ancho_columna_span,
+    _anchos_columnas,
+    exportar_xlsx_formato,
+)
+from documentos.services.formatos_digitales import DEFINICIONES_DIGITALES
+from documentos.services.formatos_oficiales import (
+    FORMATOS_OFICIALES,
+    resolver_ruta_xlsx,
+)
+from documentos.templatetags.formato_extras import (
+    etiqueta_celda_tabla,
+    etiqueta_opcion,
+    to_json,
+)
+from tests_base import BaseDocumentosTest, MONGO_PATCH_TARGET
+
+TEST_MEDIA = tempfile.mkdtemp(prefix='polidoc_media_fmt_fase4_')
+
+
+def _dir_documentacion_real():
+    base = Path(settings.BASE_DIR)
+    for cand in (base / 'documentacion', base.parent / 'documentacion'):
+        if cand.is_dir():
+            return str(cand)
+    return ''
+
+
+_REAL_DOC_DIR = _dir_documentacion_real()
+
+
+def _xlsx_bytes_custom(builder_fn):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    builder_fn(ws)
+    buf = BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
+
+
+def _pdf_bytes():
+    return b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'
+
+
+class _BaseFase4Test(BaseDocumentosTest):
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(TEST_MEDIA, ignore_errors=True)
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        self._mongo = patch(MONGO_PATCH_TARGET, return_value=MagicMock())
+        self._mongo.start()
+        self.addCleanup(self._mongo.stop)
+
+        self.depto_sgc = Departamento.objects.create(
+            nombre='SGC', codigo='SGC', activo=True,
+        )
+        self.depto_fs = Departamento.objects.create(
+            nombre='Fuente de Soda', codigo='FS', activo=True,
+        )
+        self.depto_snd = Departamento.objects.create(
+            nombre='Nutrición y Dietética', codigo='SNd', activo=True,
+        )
+        self.user_fs = User.objects.create(
+            username='fs_oper', password=make_password('testpass123'),
+            first_name='Operador', last_name='FS',
+        )
+        PerfilUsuario.objects.create(
+            usuario=self.user_fs, rol='trabajador',
+            grupo_ldap='doc_trabajadores', departamento=self.depto_fs,
+        )
+        self.user_admin = User.objects.create(
+            username='admin_f4', password=make_password('testpass123'),
+            first_name='Admin', last_name='F4',
+        )
+        PerfilUsuario.objects.create(
+            usuario=self.user_admin, rol='administrador',
+            grupo_ldap='doc_admins', departamento=self.depto_sgc,
+        )
+
+    def _crear_formato_con_xlsx(self, codigo, builder_fn, *, modo='hibrido',
+                                departamento=None, requiere_aprobacion=False,
+                                permite_registros=True):
+        fmt = Formato(
+            codigo=codigo,
+            nombre=f'Formato {codigo}',
+            departamento=departamento or self.depto_fs,
+            visibilidad='departamento',
+            modo_registro=modo,
+            permite_registros=permite_registros,
+            requiere_contexto_documento=False,
+            requiere_aprobacion=requiere_aprobacion,
+            frecuencia='evento',
+            activo=True,
+        )
+        fmt._omitir_preview_pdf = True
+        fmt._omitir_lista_maestra = True
+        fmt.plantilla_xlsx.save(
+            f'{codigo}.xlsx',
+            SimpleUploadedFile(f'{codigo}.xlsx', _xlsx_bytes_custom(builder_fn)),
+            save=False,
+        )
+        fmt.save()
+        return fmt
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class ValidacionTablaTiposTest(_BaseFase4Test):
+    def setUp(self):
+        super().setUp()
+        self.formato = Formato.objects.create(
+            codigo='FS-FOR-990', nombre='Test Tipos',
+            departamento=self.depto_fs, modo_registro='hibrido',
+            requiere_contexto_documento=False, activo=True,
+        )
+        sec = SeccionFormato.objects.create(formato=self.formato, titulo='General', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='fecha_doc', etiqueta='Fecha del evento',
+            tipo='fecha', requerido=True, orden=1,
+        )
+        CampoFormato.objects.create(
+            seccion=sec, clave='filas', etiqueta='Detalle',
+            tipo='tabla', requerido=True, orden=2,
+            config_tabla={
+                'fila_inicio': 9, 'fila_fin': 15, 'max_filas': 7,
+                'columnas': [
+                    {'clave': 'tipo', 'etiqueta': 'Tipo', 'tipo': 'select',
+                     'opciones': ['CRITICO', 'NO CRITICO']},
+                    {'clave': 'ok', 'etiqueta': 'Conforme', 'tipo': 'si_no'},
+                    {'clave': 'nota', 'etiqueta': 'Nota', 'tipo': 'marca_opciones',
+                     'opciones': [{'valor': '5', 'etiqueta': 'Máximo (5)'},
+                                  {'valor': '1', 'etiqueta': 'Mínimo (1)'}],
+                     'celdas_marca': {'5': 'E', '1': 'F'}},
+                    {'clave': 'fecha', 'etiqueta': 'Vence', 'tipo': 'fecha'},
+                    {'clave': 'hora', 'etiqueta': 'Hora', 'tipo': 'hora'},
+                    {'clave': 'cantidad', 'etiqueta': 'Cantidad', 'tipo': 'entero'},
+                    {'clave': 'peso', 'etiqueta': 'Peso', 'tipo': 'numero'},
+                    {'clave': 'obs', 'etiqueta': 'Obs', 'tipo': 'combo',
+                     'opciones': ['CONFORME', 'PENDIENTE']},
+                ],
+            },
+        )
+
+    def test_validacion_y_normalizacion_de_todos_los_tipos(self):
+        filas = [{
+            'tipo': 'critico',
+            'ok': 'Sí',
+            'nota': '5',
+            'fecha': '27/11/2026',
+            'hora': '08:30:00',
+            'cantidad': '0',
+            'peso': '12,5',
+            'obs': 'Texto libre fuera de opciones',
+        }]
+        qd = QueryDict('', mutable=True)
+        qd.update({
+            'campo_fecha_doc': '27/11/2026',
+            'campo_filas': json.dumps(filas),
+        })
+        resp, errores = validar_respuestas(self.formato, qd)
+        self.assertEqual(errores, [])
+        self.assertEqual(resp['fecha_doc'], '2026-11-27')
+        fila = resp['filas'][0]
+        self.assertEqual(fila['tipo'], 'CRITICO')
+        self.assertEqual(fila['ok'], 'si')
+        self.assertEqual(fila['nota'], '5')
+        self.assertEqual(fila['fecha'], '2026-11-27')
+        self.assertEqual(fila['hora'], '08:30')
+        self.assertEqual(fila['cantidad'], 0)
+        self.assertEqual(fila['peso'], 12.5)
+        self.assertEqual(fila['obs'], 'Texto libre fuera de opciones')
+        self.assertEqual(validar_respuestas_guardadas(self.formato, resp), [])
+
+    def test_rechaza_valores_invalidos_por_tipo(self):
+        filas = [{
+            'tipo': 'OTRO',
+            'ok': 'quizas',
+            'nota': '9',
+            'fecha': '2026-02-30',
+            'hora': '25:99',
+            'cantidad': '1.5',
+            'peso': '-2',
+            'obs': 'Libre sigue valido',
+        }]
+        qd = QueryDict('', mutable=True)
+        qd.update({
+            'campo_fecha_doc': 'fecha-mala',
+            'campo_filas': json.dumps(filas),
+        })
+        _, errores = validar_respuestas(self.formato, qd)
+        self.assertEqual(len(errores), 8, errores)
+
+    def test_rechaza_nan_e_inf_en_entero_y_numero(self):
+        for val_bad in ('nan', 'NaN', 'inf', '-inf', 'Infinity'):
+            filas = [{'cantidad': val_bad, 'peso': val_bad}]
+            qd = QueryDict('', mutable=True)
+            qd.update({
+                'campo_fecha_doc': '2026-11-27',
+                'campo_filas': json.dumps(filas),
+            })
+            _, errores = validar_respuestas(self.formato, qd)
+            self.assertEqual(len(errores), 2, (val_bad, errores))
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class ExportacionMotorLote1Test(_BaseFase4Test):
+    def test_ancho_columna_span_usa_indice_1_based(self):
+        xml = (
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            b'<cols>'
+            b'<col min="1" max="1" width="15" customWidth="1"/>'
+            b'<col min="2" max="2" width="30" customWidth="1"/>'
+            b'<col min="3" max="4" width="20" customWidth="1"/>'
+            b'</cols><sheetData/></worksheet>'
+        )
+        anchos = _anchos_columnas(etree.fromstring(xml))
+        self.assertEqual(_ancho_columna_span(anchos, {'celda': 'A'}), 15.0)
+        self.assertEqual(_ancho_columna_span(anchos, {'celda': 'B'}), 30.0)
+        self.assertEqual(_ancho_columna_span(anchos, {'merge': 'B:D'}), 70.0)
+
+    def test_estilo_fila_forzar_cubre_hasta_col_M_y_marca_opciones(self):
+        def build(ws):
+            ws.title = 'FS-FOR-005'
+            from openpyxl.styles import Border, Side
+            borde = Border(
+                left=Side(style='thin'), right=Side(style='thin'),
+                top=Side(style='thin'), bottom=Side(style='thin'),
+            )
+            for col in range(1, 14):  # A..M en fila 9 con borde
+                c = ws.cell(9, col)
+                c.border = borde
+            ws['F9'] = '25/11/205'
+            ws['G9'] = '=IF(TODAY()<F9,"NO","SI")'
+            # Fila 10..11 con celda existente sin bordes
+            ws['A10'] = 'viejo'
+            ws['J11'] = 'basura'
+
+        # Usar código FS-FOR-005 registrado en AJUSTES_FORMATO (fecha_dma=True)
+        fmt = self._crear_formato_con_xlsx('FS-FOR-005', build)
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='Tabla', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='proveedores', etiqueta='Proveedores',
+            tipo='tabla', requerido=True, orden=1,
+            config_tabla={
+                'fila_inicio': 9, 'fila_fin': 12, 'max_filas': 4,
+                'limpiar_filas': True, 'estilo_fila': 9, 'estilo_fila_forzar': True,
+                'columnas': [
+                    {'clave': 'razon', 'etiqueta': 'Razón', 'celda': 'A'},
+                    {'clave': 'vence', 'etiqueta': 'Vence', 'celda': 'F', 'tipo': 'fecha'},
+                    {'clave': 'act_g', 'etiqueta': 'Actualizar G', 'celda': 'G',
+                     'tipo': 'select', 'opciones': ['SI', 'NO']},
+                    {'clave': 'vence_j', 'etiqueta': 'Vence J', 'celda': 'J', 'tipo': 'fecha'},
+                    {'clave': 'act', 'etiqueta': 'Act', 'tipo': 'marca_opciones',
+                     'celdas_marca': {'SI': 'I', 'NO': 'M'}},
+                ],
+            },
+        )
+        xlsx = exportar_xlsx_formato(fmt, {
+            'proveedores': [
+                {'razon': 'Prov Uno', 'vence': '2026-12-31', 'act': 'SI'},
+                {'razon': 'Prov Dos', 'vence': '2027-01-15', 'act': 'NO'},
+            ],
+        })
+        wb = openpyxl.load_workbook(BytesIO(xlsx), data_only=False)
+        ws = wb.active
+        self.assertEqual(ws['A9'].value, 'Prov Uno')
+        self.assertEqual(ws['F9'].value, '31/12/2026')
+        self.assertEqual(ws['I9'].value, 'X')
+        self.assertIsNone(ws['G9'].value)
+        self.assertEqual(ws['A10'].value, 'Prov Dos')
+        self.assertEqual(ws['M10'].value, 'X')
+        self.assertIsNone(ws['J11'].value)
+        # Bordes copiados y forzados incluso en filas existentes e I..M
+        self.assertEqual(ws['M10'].border.left.style, 'thin')
+        self.assertEqual(ws['A10'].border.left.style, 'thin')
+        self.assertEqual(ws['M12'].border.bottom.style, 'thin')
+        wb.close()
+
+    def test_select_celda_marca_limpia_residual_y_bloque_conserva_rotulo(self):
+        def build(ws):
+            ws.title = 'FS-FOR-004'
+            ws['H11'] = '                 '
+            ws['A31'] = 'Relacione:'
+            ws.merge_cells('A33:H33')
+            ws.row_dimensions[33].height = 30.0
+
+        fmt = self._crear_formato_con_xlsx('FS-FOR-004', build)
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='Sec', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='resp', etiqueta='Resp', tipo='select',
+            celda_excel='', orden=1,
+            opciones=[
+                {'valor': 'si', 'etiqueta': 'Sí', 'celda_marca': 'G11'},
+                {'valor': 'no', 'etiqueta': 'No', 'celda_marca': 'H11'},
+            ],
+        )
+        CampoFormato.objects.create(
+            seccion=sec, clave='prod', etiqueta='Productos', tipo='textarea',
+            celda_excel='A31:H31', orden=2,
+        )
+        CampoFormato.objects.create(
+            seccion=sec, clave='ctrl', etiqueta='Control', tipo='textarea',
+            celda_excel='A33:H33', orden=3,
+        )
+        xlsx = exportar_xlsx_formato(fmt, {
+            'resp': 'si',
+            'prod': 'Harina de trigo, azúcar refinada.',
+            'ctrl': 'Línea 1\nLínea 2',
+        })
+        wb = openpyxl.load_workbook(BytesIO(xlsx), data_only=False)
+        ws = wb.active
+        self.assertEqual(ws['G11'].value, 'X')
+        self.assertIsNone(ws['H11'].value)
+        self.assertEqual(ws['A31'].value, 'Relacione: Harina de trigo, azúcar refinada.')
+        self.assertGreaterEqual(ws.row_dimensions[33].height, 30.0)
+        wb.close()
+
+    def test_pdf_rango_dinamico_poda_filas_y_quita_scale(self):
+        def build(ws):
+            ws.title = 'FS-FOR-028'
+            ws['A1'] = 'REGISTRO DE LLAMADAS'
+            ws['A8'] = 'FECHA'
+            ws.page_setup.scale = 75
+            for r in range(9, 120):
+                ws.cell(r, 1).value = None
+                ws.cell(r, 6).number_format = '@'
+
+        fmt = self._crear_formato_con_xlsx('FS-FOR-028', build)
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='Llamadas', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='llamadas', etiqueta='Llamadas',
+            tipo='tabla', orden=1,
+            config_tabla={
+                'fila_inicio': 9, 'fila_fin': 58, 'max_filas': 50,
+                'columnas': [{'clave': 'fecha', 'etiqueta': 'Fecha', 'celda': 'A', 'tipo': 'fecha'}],
+            },
+        )
+        respuestas = {'llamadas': [{'fecha': '2026-11-27'}]}
+        xlsx_normal = exportar_xlsx_formato(fmt, respuestas, para_pdf=False)
+        wb_norm = openpyxl.load_workbook(BytesIO(xlsx_normal), data_only=False)
+        self.assertGreater(wb_norm.active.max_row, 50)
+        wb_norm.close()
+
+        xlsx_pdf = exportar_xlsx_formato(fmt, respuestas, para_pdf=True)
+        wb_pdf = openpyxl.load_workbook(BytesIO(xlsx_pdf), data_only=False)
+        ws_pdf = wb_pdf.active
+        self.assertEqual(ws_pdf.dimensions, 'A1:F20')
+        self.assertEqual(ws_pdf.max_row, 20)
+        self.assertIsNone(ws_pdf.page_setup.scale)
+        self.assertEqual(ws_pdf.print_area, "'FS-FOR-028'!$A$1:$F$20")
+        wb_pdf.close()
+
+    def test_pdf_rango_dinamico_no_recorta_dimension_compacta(self):
+        fmt_comp = self._crear_formato_con_xlsx('FS-FOR-028', lambda ws: ws.__setitem__('A1', 'H'))
+        sec2 = SeccionFormato.objects.create(formato=fmt_comp, titulo='L', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec2, clave='llamadas', etiqueta='Llamadas', tipo='tabla', orden=1,
+            config_tabla={
+                'fila_inicio': 9, 'fila_fin': 35, 'max_filas': 30,
+                'columnas': [{'clave': 'fecha', 'etiqueta': 'Fecha', 'celda': 'A', 'tipo': 'fecha'}],
+            },
+        )
+        filas_25 = [{'fecha': '2026-11-27'} for _ in range(25)]  # llega a fila 33
+        wb_c = openpyxl.load_workbook(
+            BytesIO(exportar_xlsx_formato(fmt_comp, {'llamadas': filas_25}, para_pdf=True)),
+        )
+        self.assertGreaterEqual(wb_c.active.max_row, 33)
+        self.assertEqual(wb_c.active['A33'].value, '27/11/2026')
+        wb_c.close()
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class HibridoFlujoYCompatibilidadTest(_BaseFase4Test):
+    def test_formato_extras_y_render_cero(self):
+        opciones = [{'valor': '5', 'etiqueta': 'Totalmente Satisfecho (5)'}]
+        self.assertEqual(etiqueta_opcion('5', opciones), 'Totalmente Satisfecho (5)')
+        self.assertEqual(etiqueta_opcion(0, []), '0')
+        self.assertEqual(etiqueta_opcion('', []), '—')
+        self.assertEqual(
+            etiqueta_celda_tabla({'sobrante': 0}, {'clave': 'sobrante', 'tipo': 'numero'}),
+            '0',
+        )
+        self.assertEqual(
+            etiqueta_celda_tabla({'ok': 'si'}, {'clave': 'ok', 'tipo': 'si_no'}),
+            'Sí',
+        )
+        self.assertEqual(
+            etiqueta_celda_tabla({'cal': '5'}, {
+                'clave': 'cal', 'tipo': 'marca_opciones', 'opciones': opciones,
+            }),
+            'Totalmente Satisfecho (5)',
+        )
+        serial = to_json({'txt': '</script><!-- & >'})
+        self.assertNotIn('<', serial)
+        self.assertNotIn('>', serial)
+        self.assertNotIn('&', serial)
+
+    def test_via_archivo_rechaza_docx_y_hibrido_vacio_no_muestra_archivo(self):
+        fmt = self._crear_formato_con_xlsx(
+            'FS-FOR-993', lambda ws: ws.__setitem__('A8', 'Opt'), modo='hibrido',
+        )
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='opt', etiqueta='Opcional', tipo='texto',
+            celda_excel='A8', requerido=False, orden=1,
+        )
+        client = Client()
+        client.force_login(self.user_fs)
+
+        resp_docx = client.post(reverse('documentos:registro_crear'), {
+            'formato': fmt.id,
+            'via_registro': 'archivo',
+            'titulo': 'Docx no admitido',
+            'fecha': '2026-11-27',
+            'archivo': SimpleUploadedFile('doc.docx', b'PK\x03\x04docx'),
+        })
+        self.assertEqual(resp_docx.status_code, 200)
+        self.assertFalse(RegistroFormato.objects.filter(formato=fmt).exists())
+
+        resp_vacio = client.post(reverse('documentos:registro_crear'), {
+            'formato': fmt.id,
+            'via_registro': 'web',
+            'titulo': 'Hibrido opcional vacio',
+            'fecha': '2026-11-27',
+        })
+        self.assertEqual(resp_vacio.status_code, 302)
+        reg = RegistroFormato.objects.get(formato=fmt)
+        det = client.get(reverse('documentos:registro_detalle', args=[reg.uuid]))
+        self.assertNotContains(det, 'Registro respaldado mediante archivo adjunto.')
+        self.assertContains(det, f'/registros/{reg.uuid}/xlsx/')
+
+    def test_cambio_via_archivo_a_web_y_web_a_archivo_en_registro_editar(self):
+        fmt = self._crear_formato_con_xlsx(
+            'FS-FOR-991', lambda ws: ws.__setitem__('A8', 'Nota'), modo='hibrido',
+        )
+        sec = SeccionFormato.objects.create(formato=fmt, titulo='S', orden=1)
+        CampoFormato.objects.create(
+            seccion=sec, clave='nota', etiqueta='Nota', tipo='texto',
+            celda_excel='A8', requerido=True, orden=1,
+        )
+        client = Client()
+        client.force_login(self.user_fs)
+
+        # 1) Crear en vía archivo con PDF
+        resp = client.post(reverse('documentos:registro_crear'), {
+            'formato': fmt.id,
+            'via_registro': 'archivo',
+            'titulo': 'Reg Archivo PDF',
+            'fecha': '2026-11-27',
+            'archivo': SimpleUploadedFile('llenado.pdf', _pdf_bytes()),
+        })
+        self.assertEqual(resp.status_code, 302)
+        reg = RegistroFormato.objects.get(formato=fmt)
+        self.assertEqual(reg.respuestas, {})
+        self.assertTrue(reg.archivo.name.endswith('.pdf'))
+        self.assertFalse(svc_reg.puede_exportar_xlsx_registro(reg))
+        with self.assertRaises(ValueError):
+            svc_reg.exportar_registro_xlsx(reg)
+
+        # Vista detalle muestra respaldo por archivo y oculta XLSX
+        det_arch = client.get(
+            reverse('documentos:registro_detalle', args=[reg.uuid]),
+        )
+        self.assertContains(det_arch, 'Registro respaldado mediante archivo adjunto.')
+        self.assertNotContains(det_arch, f'/registros/{reg.uuid}/xlsx/')
+
+        # Formulario edición envuelto en fieldset para deshabilitar controles ocultos
+        edit_get = client.get(
+            reverse('documentos:registro_editar', args=[reg.uuid]),
+        )
+        self.assertContains(edit_get, 'id="fieldset-formulario-web"')
+
+        # 2) Error de validación en vía web conserva texto enviado
+        ruta_pdf_viejo = reg.archivo.path
+        self.assertTrue(os.path.exists(ruta_pdf_viejo))
+        resp_err = client.post(
+            reverse('documentos:registro_editar', args=[reg.uuid]),
+            {
+                'formato': fmt.id,
+                'via_registro': 'web',
+                'titulo': '',  # requerido de RegistroFormatoForm falta
+                'fecha': '2026-11-27',
+                'campo_nota': 'Texto preservado ante error',
+            },
+        )
+        self.assertEqual(resp_err.status_code, 200)
+        self.assertContains(resp_err, 'Texto preservado ante error')
+
+        # 3) Editar cambiando a vía web borra el PDF previo y habilita XLSX
+        resp_web = client.post(
+            reverse('documentos:registro_editar', args=[reg.uuid]),
+            {
+                'formato': fmt.id,
+                'via_registro': 'web',
+                'titulo': 'Ahora Web',
+                'fecha': '2026-11-27',
+                'campo_nota': 'Llenado digitalmente',
+            },
+        )
+        self.assertEqual(resp_web.status_code, 302)
+        reg.refresh_from_db()
+        self.assertEqual(reg.respuestas, {'nota': 'Llenado digitalmente'})
+        self.assertFalse(bool(reg.archivo))
+        self.assertFalse(os.path.exists(ruta_pdf_viejo))
+        self.assertTrue(svc_reg.puede_exportar_xlsx_registro(reg))
+        wb = openpyxl.load_workbook(BytesIO(svc_reg.exportar_registro_xlsx(reg)))
+        self.assertEqual(wb.active['A8'].value, 'Llenado digitalmente')
+        wb.close()
+
+        # 4) Volver de vía web a archivo (.pdf) limpia respuestas previas
+        resp_back = client.post(
+            reverse('documentos:registro_editar', args=[reg.uuid]),
+            {
+                'formato': fmt.id,
+                'via_registro': 'archivo',
+                'titulo': 'Vuelve a PDF',
+                'fecha': '2026-11-27',
+                'archivo': SimpleUploadedFile('nuevo.pdf', _pdf_bytes()),
+            },
+        )
+        self.assertEqual(resp_back.status_code, 302)
+        reg.refresh_from_db()
+        self.assertEqual(reg.respuestas, {})
+        self.assertTrue(reg.archivo.name.endswith('.pdf'))
+        self.assertFalse(svc_reg.puede_exportar_xlsx_registro(reg))
+
+    def test_formato_save_on_commit_y_cargar_forzar_preserva_hibrido(self):
+        # 1) Con CELERY_TASK_ALWAYS_EAGER=False y sin _omitir_preview_pdf, usa on_commit
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=False):
+            with patch('documentos.tasks.convertir_formato_a_pdf.delay') as m_delay:
+                f = Formato(
+                    codigo='FS-FOR-992', nombre='Commit Test',
+                    departamento=self.depto_fs, modo_registro='hibrido',
+                    activo=True,
+                )
+                f.plantilla_xlsx.save(
+                    'f992.xlsx',
+                    SimpleUploadedFile('f992.xlsx', _xlsx_bytes_custom(lambda ws: None)),
+                    save=False,
+                )
+                with patch('django.db.transaction.on_commit') as m_commit:
+                    f.save()
+                    self.assertTrue(m_commit.called)
+                    self.assertFalse(m_delay.called)
+
+        # 2) cargar_formatos_oficiales --forzar conserva 'hibrido' e invalida PDF si cambió XLSX
+        tipo_pre, _ = TipoDocumento.objects.get_or_create(
+            key='procedimientos_especificos',
+            defaults={'nombre': 'Procedimientos Específicos', 'codigo': 'PRE', 'activo': True},
+        )
+        Documento.objects.create(
+            tipo=tipo_pre, nombre='Almacenamiento', codigo='FS-PRE-008',
+            estado='activo', empresa='FS', departamento=self.depto_fs,
+            clasificacion='publico', version_actual='1', propietario=self.user_admin,
+        )
+        tmp = tempfile.mkdtemp(prefix='polidoc_f4_fuente_')
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        item = next(x for x in FORMATOS_OFICIALES if x['codigo'] == 'FS-FOR-001')
+        ruta_xlsx = Path(tmp) / item['archivo_relativo']
+        ruta_xlsx.parent.mkdir(parents=True, exist_ok=True)
+        ruta_xlsx.write_bytes(_xlsx_bytes_custom(lambda ws: ws.__setitem__('A1', 'V1')))
+
+        fmt_001 = self._crear_formato_con_xlsx(
+            'FS-FOR-001', lambda ws: ws.__setitem__('A1', 'V0'), modo='hibrido',
+        )
+        fmt_001.plantilla_pdf.save(
+            'prev_001.pdf', SimpleUploadedFile('prev_001.pdf', _pdf_bytes()), save=False,
+        )
+        fmt_001._omitir_preview_pdf = True
+        fmt_001._omitir_lista_maestra = True
+        fmt_001.save()
+        ruta_pdf_prev = fmt_001.plantilla_pdf.path
+
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command(
+                'cargar_formatos_oficiales',
+                solo='FS-FOR-001', fuente=tmp, forzar=True, verbosity=0,
+            )
+        fmt_001.refresh_from_db()
+        self.assertEqual(fmt_001.modo_registro, 'hibrido')
+        self.assertFalse(bool(fmt_001.plantilla_pdf))
+        self.assertFalse(os.path.exists(ruta_pdf_prev))
+
+
+class _BaseConRealMixin:
+    def _cargar_reales(self, codigos):
+        tipo_pre, _ = TipoDocumento.objects.get_or_create(
+            key='procedimientos_especificos',
+            defaults={'nombre': 'Procedimientos Específicos', 'codigo': 'PRE', 'activo': True},
+        )
+        tipo_dpr, _ = TipoDocumento.objects.get_or_create(
+            key='descripcion_procesos',
+            defaults={'nombre': 'Descripción de Procesos', 'codigo': 'DPR', 'activo': True},
+        )
+        Departamento.objects.get_or_create(
+            codigo='GG', defaults={'nombre': 'Gerencia General', 'activo': True},
+        )
+        by_code = {x['codigo']: x for x in FORMATOS_OFICIALES}
+        fuente = Path(_REAL_DOC_DIR)
+        for cod in codigos:
+            item = by_code[cod]
+            parent_cod = item['documento_procedimiento_codigo']
+            if parent_cod and not Documento.objects.filter(codigo=parent_cod).exists():
+                tipo = tipo_dpr if 'DPR' in parent_cod else tipo_pre
+                Documento.objects.create(
+                    tipo=tipo, nombre=parent_cod, codigo=parent_cod,
+                    estado='activo', empresa=item['departamento_codigo'],
+                    departamento=self.depto_snd if item['departamento_codigo'] == 'SNd' else self.depto_fs,
+                    clasificacion='publico', version_actual='1',
+                    propietario=self.user_admin,
+                )
+        call_command(
+            'cargar_formatos_oficiales',
+            solo=','.join(codigos), fuente=_REAL_DOC_DIR, verbosity=0,
+        )
+
+
+@unittest.skipUnless(_REAL_DOC_DIR, 'Carpeta documentacion/ no disponible')
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class Lote2DigitalizacionYRoundTripTest(_BaseConRealMixin, _BaseFase4Test):
+    CODIGOS_LOTE2 = (
+        'SNd-FOR-001', 'SNd-FOR-005',
+        'FS-FOR-001', 'FS-FOR-002', 'FS-FOR-030', 'FS-FOR-032',
+    )
+
+    def test_comando_digitalizar_lote2_idempotente_y_respeta_constructor(self):
+        # Falla rápido si no se han cargado formatos en BD
+        with self.assertRaises(CommandError):
+            call_command('digitalizar_formatos_oficiales', lote=2, dry_run=True, verbosity=0)
+
+        self._cargar_reales(self.CODIGOS_LOTE2)
+
+        out_dry = tempfile.SpooledTemporaryFile(mode='w+', encoding='utf-8')
+        call_command('digitalizar_formatos_oficiales', lote=2, dry_run=True, stdout=out_dry)
+        out_dry.seek(0)
+        self.assertIn('[DRY-RUN] 6 formatos listos', out_dry.read())
+        self.assertTrue(all(
+            f.modo_registro == 'archivo'
+            for f in Formato.objects.filter(codigo__in=self.CODIGOS_LOTE2)
+        ))
+
+        call_command('digitalizar_formatos_oficiales', lote=2, verbosity=0)
+        self.assertEqual(
+            Formato.objects.filter(codigo__in=self.CODIGOS_LOTE2, modo_registro='hibrido').count(),
+            6,
+        )
+
+        # Editar un campo simulando Constructor; 2da pasada conserva edición
+        fmt_30 = Formato.objects.get(codigo='FS-FOR-030')
+        cmp_tbl = CampoFormato.objects.get(seccion__formato=fmt_30, clave='comunicaciones')
+        cmp_tbl.ayuda = 'Editado en Constructor'
+        cmp_tbl.save(update_fields=['ayuda'])
+
+        call_command('digitalizar_formatos_oficiales', lote=2, verbosity=0)
+        cmp_tbl.refresh_from_db()
+        self.assertEqual(cmp_tbl.ayuda, 'Editado en Constructor')
+
+        # Con --forzar-estructura sí recrea
+        call_command(
+            'digitalizar_formatos_oficiales', solo='FS-FOR-030',
+            forzar_estructura=True, verbosity=0,
+        )
+        cmp_tbl_new = CampoFormato.objects.get(seccion__formato=fmt_30, clave='comunicaciones')
+        self.assertNotEqual(cmp_tbl_new.ayuda, 'Editado en Constructor')
+
+        # Validaciones CLI: case-insensitive, transición hibrido->digital conservando
+        # estructura y rechazo ante códigos/lotes inválidos
+        call_command(
+            'digitalizar_formatos_oficiales', solo='snd-for-001',
+            modo='digital', verbosity=0,
+        )
+        self.assertEqual(
+            Formato.objects.get(codigo='SNd-FOR-001').modo_registro, 'digital',
+        )
+        with self.assertRaises(CommandError):
+            call_command('digitalizar_formatos_oficiales', solo='NO-EXISTE', verbosity=0)
+        with self.assertRaises(CommandError):
+            call_command('digitalizar_formatos_oficiales', lote=99, verbosity=0)
+
+    def _crear_y_exportar_via_post(self, codigo, post_campos, via='web', archivo=None):
+        client = Client()
+        client.force_login(self.user_admin)
+        fmt = Formato.objects.get(codigo=codigo)
+        payload = {
+            'formato': fmt.id,
+            'via_registro': via,
+            'titulo': f'Prueba {codigo}',
+            'fecha': '2026-11-27',
+        }
+        payload.update(post_campos)
+        if archivo is not None:
+            payload['archivo'] = archivo
+        resp = client.post(reverse('documentos:registro_crear'), payload)
+        self.assertEqual(resp.status_code, 302, f'{codigo} no redirigió: {resp.status_code}')
+        reg = RegistroFormato.objects.filter(formato=fmt).order_by('-creado').first()
+        return reg, svc_reg.exportar_registro_xlsx(reg)
+
+    def test_roundtrip_xlsx_reales_lote2(self):
+        self._cargar_reales(self.CODIGOS_LOTE2)
+        call_command('digitalizar_formatos_oficiales', lote=2, verbosity=0)
+
+        # 1) SNd-FOR-001
+        _, xlsx_snd1 = self._crear_y_exportar_via_post('SNd-FOR-001', {
+            'campo_mes': 'Noviembre',
+            'campo_semana': 'IV',
+            'campo_fecha': '2026-11-27',
+            'campo_desayuno': json.dumps([{
+                'completa': 'Avena con fruta',
+                'hiposodica': 'Arepa sin sal',
+                'liq_licuada': 'Crema licuada',
+            }]),
+            'campo_almuerzo': json.dumps([{'completa': 'Pollo horneado'}]),
+            'campo_merienda': json.dumps([]),
+            'campo_cena': json.dumps([{'blanda': 'Sopa de vegetales'}]),
+            'campo_elaborado_por': 'Lic. María Pérez',
+            'campo_aprobado_por': 'Admin SNd',
+        })
+        wb1 = openpyxl.load_workbook(BytesIO(xlsx_snd1))
+        ws1 = wb1.worksheets[0]
+        self.assertEqual(ws1['B8'].value, 'Noviembre')
+        self.assertEqual(ws1['D8'].value, 'IV')
+        self.assertEqual(ws1['F8'].value, '27/11/2026')
+        self.assertEqual(ws1['B12'].value, 'Avena con fruta')
+        self.assertEqual(ws1['N12'].value, 'Crema licuada')
+        self.assertEqual(ws1['B21'].value, 'Pollo horneado')
+        self.assertEqual(ws1['E33'].value, 'Sopa de vegetales')
+        self.assertEqual(ws1['C40'].value, 'Lic. María Pérez')
+        self.assertEqual(ws1['I40'].value, 'Admin SNd')
+        wb1.close()
+
+        # 2) SNd-FOR-005
+        _, xlsx_snd5 = self._crear_y_exportar_via_post('SNd-FOR-005', {
+            'campo_fecha': '2026-11-27',
+            'campo_desayuno_almuerzo': json.dumps([{
+                'habitacion': '415',
+                'paciente': 'Carlos Gómez',
+                'hora_1': '07:30',
+                'firma_1': 'Familiar',
+                'obs_1': 'Dieta completa entregada a tiempo',
+                'hora_2': '12:15',
+                'firma_2': 'Paciente',
+                'obs_2': 'Sin novedad',
+            }]),
+            'campo_merienda_cena': json.dumps([{
+                'habitacion': 'UCI 1',
+                'paciente': 'Ana Ruiz',
+                'hora_1': '15:30',
+                'hora_2': '18:45',
+            }]),
+        })
+        wb5 = openpyxl.load_workbook(BytesIO(xlsx_snd5))
+        ws5 = wb5.worksheets[0]
+        self.assertEqual(ws5['L9'].value, '27/11/2026')
+        self.assertEqual(ws5['A13'].value, '415')
+        self.assertEqual(ws5['C13'].value, 'Carlos Gómez')
+        self.assertEqual(ws5['E13'].value, '07:30')
+        self.assertEqual(ws5['R13'].value, 'Sin novedad')
+        self.assertEqual(ws5['A37'].value, 'UCI 1')
+        self.assertEqual(ws5['E37'].value, '15:30')
+        self.assertEqual(ws5['M37'].value, '18:45')
+        wb5.close()
+
+        # 3) FS-FOR-001 (salto de fila 16 + limpieza espacios H11 + rotulo Fecha)
+        _, xlsx_fs1 = self._crear_y_exportar_via_post('FS-FOR-001', {
+            'campo_fecha': '2026-11-27',
+            'campo_nc_01': 'si',
+            'campo_nc_02': 'no',
+            'campo_nc_03': 'no',
+            'campo_nc_04': 'no',
+            'campo_nc_05': 'no',
+            'campo_nc_06': 'si',
+            'campo_nc_07': 'no',
+            'campo_nc_08': 'no',
+            'campo_nc_09': 'no',
+            'campo_nc_10': 'no',
+            'campo_cargo_inventario': 'Asistente',
+            'campo_firma_inventario': 'J. Méndez',
+            'campo_cargo_verificacion': 'Coordinador',
+            'campo_firma_verificacion': 'L. Díaz',
+        })
+        wb_fs1 = openpyxl.load_workbook(BytesIO(xlsx_fs1))
+        ws_fs1 = wb_fs1.worksheets[0]
+        self.assertTrue(str(ws_fs1['A8'].value).startswith('Fecha:'))
+        self.assertIn('27/11/2026', str(ws_fs1['A8'].value))
+        self.assertEqual(ws_fs1['G11'].value, 'X')
+        self.assertIsNone(ws_fs1['H11'].value)
+        self.assertEqual(ws_fs1['H15'].value, 'X')
+        self.assertEqual(ws_fs1['G17'].value, 'X')
+        self.assertEqual(ws_fs1['B24'].value, 'Asistente')
+        self.assertEqual(ws_fs1['F25'].value, 'L. Díaz')
+        wb_fs1.close()
+
+        # 4) FS-FOR-002 (preserva 0 en peso/sobrante)
+        _, xlsx_fs2 = self._crear_y_exportar_via_post('FS-FOR-002', {
+            'campo_fecha': '2026-11-27',
+            'campo_almuerzos': json.dumps([{
+                'menu': 'Arroz con pollo',
+                'peso_total': '15.5',
+                'menos_molde': '1.5',
+                'peso_neto': '14',
+                'sobrante': '0',
+                'observaciones': 'Sin sobrante en turno mediodía',
+            }]),
+            'campo_total_comida_pesada': '14 kg',
+            'campo_coordinador': 'Coord. FS',
+            'campo_asistente': 'Asist. FS',
+        })
+        wb_fs2 = openpyxl.load_workbook(BytesIO(xlsx_fs2))
+        ws_fs2 = wb_fs2.worksheets[0]
+        self.assertEqual(ws_fs2['D8'].value, '27/11/2026')
+        self.assertEqual(ws_fs2['A11'].value, 'Arroz con pollo')
+        self.assertEqual(ws_fs2['B11'].value, 15.5)
+        self.assertEqual(ws_fs2['E11'].value, 0)
+        self.assertEqual(ws_fs2['F11'].value, 'Sin sobrante en turno mediodía')
+        self.assertEqual(ws_fs2['D23'].value, '14 kg')
+        self.assertEqual(ws_fs2['B26'].value, 'Coord. FS')
+        self.assertEqual(ws_fs2['F26'].value, 'Asist. FS')
+        wb_fs2.close()
+
+        # 5) FS-FOR-030 (wrap + estilos)
+        _, xlsx_fs30 = self._crear_y_exportar_via_post('FS-FOR-030', {
+            'campo_comunicaciones': json.dumps([{
+                'parte_interesada': 'Clientes internos',
+                'necesidad_expectativa': 'Menú diario publicado',
+                'requisito_especifico': 'Actualización matutina',
+                'responsable': 'Coordinador FS',
+                'que_comunicar': 'Menú del día y horarios de atención en piso',
+                'canal_medio': 'Cartelera y PoliDoc',
+                'frecuencia': 'Diaria',
+            }]),
+        })
+        wb_fs30 = openpyxl.load_workbook(BytesIO(xlsx_fs30))
+        ws_fs30 = wb_fs30.worksheets[0]
+        self.assertEqual(ws_fs30['A9'].value, 'Clientes internos')
+        self.assertTrue(ws_fs30['E9'].alignment.wrapText)
+        wb_fs30.close()
+
+        # 6) FS-FOR-032 (rotulo en A16/D16/G16/A30 + marca_opciones + select F20)
+        _, xlsx_fs32 = self._crear_y_exportar_via_post('FS-FOR-032', {
+            'campo_nombre': 'Pedro Salas',
+            'campo_telefono': '0414-5550101',
+            'campo_email': 'pedro@ejemplo.com',
+            'campo_motivo_seleccion': 'Por Referencia',
+            'campo_evaluacion': json.dumps([
+                {'item': 'Calidad de los alimentos', 'calificacion': '5'},
+                {'item': 'Rapidez en atención', 'calificacion': '1'},
+            ]),
+            'campo_observaciones': 'Excelente temperatura y trato.',
+        })
+        wb_fs32 = openpyxl.load_workbook(BytesIO(xlsx_fs32))
+        ws_fs32 = wb_fs32.worksheets[0]
+        self.assertTrue(str(ws_fs32['A16'].value).startswith('Nombre:'))
+        self.assertIn('Pedro Salas', str(ws_fs32['A16'].value))
+        self.assertIn('0414-5550101', str(ws_fs32['D16'].value))
+        self.assertIn('pedro@ejemplo.com', str(ws_fs32['G16'].value))
+        self.assertTrue(ws_fs32['A16'].alignment.wrapText)
+        self.assertTrue(ws_fs32['G16'].alignment.wrapText)
+        self.assertEqual(ws_fs32['F20'].value, 'Por Referencia')
+        self.assertEqual(ws_fs32['A24'].value, 'Calidad de los alimentos')
+        self.assertEqual(ws_fs32['E24'].value, 'X')
+        self.assertIsNone(ws_fs32['F24'].value)
+        self.assertEqual(ws_fs32['I25'].value, 'X')
+        self.assertTrue(str(ws_fs32['A30'].value).startswith('Observaciones y Sugerencias'))
+        self.assertIn('Excelente temperatura y trato.', str(ws_fs32['A30'].value))
+        wb_fs32.close()
+
+        # Verificar exportación para_pdf=True limpia (fitToWidth=1, sin scale, hojas válidas) en los 6 formatos
+        for cod in self.CODIGOS_LOTE2:
+            fmt_p = Formato.objects.get(codigo=cod)
+            reg_p = RegistroFormato.objects.filter(formato=fmt_p).order_by('-creado').first()
+            xlsx_pdf = svc_reg.exportar_registro_xlsx(reg_p, para_pdf=True)
+            wb_p = openpyxl.load_workbook(BytesIO(xlsx_pdf))
+            ws_p = wb_p.worksheets[0]
+            self.assertEqual(ws_p.page_setup.fitToWidth, 1, cod)
+            self.assertIsNone(ws_p.page_setup.scale, cod)
+            wb_p.close()
+
+        # Vía híbrida archivo (.xlsx) también admitida en Lote 2
+        real_xlsx = resolver_ruta_xlsx(Path(_REAL_DOC_DIR), next(
+            x for x in FORMATOS_OFICIALES if x['codigo'] == 'FS-FOR-001'
+        )).read_bytes()
+        reg_arch, xlsx_sub = self._crear_y_exportar_via_post(
+            'FS-FOR-001', {}, via='archivo',
+            archivo=SimpleUploadedFile('fs1_lleno.xlsx', real_xlsx),
+        )
+        self.assertEqual(reg_arch.respuestas, {})
+        self.assertEqual(xlsx_sub[:2], b'PK')
+
+
+@unittest.skipUnless(_REAL_DOC_DIR, 'Carpeta documentacion/ no disponible')
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class Lote3DigitalizacionYRoundTripTest(_BaseConRealMixin, _BaseFase4Test):
+    CODIGOS_LOTE3 = ('FS-FOR-004', 'FS-FOR-005', 'FS-FOR-028')
+    TODOS_FASE4 = (
+        'SNd-FOR-001', 'SNd-FOR-005',
+        'FS-FOR-001', 'FS-FOR-002', 'FS-FOR-030', 'FS-FOR-032',
+        'FS-FOR-004', 'FS-FOR-005', 'FS-FOR-028',
+    )
+
+    def _crear_y_exportar_via_post(self, codigo, post_campos):
+        client = Client()
+        client.force_login(self.user_admin)
+        fmt = Formato.objects.get(codigo=codigo)
+        payload = {
+            'formato': fmt.id,
+            'via_registro': 'web',
+            'titulo': f'Prueba {codigo}',
+            'fecha': '2026-11-27',
+        }
+        payload.update(post_campos)
+        resp = client.post(reverse('documentos:registro_crear'), payload)
+        self.assertEqual(resp.status_code, 302, f'{codigo} no redirigió: {resp.status_code}')
+        reg = RegistroFormato.objects.filter(formato=fmt).order_by('-creado').first()
+        return reg, svc_reg.exportar_registro_xlsx(reg), svc_reg.exportar_registro_xlsx(reg, para_pdf=True)
+
+    def test_catalogo_completo_9_formatos_y_carga_forzar_no_degrada(self):
+        self.assertEqual(len(DEFINICIONES_DIGITALES), 9)
+        self._cargar_reales(self.TODOS_FASE4)
+        call_command('digitalizar_formatos_oficiales', verbosity=0)
+
+        self.assertEqual(
+            Formato.objects.filter(codigo__in=self.TODOS_FASE4, modo_registro='hibrido').count(),
+            9,
+        )
+        # Re-correr cargar_formatos_oficiales --forzar conserva 'hibrido' en todos los 9
+        call_command(
+            'cargar_formatos_oficiales',
+            solo=','.join(self.TODOS_FASE4),
+            fuente=_REAL_DOC_DIR,
+            forzar=True,
+            verbosity=0,
+        )
+        self.assertEqual(
+            Formato.objects.filter(codigo__in=self.TODOS_FASE4, modo_registro='hibrido').count(),
+            9,
+        )
+
+    def test_roundtrip_xlsx_reales_lote3(self):
+        self._cargar_reales(self.CODIGOS_LOTE3)
+        call_command('digitalizar_formatos_oficiales', lote=3, verbosity=0)
+
+        # 1) FS-FOR-004 (País G12/G16/G19 largos con wrap, merges R23, Relacione en A31, D53/D59, A62/E61)
+        _, xlsx4, xlsx4_pdf = self._crear_y_exportar_via_post('FS-FOR-004', {
+            'campo_razon_social': 'Distribuidora Andina C.A.',
+            'campo_direccion': 'Av. Principal Las Lomas',
+            'campo_rif': 'J-30123456-7',
+            'campo_nit': '00998877',
+            'campo_ciudad': 'San Cristóbal',
+            'campo_estado': 'Táchira',
+            'campo_pais': 'Republica Bolivariana de Venezuela',
+            'campo_telefono': '0276-3410000',
+            'campo_fax': '0276-3410001',
+            'campo_email': 'administracion.compras@distribuidoraandina.com.ve',
+            'campo_suc1_direccion': 'Calle 5 Centro',
+            'campo_suc1_ciudad': 'Rubio',
+            'campo_suc1_estado': 'Táchira',
+            'campo_suc1_pais': 'Venezuela',
+            'campo_suc2_pais': 'Colombia',
+            'campo_representantes': json.dumps([
+                {'nombre': 'Luis Mora', 'ci': 'V-12345678', 'nacionalidad': 'Venezolana', 'cargo': 'Director'},
+                {'nombre': 'Ana Ríos', 'ci': 'V-87654321', 'nacionalidad': 'Venezolana', 'cargo': 'Gerente'},
+            ]),
+            'campo_contactos_ventas': json.dumps([
+                {'nombre': 'Carlos Peña', 'telefono_ext': '0414-7001122 ext 12'},
+            ]),
+            'campo_productos': 'HARINAS DE TRIGO PANADERA, ACEITES VEGETALES REFINADOS, AZUCAR REFINADA BLANCA.',
+            'campo_control_fabricante': 'Control microbiológico por lote.',
+            'campo_control_no_fabricante': 'Verificación de cadena de frío en recepción.',
+            'campo_certificacion_calidad': 'ISO 9001:2015',
+            'campo_capacidad_reclamos': 'Reposición inmediata en menos de 24 horas.',
+            'campo_tiempo_entrega': '8_14',
+            'campo_obs_tiempo_entrega': 'ENTREGAS LUNES A VIERNES DE 8AM A 4PM MUELLE 2',
+            'campo_condiciones_pago': 'contado',
+            'campo_obs_condiciones_pago': 'Transferencia inmediata.',
+            'campo_suministrado_nombre': 'Luis Mora',
+            'campo_suministrado_firma': 'Firmado Digitalmente',
+        })
+        wb4 = openpyxl.load_workbook(BytesIO(xlsx4))
+        ws4 = wb4.worksheets[0]
+        self.assertIn('Distribuidora Andina C.A.', str(ws4['A9'].value))
+        self.assertIn('Republica Bolivariana de Venezuela', str(ws4['G12'].value))
+        self.assertTrue(ws4['G12'].alignment.wrapText)
+        self.assertGreater(ws4.row_dimensions[12].height, 20.1)
+        self.assertTrue(ws4['F13'].alignment.wrapText)
+        self.assertGreater(ws4.row_dimensions[13].height, 20.1)
+        self.assertIn('Venezuela', str(ws4['G16'].value))
+        self.assertIn('Colombia', str(ws4['G19'].value))
+        self.assertEqual(ws4['A23'].value, 'Luis Mora')
+        self.assertEqual(ws4['G24'].value, 'Gerente')
+        merges4 = {str(r) for r in ws4.merged_cells.ranges}
+        for ref in ('A23:B23', 'C23:D23', 'E23:F23', 'G23:H23'):
+            self.assertIn(ref, merges4)
+        self.assertEqual(ws4['A27'].value, 'Carlos Peña')
+        self.assertTrue(str(ws4['A31'].value).startswith('Relacione: HARINAS DE TRIGO'))
+        self.assertTrue(ws4['A31'].alignment.wrapText)
+        self.assertGreater(ws4.row_dimensions[31].height, 15.0)
+        self.assertIn('ISO 9001:2015', str(ws4['A36'].value))
+        self.assertEqual(ws4['D53'].value, 'X')
+        self.assertIsNone(ws4['D52'].value)
+        self.assertEqual(ws4['D59'].value, 'X')
+        self.assertIsNone(ws4['D56'].value)
+        self.assertTrue(ws4['E52'].alignment.wrapText)
+        self.assertEqual(ws4['A62'].value, 'Luis Mora')
+        self.assertEqual(ws4['E61'].value, 'Firmado Digitalmente')
+        wb4.close()
+        wb4_p = openpyxl.load_workbook(BytesIO(xlsx4_pdf))
+        self.assertEqual(wb4_p.worksheets[0].page_setup.fitToWidth, 1)
+        self.assertEqual(wb4_p.worksheets[0].page_setup.fitToHeight, 2)
+        wb4_p.close()
+
+        # Opcionales vacíos en FS-FOR-004 conservan rótulos intactos y celdas libres en None
+        _, xlsx4_min, _ = self._crear_y_exportar_via_post('FS-FOR-004', {
+            'campo_razon_social': 'Empresa Mínima S.A.',
+            'campo_direccion': 'Centro',
+            'campo_rif': 'J-00000000-0',
+        })
+        wb4_m = openpyxl.load_workbook(BytesIO(xlsx4_min))
+        ws4_m = wb4_m.worksheets[0]
+        self.assertIn('Posee alguna certificaciòn', str(ws4_m['A36'].value))
+        self.assertEqual(str(ws4_m['A31'].value).strip(), 'Relacione:')
+        for ref_vacio in ('A33', 'A35', 'A41', 'E52', 'E56', 'A62', 'E61'):
+            self.assertIsNone(ws4_m[ref_vacio].value, ref_vacio)
+        wb4_m.close()
+
+        # 2) FS-FOR-005 (tope 19 filas R9..R27, bordes en A..M filas 15..27, limpieza basura/fórmulas R9)
+        filas_prov = [
+            {
+                'razon_social': f'Proveedor {i:02d}',
+                'tipo_proveedor': 'CRITICO' if i % 2 else 'NO CRITICO',
+                'direccion': f'Av. {i} Industrial',
+                'telefono': f'0276-0000{i:02d}',
+                'persona_contacto': f'Contacto {i}',
+                'venc_registro_mercantil': '2027-03-15',
+                'actualizar_rm': 'NO',
+                'venc_rif': '2026-12-20',
+                'actualizar_rif': 'SI',
+                'venc_permiso_sanitario': '2027-06-01',
+                'actualizar_ps': 'NO',
+                'venc_junta_directiva': '2028-01-10',
+                'actualizar_jd': 'NO',
+            }
+            for i in range(1, 20)
+        ]
+        _, xlsx5, xlsx5_pdf = self._crear_y_exportar_via_post('FS-FOR-005', {
+            'campo_proveedores': json.dumps(filas_prov),
+        })
+        wb5 = openpyxl.load_workbook(BytesIO(xlsx5), data_only=False)
+        ws5 = wb5.worksheets[0]
+        self.assertEqual(ws5['A9'].value, 'Proveedor 01')
+        self.assertEqual(ws5['F9'].value, '15/03/2027')
+        self.assertEqual(ws5['G9'].value, 'NO')
+        self.assertEqual(ws5['I9'].value, 'SI')
+        self.assertEqual(ws5['A27'].value, 'Proveedor 19')
+        for row_idx in (15, 22, 26, 27):
+            for col_idx in range(1, 14):  # A..M con borde completo
+                self.assertEqual(
+                    ws5.cell(row_idx, col_idx).border.top.style,
+                    'thin',
+                    f'R{row_idx}C{col_idx}',
+                )
+        wb5.close()
+        wb5_p = openpyxl.load_workbook(BytesIO(xlsx5_pdf))
+        self.assertEqual(wb5_p.worksheets[0].page_setup.fitToWidth, 1)
+        wb5_p.close()
+
+        # 3) FS-FOR-028 (llamadas + poda dinámica en para_pdf=True incl. dataValidations/tableParts)
+        _, xlsx28, xlsx28_pdf = self._crear_y_exportar_via_post('FS-FOR-028', {
+            'campo_llamadas': json.dumps([
+                {
+                    'fecha_llamada': '2026-11-27',
+                    'hora_llamada': '09:15',
+                    'correo_cliente': 'cliente@correo.test',
+                    'telefono_cliente': '0414-1234567',
+                    'responsable': 'ADMINISTRADOR',
+                    'observaciones': 'CLIENTE CONFORME',
+                },
+                {
+                    'fecha_llamada': '2026-11-27',
+                    'hora_llamada': '10:40',
+                    'correo_cliente': 'otro@correo.test',
+                    'telefono_cliente': '0424-7654321',
+                    'responsable': 'Coordinadora Atención',
+                    'observaciones': 'Solicitó menú hiposódico para la tarde',
+                },
+            ]),
+        })
+        wb28 = openpyxl.load_workbook(BytesIO(xlsx28))
+        ws28 = wb28.worksheets[0]
+        self.assertEqual(ws28.title, 'FS-FOR-029')
+        self.assertEqual(ws28['A9'].value, '27/11/2026')
+        self.assertEqual(ws28['B9'].value, '09:15')
+        self.assertEqual(ws28['E10'].value, 'Coordinadora Atención')
+        self.assertTrue(ws28['F10'].alignment.wrapText)
+        self.assertGreater(ws28.max_row, 1000)
+        wb28.close()
+
+        wb28_p = openpyxl.load_workbook(BytesIO(xlsx28_pdf))
+        ws28_p = wb28_p.worksheets[0]
+        self.assertEqual(ws28_p.dimensions, 'A1:F20')
+        self.assertEqual(ws28_p.max_row, 20)
+        self.assertIsNone(ws28_p.page_setup.scale)
+        self.assertEqual(ws28_p.page_setup.fitToWidth, 1)
+        self.assertEqual(ws28_p.print_area, "'FS-FOR-029'!$A$1:$F$20")
+        self.assertEqual(len(ws28_p.tables), 0)
+        for dv in ws28_p.data_validations.dataValidation:
+            self.assertNotIn('3196', str(dv.sqref))
+        wb28_p.close()
+
+        # Si LibreOffice está disponible en el contenedor, verifica 2 páginas exactas en FS-FOR-004
+        if shutil.which('soffice'):
+            from documentos.services.xlsx_comun import xlsx_bytes_a_pdf
+            import pypdf
+            pdf4 = xlsx_bytes_a_pdf(xlsx4_pdf)
+            if pdf4:
+                self.assertEqual(len(pypdf.PdfReader(BytesIO(pdf4)).pages), 2)
+

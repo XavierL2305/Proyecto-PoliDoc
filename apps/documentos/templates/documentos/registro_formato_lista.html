@@ -1,0 +1,212 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}{{ formato.codigo }} — Historial de registros - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .fmt-header-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: 1.25rem;
+    margin-bottom: 1.25rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .fmt-badges { display: flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.5rem; }
+  .filtros-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: 1rem;
+    margin-bottom: 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+  }
+  .filtros-card .form-group { margin: 0; flex: 1 1 150px; }
+  .filtros-card .form-label { display: block; font-size: 0.78rem; font-weight: 500; margin-bottom: 0.3rem; color: var(--color-muted); }
+  .hub-wrap-cell { white-space: normal; overflow-wrap: anywhere; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div style="margin-bottom:0.75rem;">
+  <a href="{% url 'documentos:registros_lista' %}?apartado={{ apartado_retorno|urlencode }}" class="btn btn--ghost btn--sm">
+    <i class="fa-solid fa-arrow-left"></i> Volver al Hub de Formularios
+  </a>
+</div>
+
+<div class="fmt-header-card">
+  <div>
+    <h1 style="font-size:1.35rem;margin:0;">{{ formato.codigo }} — {{ formato.nombre }}</h1>
+    <div style="font-size:0.85rem;color:var(--color-muted);margin-top:0.35rem;">
+      {% if formato.departamento %}{{ formato.departamento.codigo }} — {{ formato.departamento.nombre }}{% else %}SGC — General{% endif %}
+      · v{{ formato.version }} · Edición {{ formato.edicion }}
+      {% if formato.documento_procedimiento %}
+      · Procedimiento:
+        {% if puede_ver_proc_doc %}
+        <a href="{% url 'documentos:detalle' tipo=formato.documento_procedimiento.tipo_id documento_id=formato.documento_procedimiento.uuid %}">
+          {{ formato.documento_procedimiento.codigo }} — {{ formato.documento_procedimiento.nombre }}
+        </a>
+        {% else %}
+        <strong>{{ formato.documento_procedimiento.codigo }}</strong>
+        {% endif %}
+      {% elif formato.procedimiento %}
+      · Procedimiento: <strong>{{ formato.procedimiento }}</strong>
+      {% endif %}
+    </div>
+    <div class="fmt-badges">
+      <span class="badge {% if formato.modo_registro == 'archivo' %}badge--secondary{% elif formato.modo_registro == 'hibrido' %}badge--warning{% else %}badge--info{% endif %}">
+        {{ formato.get_modo_registro_display }}
+      </span>
+      <span class="badge badge--secondary">Frecuencia: {{ formato.get_frecuencia_display }}</span>
+      {% if formato.requiere_aprobacion %}
+      <span class="badge badge--info">Aprobación con firma</span>
+      {% else %}
+      <span class="badge badge--success">Cierre operativo directo</span>
+      {% endif %}
+    </div>
+  </div>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+    {% if es_contexto_anual %}
+    <a href="{% url 'documentos:contexto_lista' %}" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-compass"></i> Ir a Contexto Anual
+    </a>
+    {% endif %}
+    {% if formato.plantilla_xlsx %}
+    <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=formato.id tipo='xlsx' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-file-excel"></i> Descargar plantilla XLSX
+    </a>
+    {% endif %}
+    {% if puede_crear and not formato.requiere_contexto_documento %}
+    <a href="{% url 'documentos:registro_crear' %}?formato={{ formato.id }}" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-plus"></i> Nuevo registro
+    </a>
+    {% elif puede_crear and formato.requiere_contexto_documento %}
+    <a href="{% url 'documentos:catalogo' %}" class="btn btn--ghost btn--sm" data-tooltip="Se crea desde el detalle del documento DPR asociado">
+      <i class="fa-solid fa-link"></i> Crear desde documento DPR
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<form method="get" class="filtros-card">
+  <div class="form-group" style="flex:0 1 155px;">
+    <label class="form-label" for="id_f_desde">Desde</label>
+    <input type="date" name="fecha_desde" id="id_f_desde" value="{{ filtro_fecha_desde }}" class="form-input">
+  </div>
+  <div class="form-group" style="flex:0 1 155px;">
+    <label class="form-label" for="id_f_hasta">Hasta</label>
+    <input type="date" name="fecha_hasta" id="id_f_hasta" value="{{ filtro_fecha_hasta }}" class="form-input">
+  </div>
+  <div class="form-group" style="flex:0 1 160px;">
+    <label class="form-label" for="id_f_est">Estado</label>
+    <select name="estado" id="id_f_est" class="form-input form-select">
+      <option value="">Todos</option>
+      {% for val, lbl in estados %}
+      <option value="{{ val }}" {% if filtro_estado == val %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="flex:1 1 180px;">
+    <label class="form-label" for="id_f_resp">Responsable</label>
+    <select name="responsable" id="id_f_resp" class="form-input form-select">
+      <option value="">Todos</option>
+      {% for u in responsables_filtro %}
+      <option value="{{ u.id }}" {% if filtro_responsable == u.id|stringformat:'s' %}selected{% endif %}>
+        {{ u.get_full_name|default:u.username }}
+      </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="flex:1 1 200px;">
+    <label class="form-label" for="id_f_q">Buscar</label>
+    <input type="text" name="q" id="id_f_q" value="{{ q }}" class="form-input" placeholder="Título o descripción...">
+  </div>
+  <div style="display:flex;gap:0.5rem;">
+    <button type="submit" class="btn btn--primary btn--sm">Filtrar</button>
+    {% if filtro_estado or filtro_responsable or filtro_fecha_desde or filtro_fecha_hasta or q %}
+    <a href="{% url 'documentos:registro_formato_lista' codigo=formato.codigo %}" class="btn btn--ghost btn--sm">Limpiar</a>
+    {% endif %}
+  </div>
+</form>
+
+<div class="form-card">
+  <div class="form-card-body" style="padding:0;">
+    {% if registros %}
+    <div class="table-container" style="border:none;border-radius:0;">
+      <table class="table table--hover">
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Título</th>
+            <th>Contexto</th>
+            <th>Responsable</th>
+            <th>Aprobador</th>
+            <th>Estado</th>
+            <th style="text-align:right;">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in registros %}
+          <tr>
+            <td style="white-space:nowrap;">{{ r.fecha|date:"d/m/Y" }}</td>
+            <td class="hub-wrap-cell">
+              <strong>{{ r.titulo }}</strong>
+              {% if r.descripcion %}
+              <div style="font-size:0.75rem;color:var(--color-muted);">{{ r.descripcion|truncatechars:90 }}</div>
+              {% endif %}
+            </td>
+            <td style="font-size:0.8rem;color:var(--color-muted);">
+              {{ r.contexto_tipo }}: {{ r.contexto_id|truncatechars:18 }}
+            </td>
+            <td>{{ r.responsable.get_full_name|default:r.responsable.username }}</td>
+            <td>{% if r.aprobador %}{{ r.aprobador.get_full_name|default:r.aprobador.username }}{% else %}-{% endif %}</td>
+            <td>
+              <span class="badge badge--{% if r.estado == 'aprobado' %}success{% elif r.estado == 'rechazado' %}danger{% elif r.estado == 'en_revision' %}warning{% elif r.estado == 'obsoleto' %}secondary{% else %}info{% endif %}">
+                {{ r.get_estado_display }}
+              </span>
+            </td>
+            <td style="text-align:right;white-space:nowrap;">
+              <div class="actions" style="justify-content:flex-end;">
+                {% if r.archivo %}
+                <a href="{% url 'documentos:registro_descargar_archivo' registro_uuid=r.uuid %}"
+                   class="btn btn--ghost btn--sm" data-tooltip="Descargar adjunto" data-tooltip-position="top">
+                  <i class="fa-solid fa-paperclip"></i>
+                </a>
+                {% endif %}
+                <a href="{% url 'documentos:registro_detalle' registro_uuid=r.uuid %}"
+                   class="btn btn--ghost btn--sm">Ver detalle</a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div style="padding:2.5rem;text-align:center;color:var(--color-muted);">
+      No hay registros para <strong>{{ formato.codigo }}</strong>{% if filtro_estado or filtro_responsable or filtro_fecha_desde or filtro_fecha_hasta or q %} con esos filtros{% endif %}.
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{% if page_obj.has_other_pages %}
+<div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem;">
+  {% if page_obj.has_previous %}
+  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&estado={{ filtro_estado|urlencode }}&responsable={{ filtro_responsable|urlencode }}&fecha_desde={{ filtro_fecha_desde|urlencode }}&fecha_hasta={{ filtro_fecha_hasta|urlencode }}&q={{ q|urlencode }}">Anterior</a>
+  {% endif %}
+  <span class="badge">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+  {% if page_obj.has_next %}
+  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&estado={{ filtro_estado|urlencode }}&responsable={{ filtro_responsable|urlencode }}&fecha_desde={{ filtro_fecha_desde|urlencode }}&fecha_hasta={{ filtro_fecha_hasta|urlencode }}&q={{ q|urlencode }}">Siguiente</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

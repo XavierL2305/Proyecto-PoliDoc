@@ -8,7 +8,9 @@ from .models import (
     ReferenciaDocumento, Formato, SeccionFormato, CampoFormato,
     SolicitudCambio, RegistroFormato, DistribucionRegistro,
     DocumentoSinCodigo, ActaDesincorporacion, AccesoFormato,
-    VersionRegistroFormato,
+    VersionRegistroFormato, Indicador, IndicadorDPR, MedicionIndicador,
+    AnalisisContextoAnual, FactorContexto, EvaluacionRiesgo,
+    PlanTratamientoContexto,
 )
 
 
@@ -145,9 +147,14 @@ class FormatoAdmin(admin.ModelAdmin):
     list_display = [
         'codigo', 'nombre', 'version', 'edicion', 'fecha_vigencia',
         'departamento', 'visibilidad', 'activo', 'permite_registros',
+        'modo_registro', 'frecuencia', 'requiere_aprobacion',
     ]
-    list_filter = ['activo', 'permite_registros', 'visibilidad', 'departamento']
+    list_filter = [
+        'activo', 'permite_registros', 'visibilidad', 'departamento',
+        'modo_registro', 'frecuencia', 'requiere_aprobacion',
+    ]
     search_fields = ['codigo', 'nombre']
+    filter_horizontal = ('departamentos_compartidos',)
 
 
 @admin.register(SeccionFormato)
@@ -229,3 +236,62 @@ class VersionRegistroFormatoAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Indicador)
+class IndicadorAdmin(admin.ModelAdmin):
+    list_display = [
+        'nombre', 'tipo_calculo', 'frecuencia', 'unidad',
+        'meta_operador', 'meta_valor', 'activo',
+    ]
+    list_filter = ['tipo_calculo', 'frecuencia', 'meta_operador', 'activo']
+    search_fields = ['nombre', 'objetivo', 'responsable_cargo']
+
+
+@admin.register(IndicadorDPR)
+class IndicadorDPRAdmin(admin.ModelAdmin):
+    list_display = ['documento', 'indicador', 'orden', 'frecuencia_override', 'responsable_override']
+    search_fields = ['documento__codigo', 'indicador__nombre']
+
+
+@admin.register(MedicionIndicador)
+class MedicionIndicadorAdmin(admin.ModelAdmin):
+    list_display = [
+        'indicador', 'empresa', 'periodo_inicio', 'periodo_fin',
+        'valor_calculado', 'cumple_meta',
+    ]
+    list_filter = ['empresa', 'cumple_meta']
+    search_fields = ['indicador__nombre']
+
+
+@admin.register(AnalisisContextoAnual)
+class AnalisisContextoAnualAdmin(admin.ModelAdmin):
+    list_display = ['departamento', 'anio', 'estado', 'codigo_contexto', 'actualizado']
+    list_filter = ['anio', 'estado', 'departamento']
+    search_fields = ['departamento__codigo', 'departamento__nombre', 'codigo_contexto']
+    readonly_fields = ['uuid', 'creado', 'actualizado']
+    list_select_related = ('departamento',)
+
+
+@admin.register(FactorContexto)
+class FactorContextoAdmin(admin.ModelAdmin):
+    list_display = ['analisis', 'herramienta', 'dimension', 'codigo_foda', 'clasificacion']
+    list_filter = ['herramienta', 'clasificacion']
+    search_fields = ['descripcion', 'codigo_foda']
+    list_select_related = ('analisis', 'analisis__departamento')
+
+
+@admin.register(EvaluacionRiesgo)
+class EvaluacionRiesgoAdmin(admin.ModelAdmin):
+    list_display = ['analisis', 'factor', 'origen', 'tipo_riesgo', 'severidad', 'nivel_severidad', 'activo']
+    list_filter = ['origen', 'severidad', 'tipo_riesgo', 'activo']
+    search_fields = ['factor__descripcion', 'accion_abordar']
+    list_select_related = ('analisis', 'analisis__departamento', 'factor')
+
+
+@admin.register(PlanTratamientoContexto)
+class PlanTratamientoContextoAdmin(admin.ModelAdmin):
+    list_display = ['analisis', 'tipo', 'numero', 'tipo_cruce', 'avance_promedio', 'activo']
+    list_filter = ['tipo', 'tipo_cruce', 'activo']
+    search_fields = ['estrategia', 'responsables']
+    list_select_related = ('analisis', 'analisis__departamento', 'factor')

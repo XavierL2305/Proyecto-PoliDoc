@@ -1,0 +1,109 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}{{ indicador.nombre }} - POLIDOC{% endblock %}
+
+{% block app_content %}
+<div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
+  <div>
+    <h1 style="font-size:1.35rem; margin:0;">
+      <i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i>
+      {{ indicador.nombre }}
+    </h1>
+    <p style="color:var(--color-muted); font-size:.85rem; margin:.25rem 0 0;">
+      {{ indicador.get_tipo_calculo_display }} · Frecuencia base: <strong>{{ indicador.get_frecuencia_display }}</strong>
+      {% if indicador.meta_display %} · Meta: <strong>{{ indicador.meta_display }}</strong>{% endif %}
+    </p>
+  </div>
+  <div style="display:flex; gap:.5rem;">
+    {% if puede_gestionar %}
+    <a href="{% url 'documentos:indicador_editar' indicador_uuid=indicador.uuid %}" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-pen"></i> Editar
+    </a>
+    {% endif %}
+    <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-arrow-left"></i> Volver
+    </a>
+  </div>
+</div>
+
+<div style="display:grid; grid-template-columns:1fr 1fr; gap:1.25rem; margin-bottom:1.25rem;">
+  <div class="form-card">
+    <div class="form-card-header"><h3>Definición y Fórmula</h3></div>
+    <div class="form-card-body">
+      <p style="margin-top:0;"><strong>Objetivo:</strong><br>{{ indicador.objetivo }}</p>
+      <div style="padding:.85rem; background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); text-align:center;">
+        {% if indicador.etiqueta_numerador and indicador.etiqueta_denominador %}
+          <div style="font-size:.9rem;">{{ indicador.etiqueta_numerador }}</div>
+          <hr style="margin:.35rem auto; width:75%; border-color:var(--color-text);">
+          <div style="font-size:.9rem;">{{ indicador.etiqueta_denominador }}</div>
+          {% if indicador.tipo_calculo == 'porcentaje' %}<div style="font-weight:700; margin-top:.3rem;">× 100</div>{% endif %}
+        {% else %}
+          <span style="font-weight:600;">{{ indicador.formula_legible }}</span>
+        {% endif %}
+      </div>
+      <p style="margin-bottom:0; margin-top:.85rem; font-size:.85rem; color:var(--color-muted);">
+        Responsable por defecto: <strong>{{ indicador.responsable_cargo|default:"—" }}</strong>
+      </p>
+    </div>
+  </div>
+
+  <div class="form-card">
+    <div class="form-card-header"><h3>DPRs que utilizan este indicador ({{ usos|length }})</h3></div>
+    <div class="form-card-body" style="padding:0;">
+      {% if usos %}
+      <table class="table" style="width:100%;">
+        <thead><tr><th>DPR</th><th>Frecuencia</th><th>Responsable</th></tr></thead>
+        <tbody>
+          {% for u in usos %}
+          <tr>
+            <td>
+              <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}">
+                <strong>{{ u.documento.codigo }}</strong> — {{ u.documento.nombre }}
+              </a>
+            </td>
+            <td>{{ u.frecuencia_efectiva_display }}</td>
+            <td>{{ u.responsable_efectivo|default:"—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div style="padding:1.5rem; text-align:center; color:var(--color-muted);">Aún no está vinculado a ningún DPR.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="form-card">
+  <div class="form-card-header"><h3>Mediciones registradas ({{ mediciones|length }})</h3></div>
+  <div class="form-card-body" style="padding:0;">
+    {% if mediciones %}
+    <table class="table" style="width:100%;">
+      <thead><tr><th>Período</th><th>Empresa</th><th>DPR</th><th>Numerador</th><th>Denominador</th><th>Resultado</th><th>Meta</th></tr></thead>
+      <tbody>
+        {% for m in mediciones %}
+        <tr>
+          <td>{{ m.periodo_inicio|date:"d/m/Y" }} — {{ m.periodo_fin|date:"d/m/Y" }}</td>
+          <td>{{ m.empresa|default:"—" }}</td>
+          <td>{% if m.documento_dpr %}{{ m.documento_dpr.codigo }}{% else %}—{% endif %}</td>
+          <td>{{ m.valor_numerador|default:"—" }}</td>
+          <td>{{ m.valor_denominador|default:"—" }}</td>
+          <td><strong>{{ m.valor_calculado|default:"—" }}{% if m.valor_calculado and indicador.unidad %} {{ indicador.unidad }}{% endif %}</strong></td>
+          <td>
+            {% if m.cumple_meta is True %}<span class="badge badge--success">Cumple</span>
+            {% elif m.cumple_meta is False %}<span class="badge badge--danger">No cumple</span>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="padding:1.5rem; text-align:center; color:var(--color-muted);">
+      Este indicador ya está estructurado para capturar mediciones y generar métricas cuando habilites el módulo de resultados.
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

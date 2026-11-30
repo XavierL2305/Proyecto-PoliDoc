@@ -87,7 +87,7 @@ def convertir_formato_a_pdf_sync(formato):
     from django.conf import settings
     from .models import Formato
 
-    if not formato.plantilla_xlsx or formato.plantilla_pdf:
+    if not formato.plantilla_xlsx or formato.plantilla_pdf or formato.modo_registro == 'archivo':
         return None
     try:
         pdf_path = convertir_a_pdf_sync(formato.plantilla_xlsx.path)
@@ -96,10 +96,12 @@ def convertir_formato_a_pdf_sync(formato):
         return None
     if not pdf_path:
         return None
-    media_root = str(os.path.dirname(formato.plantilla_xlsx.path))
-    rel = os.path.relpath(pdf_path, media_root) if pdf_path.startswith(media_root) else pdf_path
-    if not os.path.isabs(pdf_path) and not os.path.exists(pdf_path):
-        pdf_path = os.path.join(settings.MEDIA_ROOT, pdf_path)
+    media_root = os.path.abspath(str(settings.MEDIA_ROOT))
+    abs_pdf = os.path.abspath(pdf_path)
+    if abs_pdf.startswith(media_root + os.sep):
+        rel = os.path.relpath(abs_pdf, media_root).replace('\\', '/')
+    else:
+        rel = pdf_path.replace('\\', '/')
     Formato.objects.filter(pk=formato.pk).update(plantilla_pdf=rel)
     return rel
 

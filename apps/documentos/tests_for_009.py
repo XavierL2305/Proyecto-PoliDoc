@@ -563,6 +563,24 @@ class TextoLargoTest(BaseFor009Test):
         )
         self.assertIn('palabra', texto)
 
+    def test_asistentes_largos_hacen_wrap_y_crece_fila(self):
+        registro = self._crear(asistentes=[{
+            'nombre': 'María Alejandra Villamizar Contreras',
+            'cargo': 'Coordinadora de Infraestructura y Mantenimiento General',
+            'departamento': (
+                'Mantenimiento de Infraestructura y Resguardo — '
+                'Coordinación Operativa'
+            ),
+        }])
+        wb = openpyxl.load_workbook(
+            io.BytesIO(svc.generar_xlsx(registro)),
+        )
+        hoja = wb['SGC-FOR-009']
+        for ref in ('A26', 'D26', 'G26'):
+            self.assertTrue(hoja[ref].alignment.wrap_text)
+        self.assertGreater(hoja.row_dimensions[26].height or 20.1, 20.1)
+        self.assertIn('B18:C18', {str(r) for r in hoja.merged_cells.ranges})
+
 
 class OrdenPermisosAnioTest(BaseFor009Test):
     def test_sin_acceso_no_enumera(self):

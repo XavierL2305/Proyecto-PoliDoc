@@ -378,15 +378,17 @@ def resolver_referencias(documento):
     de otros documentos que lo referencian por código.
     """
     from .models import ReferenciaDocumento
+    from .services.referencias import documento_es_accesible_para_referencia
+
     referencias = ReferenciaDocumento.objects.filter(
-        codigo_destino=documento.codigo,
-        documento_destino__isnull=True
-    )
+        codigo_destino__iexact=documento.codigo,
+        documento_destino__isnull=True,
+    ).select_related('documento')
     for ref in referencias:
         origen = ref.documento
-        mismo_depto = origen.departamento_id == documento.departamento_id
-        es_accesible = mismo_depto or documento.clasificacion == 'publico'
-        if es_accesible:
+        if documento_es_accesible_para_referencia(
+            documento, origen.departamento_id,
+        ):
             ref.documento_destino = documento
             ref.save(update_fields=['documento_destino'])
             origen.documentos_relacionados.add(documento)
@@ -572,6 +574,57 @@ def lista_maestra_sin_codigo_eliminado(sender, instance, **kwargs):
     except Exception as exc:  # noqa: BLE001
         logger.error('Lista Maestra (clave DocumentoSinCodigo): %s', exc)
         return
+
+    def _run():
+        try:
+            from .services import for_006 as svc
+
+            registro = svc.registro_lista_maestra()
+            if registro is not None:
+                svc.quitar_fila(registro, clave)
+        except Exception as exc:  # noqa: BLE001
+            logger.error('Lista Maestra (eliminar %s): %s', clave, exc)
+
+    transaction.on_commit(_run)
+
+
+from .models import Formato as _FormatoLM  # noqa: E402
+
+
+@receiver(post_save, sender=_FormatoLM)
+def lista_maestra_formato_guardado(sender, instance, **kwargs):
+    """Mantiene sincronizada la fila ``fmt:{codigo}`` del Formato activo."""
+    if getattr(instance, '_omitir_lista_maestra', False):
+        return
+    if not _lista_maestra_habilitada():
+        return
+    from django.db import transaction
+
+    pk = instance.pk
+
+    def _run():
+        try:
+            from .services import for_006 as svc
+
+            formato = _FormatoLM.objects.filter(pk=pk).select_related(
+                'departamento', 'departamento__jefe',
+            ).first()
+            if formato is None:
+                return
+            svc.upsert_formato(formato)
+        except Exception as exc:  # noqa: BLE001
+            logger.error('Lista Maestra (Formato %s): %s', pk, exc)
+
+    transaction.on_commit(_run)
+
+
+@receiver(post_delete, sender=_FormatoLM)
+def lista_maestra_formato_eliminado(sender, instance, **kwargs):
+    if not _lista_maestra_habilitada():
+        return
+    from django.db import transaction
+
+    clave = f'fmt:{instance.codigo}'
 
     def _run():
         try:

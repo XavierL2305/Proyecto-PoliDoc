@@ -1,0 +1,128 @@
+<div class="table-container" style="border:none;border-radius:0;">
+  <table class="table table--hover">
+    <thead>
+      <tr>
+        <th>Código</th>
+        <th>Nombre / Procedimiento</th>
+        <th>Versión / Ed.</th>
+        <th>Modo / Frec.</th>
+        <th>Operaciones</th>
+        <th>Visibilidad</th>
+        <th>Registros</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for formato in items %}
+      <tr>
+        <td style="white-space:nowrap;">
+          <strong>{{ formato.codigo }}</strong>
+          {% if formato.fecha_vigencia %}
+          <div style="font-size:0.72rem;color:var(--color-muted);">Vig: {{ formato.fecha_vigencia|date:"d/m/Y" }}</div>
+          {% endif %}
+        </td>
+        <td style="white-space:normal;overflow-wrap:anywhere;min-width:220px;">
+          <div style="font-weight:500;">{{ formato.nombre }}</div>
+          {% if formato.documento_procedimiento %}
+          <div style="font-size:0.75rem;color:var(--color-muted);">
+            <i class="fa-solid fa-link"></i> {{ formato.documento_procedimiento.codigo }} — {{ formato.documento_procedimiento.nombre }}
+          </div>
+          {% elif formato.procedimiento %}
+          <div style="font-size:0.75rem;color:var(--color-muted);">
+            <i class="fa-solid fa-book"></i> {{ formato.procedimiento }}
+          </div>
+          {% endif %}
+        </td>
+        <td style="white-space:nowrap;">v{{ formato.version }} · E{{ formato.edicion }}</td>
+        <td>
+          <span class="badge {% if formato.modo_registro == 'archivo' %}badge--secondary{% elif formato.modo_registro == 'hibrido' %}badge--warning{% else %}badge--info{% endif %}" style="font-size:0.7rem;">
+            {{ formato.get_modo_registro_display }}
+          </span>
+          <div style="font-size:0.72rem;color:var(--color-muted);margin-top:0.2rem;">
+            {{ formato.get_frecuencia_display }}
+          </div>
+        </td>
+        <td>
+          {% if formato.aplica_creacion %}<span class="badge badge--success" style="font-size:0.65rem;">Creación</span>{% endif %}
+          {% if formato.aplica_modificacion %}<span class="badge badge--success" style="font-size:0.65rem;">Modificación</span>{% endif %}
+          {% if formato.aplica_eliminacion %}<span class="badge badge--success" style="font-size:0.65rem;">Eliminación</span>{% endif %}
+          {% if not formato.aplica_creacion and not formato.aplica_modificacion and not formato.aplica_eliminacion %}
+          <span class="badge" style="font-size:0.65rem;background:var(--color-info-light);color:var(--color-info);" data-tooltip="Se llena y exporta desde su propio flujo (no desde Crear/Editar documento).">Planilla automática</span>
+          {% endif %}
+          {% if formato.permite_registros %}
+          <div style="font-size:0.7rem;color:var(--color-muted);margin-top:0.2rem;">
+            {% if formato.requiere_aprobacion %}Con firma{% else %}Cierre directo{% endif %}
+            {% if not formato.requiere_contexto_documento %} · Sin DPR{% endif %}
+          </div>
+          {% endif %}
+        </td>
+        <td>
+          <span>{{ formato.get_visibilidad_display }}</span>
+          {% if formato.departamentos_compartidos.all %}
+          <div style="font-size:0.72rem;color:var(--color-muted);">
+            +{% for dc in formato.departamentos_compartidos.all %}{{ dc.codigo }}{% if not forloop.last %}, {% endif %}{% endfor %}
+          </div>
+          {% endif %}
+        </td>
+        <td style="text-align:center;">
+          {% if formato.permite_registros or formato.total_registros %}
+          <a href="{% url 'documentos:registro_formato_lista' codigo=formato.codigo %}" class="badge badge--info" data-tooltip="Ver registros de este formulario" data-tooltip-position="top">
+            {{ formato.total_registros }}
+          </a>
+          {% else %}
+          <span style="color:var(--color-muted);font-size:0.8rem;">-</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if formato.activo %}
+          <span class="badge badge--success">Activo</span>
+          {% else %}
+          <span class="badge badge--danger">Inactivo</span>
+          {% endif %}
+        </td>
+        <td>
+          <div class="actions">
+            {% if formato.plantilla_xlsx %}
+            <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=formato.id tipo='xlsx' %}" class="btn btn--ghost btn--sm" data-tooltip="Descargar plantilla XLSX" data-tooltip-position="top">
+              <i class="fa-solid fa-file-excel"></i>
+            </a>
+            {% endif %}
+            {% if user.perfil.es_administrador %}
+            {% if formato.modo_registro != 'archivo' %}
+            <a href="{% url 'documentos:formato_constructor' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Constructor" data-tooltip-position="top">
+              <i class="fa-solid fa-wand-magic-sparkles"></i>
+            </a>
+            <a href="{% url 'documentos:formato_preview' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Preview" data-tooltip-position="top">
+              <i class="fa-solid fa-eye"></i>
+            </a>
+            {% endif %}
+            <a href="{% url 'documentos:formato_accesos' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Accesos nominales" data-tooltip-position="top">
+              <i class="fa-solid fa-users-gear"></i>
+            </a>
+            <a href="{% url 'documentos:formato_editar' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Editar" data-tooltip-position="top">
+              <i class="fa-solid fa-pen"></i>
+            </a>
+            {% if formato.activo %}
+            <form method="post" action="{% url 'documentos:formato_eliminar' formato_id=formato.id %}" style="display:inline;">
+              {% csrf_token %}
+              <button type="submit" class="btn btn--ghost btn--sm" onclick="return confirm('¿Desactivar este formato?')" data-tooltip="Desactivar" data-tooltip-position="top">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </form>
+            {% else %}
+            <form method="post" action="{% url 'documentos:formato_reactivar' formato_id=formato.id %}" style="display:inline;">
+              {% csrf_token %}
+              <button type="submit" class="btn btn--ghost btn--sm" data-tooltip="Reactivar" data-tooltip-position="top">
+                <i class="fa-solid fa-rotate-right"></i>
+              </button>
+            </form>
+            {% endif %}
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

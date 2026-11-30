@@ -25,7 +25,7 @@
 .formato-checkbox-item:has(input:checked) {
   border-color: var(--color-primary); background: var(--color-primary-light);
 }
-.formato-checkbox-item input[type="checkbox"] { accent-color: var(--color-primary); }
+.formato-checkbox-item .form-checkbox { margin-top: 0; }
 .formato-tabla-container { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
 .formato-tabla {
   width: 100%; border-collapse: collapse; font-size: 0.8125rem;
@@ -36,11 +36,16 @@
   font-size: 0.75rem;
 }
 .formato-tabla td { padding: 0.25rem; border: 1px solid var(--color-border); }
-.formato-tabla input, .formato-tabla textarea {
+.formato-tabla input, .formato-tabla textarea, .formato-tabla select {
   width: 100%; border: none; background: transparent; font-size: 0.8125rem;
   padding: 0.375rem; font-family: inherit; resize: vertical;
 }
-.formato-tabla input:focus, .formato-tabla textarea:focus {
+.formato-tabla input[type="text"], .formato-tabla textarea { min-width: 110px; }
+.formato-tabla input[type="date"] { min-width: 135px; }
+.formato-tabla input[type="time"] { min-width: 95px; }
+.formato-tabla input[type="number"] { min-width: 85px; }
+.formato-tabla select { min-width: 105px; }
+.formato-tabla input:focus, .formato-tabla textarea:focus, .formato-tabla select:focus {
   outline: none; background: var(--color-primary-light);
 }
 .formato-tabla .btn-remove-row {

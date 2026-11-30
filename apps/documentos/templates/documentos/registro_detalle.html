@@ -75,15 +75,26 @@
     </div>
     {% endif %}
 
+    {% if registro.respuestas or formato.modo_registro == 'digital' or not registro.archivo and formato.modo_registro != 'archivo' %}
     <hr style="margin:1.25rem 0;">
     {% include 'documentos/_formato_dinamico.html' with formato=formato respuestas=registro.respuestas read_only=True %}
+    {% else %}
+    <hr style="margin:1.25rem 0;">
+    <p style="font-size:.875rem;color:var(--color-muted);">Registro respaldado mediante archivo adjunto.</p>
+    {% endif %}
 
     <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.25rem;">
       {% if registro.archivo %}
-      <a class="btn btn--ghost btn--sm" href="{{ registro.archivo.url }}" target="_blank" rel="noopener">Archivo adjunto</a>
+      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_descargar_archivo' registro_uuid=registro.uuid %}">
+        <i class="fa-solid fa-paperclip"></i> Archivo adjunto
+      </a>
       {% endif %}
+      {% if puede_exportar_xlsx %}
       <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_xlsx' registro_uuid=registro.uuid %}">XLSX</a>
+      {% endif %}
+      {% if puede_ver_pdf %}
       <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_pdf' registro_uuid=registro.uuid %}">PDF</a>
+      {% endif %}
     </div>
 
     {% if firmas %}
@@ -178,7 +189,11 @@
   </div>
 
   <div class="form-card-footer" style="flex-wrap:wrap;gap:.75rem;">
+    {% if registro.contexto_tipo != 'sistema' and registro.contexto_tipo != 'programa_revision' and registro.contexto_tipo != 'minuta' %}
+    <a class="btn btn--ghost" href="{% url 'documentos:registro_formato_lista' codigo=formato.codigo %}">Volver</a>
+    {% else %}
     <a class="btn btn--ghost" href="{% url 'documentos:registros_lista' %}">Volver</a>
+    {% endif %}
     {% if puede_distribuir %}
     <a class="btn btn--primary" href="{% url 'documentos:registro_distribuir' registro_uuid=registro.uuid %}">
       <i class="fa-solid fa-share-nodes"></i> Distribuir registro
@@ -190,7 +205,11 @@
     <form method="post" action="{% url 'documentos:registro_enviar' registro_uuid=registro.uuid %}"
           style="display:inline;">
       {% csrf_token %}
+      {% if formato.requiere_aprobacion %}
       <button type="submit" class="btn btn--primary">Enviar a revisión</button>
+      {% else %}
+      <button type="submit" class="btn btn--primary">Cerrar y completar</button>
+      {% endif %}
     </form>
     {% endif %}
   </div>

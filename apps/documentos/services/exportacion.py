@@ -26,16 +26,32 @@ NS = {
 #: Ajustes puntuales por formato que no caben en el modelo actual (evita
 #: migraciones por un puñado de flags). Claves soportadas:
 #:
-#: * ``rotulo_en_celda``: al escribir texto/fecha se conserva el rótulo que
-#:   trae la plantilla ("Nombre y Apellido:") y se le concatena el valor.
+#: * ``rotulo_en_celda``: al escribir texto/fecha/bloque se conserva el rótulo
+#:   que trae la plantilla ("Nombre y Apellido:") y se le concatena el valor.
 #: * ``fecha_dma``: las fechas se escriben como ``dd/mm/aaaa`` (oficial).
 #: * ``pdf_sin_ajuste``: el PDF usa el pageSetup de la plantilla (no se
 #:   fuerza fitToWidth ni área de impresión); solo se ocultan hojas aux.
+#: * ``pdf_rango_dinamico``: acota el rango de impresión y poda filas vacías
+#:   finales al exportar PDF (p. ej. ``FS-FOR-028`` con 3.196 filas).
+#: * ``pdf_fit_height``: número de páginas de alto para ``fitToHeight`` en PDF
+#:   (``0`` = automático; ``2`` evita páginas en blanco en ``FS-FOR-004``/``SNd-FOR-005``).
 AJUSTES_FORMATO = {
     'SGC-FOR-017': {
         'rotulo_en_celda': True,
         'fecha_dma': True,
         'pdf_sin_ajuste': True,
+    },
+    'SNd-FOR-001': {'fecha_dma': True},
+    'SNd-FOR-005': {'fecha_dma': True, 'pdf_fit_height': 2},
+    'FS-FOR-001': {'fecha_dma': True, 'rotulo_en_celda': True},
+    'FS-FOR-002': {'fecha_dma': True},
+    'FS-FOR-032': {'rotulo_en_celda': True},
+    'FS-FOR-004': {'rotulo_en_celda': True, 'fecha_dma': True, 'pdf_fit_height': 2},
+    'FS-FOR-005': {'fecha_dma': True},
+    'FS-FOR-028': {
+        'fecha_dma': True,
+        'pdf_rango_dinamico': True,
+        'pdf_fila_min': 20,
     },
 }
 
@@ -44,6 +60,12 @@ def _ajuste(formato, clave):
     """¿El formato declara el ajuste ``clave`` en :data:`AJUSTES_FORMATO`?"""
     codigo = str(getattr(formato, 'codigo', '') or '')
     return bool((AJUSTES_FORMATO.get(codigo) or {}).get(clave))
+
+
+def _ajuste_valor(formato, clave, default=None):
+    """Valor declarado para ``clave`` en :data:`AJUSTES_FORMATO`."""
+    codigo = str(getattr(formato, 'codigo', '') or '')
+    return (AJUSTES_FORMATO.get(codigo) or {}).get(clave, default)
 
 
 def _fecha_dma(valor):
@@ -111,14 +133,14 @@ def _build_inline_cell(ref, text, style='0'):
 
 
 def _resolve_shared_strings(zf):
-    """Load sharedStrings.xml and return list of strings."""
+    """Load sharedStrings.xml and return list of strings (incl. rich text)."""
     try:
         ss_xml = zf.read('xl/sharedStrings.xml')
         root = etree.fromstring(ss_xml)
         strings = []
         for si in root.findall(f'{{{NS["s"]}}}si'):
-            t = si.find(f'{{{NS["s"]}}}t')
-            strings.append(t.text if t is not None and t.text else '')
+            partes = [t.text for t in si.iter(f'{{{NS["s"]}}}t') if t.text]
+            strings.append(''.join(partes))
         return strings
     except Exception:
         return []
@@ -145,15 +167,20 @@ def _get_existing_label(sheet_xml, ref, shared_strings):
             if t == 's':
                 v = c.find(f'{{{NS["s"]}}}v')
                 if v is not None and v.text:
-                    idx = int(v.text)
-                    if idx < len(shared_strings):
+                    try:
+                        idx = int(v.text)
+                    except ValueError:
+                        return ''
+                    if 0 <= idx < len(shared_strings):
                         return shared_strings[idx]
             elif t == 'inlineStr':
                 is_el = c.find(f'{{{NS["s"]}}}is')
                 if is_el is not None:
-                    t_el = is_el.find(f'{{{NS["s"]}}}t')
-                    if t_el is not None and t_el.text:
-                        return t_el.text
+                    partes = [
+                        t_el.text for t_el in is_el.iter(f'{{{NS["s"]}}}t') if t_el.text
+                    ]
+                    if partes:
+                        return ''.join(partes)
             else:
                 v = c.find(f'{{{NS["s"]}}}v')
                 if v is not None and v.text:
@@ -234,7 +261,7 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
             rango_impresion = None
             if para_pdf and sheet1 and not _ajuste(formato, 'pdf_sin_ajuste'):
                 raiz = etree.fromstring(sheet1)
-                rango_impresion = _preparar_pdf_hoja(raiz, zf_in)
+                rango_impresion = _preparar_pdf_hoja(raiz, zf_in, formato=formato)
                 sheet1 = _serializar(raiz)
 
             if (estado.get('recalcular') or anexos or para_pdf):
@@ -289,6 +316,10 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
     anexos = anexos if anexos is not None else []
     estado = estado if estado is not None else {}
 
+    fecha_dma = _ajuste(formato, 'fecha_dma')
+    rotulo_en_celda = _ajuste(formato, 'rotulo_en_celda')
+    merges_hoja = _rangos_mergeados(root)
+    anchos_hoja = _anchos_columnas(root)
     campos = formato.get_todos_los_campos()
     for campo in campos:
         valor = respuestas.get(campo.clave)
@@ -298,6 +329,11 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
         if campo.tipo == 'select':
             marca = _marca_de_opcion(campo, valor)
             if marca:
+                for opt in (campo.opciones or []):
+                    if isinstance(opt, dict):
+                        opt_ref = str(opt.get('celda_marca') or '').strip()
+                        if opt_ref:
+                            _limpiar_celda(root, opt_ref)
                 ref, texto_marca = marca
                 style = _get_existing_style(root, ref)
                 cell = _build_inline_cell(ref, texto_marca, style)
@@ -307,11 +343,14 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
         if campo.tipo in ('texto', 'fecha', 'select') and campo.celda_excel:
             ref = campo.celda_excel.strip().split(':')[0]
             style = _get_existing_style(root, ref)
+            es_multifila = _en_merge_multifila(ref, merges_hoja)
+            if es_multifila or rotulo_en_celda:
+                style = estilos.con_wrap(style)
             texto = str(valor)
-            if campo.tipo == 'fecha' and _ajuste(formato, 'fecha_dma'):
+            if campo.tipo == 'fecha' and fecha_dma:
                 texto = _fecha_dma(valor)
             rotulo = ''
-            if _ajuste(formato, 'rotulo_en_celda'):
+            if rotulo_en_celda:
                 rotulo = _get_existing_label(
                     root, ref, shared_strings,
                 ).strip()
@@ -323,17 +362,35 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                 texto = f'{campo.etiqueta}: {texto}'
             cell = _build_inline_cell(ref, texto, style)
             _replace_or_add_cell(root, cell, ref)
+            if rotulo_en_celda and not es_multifila:
+                partes_ref = _split_ref(ref)
+                if partes_ref:
+                    ancho_celda = _ancho_celda_en_merges(ref, anchos_hoja, merges_hoja)
+                    lineas_celda = _lineas_envueltas(texto, max(10, int(ancho_celda * 0.85)))
+                    if lineas_celda > 1:
+                        _set_row_height_max(root, partes_ref[1], lineas_celda * 15 + 4)
 
         elif campo.tipo == 'textarea' and campo.celda_excel:
             celda = campo.celda_excel.strip()
             if ':' in celda:
+                rotulo = ''
+                if _ajuste(formato, 'rotulo_en_celda'):
+                    datos_rango = _parse_rango(celda)
+                    if datos_rango:
+                        ref_top = f'{_col_letter(datos_rango[0])}{datos_rango[1]}'
+                        rotulo = _get_existing_label(
+                            root, ref_top, shared_strings,
+                        ).strip()
                 _escribir_bloque(
                     root, celda, valor, campo.etiqueta, estilos, anexos,
+                    rotulo=rotulo,
                 )
                 continue
             ref = celda
             style = _get_existing_style(root, ref)
-            existing_label = _get_existing_label(root, ref, shared_strings)
+            existing_label = _get_existing_label(
+                root, ref, shared_strings,
+            ).strip()
             if existing_label:
                 full_text = existing_label + '\n' + str(valor)
             else:
@@ -360,15 +417,21 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
             columnas = config.get('columnas', [])
             filas = list(valor) if isinstance(valor, list) else []
 
-            # Estilo de fila de referencia (SGC-FOR-017): la fila 59 no
-            # existe en la plantilla, así que se crean sus celdas copiando
-            # las de la fila 58 ANTES de limpiar, para que _limpiar_celda
-            # conserve ese estilo (bordes) en vez de dejar el '0' por
-            # defecto.
+            # Estilo de fila de referencia (SGC-FOR-017, FS-FOR-005): se
+            # replica ANTES de limpiar para conservar bordes/formato.
             fila_estilo = config.get('estilo_fila')
             if fila_estilo:
+                cols_estilo = _columnas_estilos_fila(root, fila_estilo, config)
+                forzar_estilo = bool(config.get('estilo_fila_forzar'))
+                existentes_estilo = {
+                    c.get('r'): c for c in root.iter(f'{{{NS["s"]}}}c')
+                }
                 for i in range(max_filas):
-                    _copiar_estilos_fila(root, fila_estilo, fila_inicio + i)
+                    _copiar_estilos_fila(
+                        root, fila_estilo, fila_inicio + i,
+                        columnas=cols_estilo, forzar=forzar_estilo,
+                        existentes=existentes_estilo,
+                    )
 
             # Merges declarados por columna (p. ej. C:E de la matriz): se
             # crean para TODAS las filas de la tabla (datos y sobrantes) para
@@ -401,7 +464,7 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                         continue
                     _escribir_columna_tabla(
                         root, col_def, row_num, cell_val,
-                        estilos=estilos, anchos=anchos,
+                        estilos=estilos, anchos=anchos, fecha_dma=fecha_dma,
                     )
                     if col_def.get('wrap'):
                         lineas_max = max(
@@ -425,8 +488,21 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
     return etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True)
 
 
+def _columna_marca_opciones(col_def, valor):
+    """Devuelve la columna declarada en ``celdas_marca`` para ``valor`` (o ``''``)."""
+    mapa = col_def.get('celdas_marca') or {}
+    texto = str(valor).strip()
+    if texto in mapa:
+        return str(mapa[texto] or '').strip()
+    texto_low = texto.lower()
+    for k, col in mapa.items():
+        if str(k).strip().lower() == texto_low:
+            return str(col or '').strip()
+    return ''
+
+
 def _escribir_columna_tabla(root, col_def, row_num, cell_val, estilos=None,
-                            anchos=None):
+                            anchos=None, fecha_dma=False):
     """Escribe una celda de columna de tabla según su definición.
 
     Formas soportadas en ``col_def``:
@@ -434,10 +510,12 @@ def _escribir_columna_tabla(root, col_def, row_num, cell_val, estilos=None,
     * ``{'celda': 'A'}`` — valor normal en ``A{row}``.
     * ``{'tipo': 'si_no', 'celda_si': 'G', 'celda_no': 'H'}`` — escribe una
       marca (``X``) en la columna que corresponda según el valor booleano
-      (``si``/``no``, ``True``/``False``, ``1``/``0``). Es el caso del
-      RETIRO DE LA VERSIÓN ANTERIOR del SGC-FOR-002.
+      (``si``/``no``, ``True``/``False``, ``1``/``0``).
+    * ``{'tipo': 'marca_opciones', 'celdas_marca': {'5': 'E', ...}}`` — escribe
+      una marca (``X``) en la columna asociada al valor elegido.
     * ``{'tipo': 'entero'|'numero'}`` — escribe una celda **numérica** real
       (``<v>87</v>``): el gráfico Pareto del FOR-010 solo lee números.
+    * ``{'tipo': 'fecha'}`` — con ``fecha_dma=True`` formatea a ``dd/mm/aaaa``.
     * ``{'wrap': True}`` — aplica una variante del estilo con ``wrapText``
       (con ``estilos``) para que el texto envuelto se lea completo.
     """
@@ -448,12 +526,18 @@ def _escribir_columna_tabla(root, col_def, row_num, cell_val, estilos=None,
         if not ref_col:
             return
         ref = f'{ref_col}{row_num}'
+    elif tipo == 'marca_opciones':
+        marca = col_def.get('marca', 'X')
+        ref_col = _columna_marca_opciones(col_def, cell_val)
+        if not ref_col:
+            return
+        ref = f'{ref_col}{row_num}'
     else:
         ref_col = (col_def.get('celda') or '').strip()
         if not ref_col:
             return
         ref = f'{ref_col}{row_num}'
-        marca = str(cell_val)
+        marca = _fecha_dma(cell_val) if (tipo == 'fecha' and fecha_dma) else str(cell_val)
 
     style = _get_existing_style(root, ref)
     if tipo in ('entero', 'numero'):
@@ -645,6 +729,31 @@ def _celda_en_merge_no_topleft(ref, merges):
     return False
 
 
+def _en_merge_multifila(ref, merges):
+    """``True`` si la celda pertenece a un rango combinado de más de 1 fila."""
+    partes = _split_ref(ref)
+    if not partes:
+        return False
+    col, fila = _col_to_idx(partes[0]), partes[1]
+    for col_ini, fila_ini, col_fin, fila_fin in merges:
+        if col_ini <= col <= col_fin and fila_ini <= fila <= fila_fin:
+            if fila_fin > fila_ini:
+                return True
+    return False
+
+
+def _ancho_celda_en_merges(ref, anchos, merges):
+    """Ancho disponible (en caracteres) de ``ref`` o del merge que la cubre."""
+    partes = _split_ref(ref)
+    if not partes:
+        return 8.43
+    col_idx, fila = _col_to_idx(partes[0]), partes[1]
+    for col_ini, fila_ini, col_fin, fila_fin in merges:
+        if col_ini <= col_idx <= col_fin and fila_ini <= fila <= fila_fin:
+            return sum(anchos.get(idx, 8.43) for idx in range(col_ini + 1, col_fin + 2))
+    return anchos.get(col_idx + 1, 8.43)
+
+
 def _set_row_height(root, fila, altura):
     ns = NS['s']
     data = root.find(f'{{{ns}}}sheetData')
@@ -696,25 +805,76 @@ def _agregar_merge_columna(root, col_def, row_num):
     _agregar_merge(root, f'{ini}{row_num}:{fin}{row_num}')
 
 
-def _copiar_estilos_fila(root, fila_origen, fila_destino, columnas='ABCDEFGH'):
-    """Crea en ``fila_destino`` las celdas que falten con el estilo de origen.
-
-    Es el caso de la fila 59 del SGC-FOR-017 (no existe en la plantilla):
-    se copian ``A58:H58`` para que la tabla conserve sus bordes. Debe
-    llamarse ANTES de limpiar, de modo que ``_limpiar_celda`` reutilice el
-    estilo copiado en vez del '0' por defecto.
-    """
+def _columnas_estilos_fila(root, fila_origen, config=None):
+    """Columnas (letras ordenadas) presentes en ``fila_origen`` o en ``config``."""
     ns = NS['s']
-    existentes = {c.get('r') for c in root.iter(f'{{{ns}}}c')}
+    cols = {}
+    data = root.find(f'{{{ns}}}sheetData')
+    if data is not None and fila_origen:
+        for row in data.findall(f'{{{ns}}}row'):
+            if row.get('r') == str(fila_origen):
+                for c in row.findall(f'{{{ns}}}c'):
+                    partes = _split_ref(c.get('r') or '')
+                    if partes:
+                        cols[partes[0]] = _col_to_idx(partes[0])
+                break
+    for col_def in ((config or {}).get('columnas') or []):
+        if not isinstance(col_def, dict):
+            continue
+        for clave in ('celda', 'celda_si', 'celda_no'):
+            val = (col_def.get(clave) or '').strip().upper()
+            if val and val.isalpha():
+                cols[val] = _col_to_idx(val)
+        for col in (col_def.get('celdas_marca') or {}).values():
+            val = str(col or '').strip().upper()
+            if val and val.isalpha():
+                cols[val] = _col_to_idx(val)
+        rango = str(col_def.get('merge') or '').strip().upper()
+        if ':' in rango:
+            ini, _, fin = rango.partition(':')
+            ini, fin = ini.strip(), fin.strip()
+            if ini.isalpha() and fin.isalpha():
+                c1, c2 = _col_to_idx(ini), _col_to_idx(fin)
+                if c2 < c1:
+                    c1, c2 = c2, c1
+                for idx in range(c1, c2 + 1):
+                    letra = _col_letter(idx)
+                    cols[letra] = idx
+    if not cols:
+        return list('ABCDEFGH')
+    return [c for c, _ in sorted(cols.items(), key=lambda par: par[1])]
+
+
+def _copiar_estilos_fila(root, fila_origen, fila_destino, columnas=None, *,
+                         forzar=False, existentes=None):
+    """Crea o actualiza en ``fila_destino`` las celdas con el estilo de origen.
+
+    Por defecto solo crea celdas faltantes (caso ``SGC-FOR-017`` fila 59).
+    Con ``forzar=True`` sobreescribe también el atributo ``s`` de celdas
+    existentes en ``fila_destino`` (caso ``FS-FOR-005`` filas 15-27 sin bordes).
+    """
+    if not fila_origen or fila_destino == fila_origen:
+        return
+    if columnas is None:
+        columnas = _columnas_estilos_fila(root, fila_origen)
+    ns = NS['s']
+    if existentes is None:
+        existentes = {c.get('r'): c for c in root.iter(f'{{{ns}}}c')}
     for col in columnas:
         ref = f'{col}{fila_destino}'
-        if ref in existentes:
+        ref_orig = f'{col}{fila_origen}'
+        prev_orig = existentes.get(ref_orig)
+        style = prev_orig.get('s', '0') if prev_orig is not None else '0'
+        prev = existentes.get(ref)
+        if prev is not None:
+            if forzar and prev_orig is not None:
+                prev.set('s', style)
             continue
-        style = _get_existing_style(root, f'{col}{fila_origen}')
         cell = etree.Element(f'{{{ns}}}c')
         cell.set('r', ref)
         cell.set('s', style)
         _replace_or_add_cell(root, cell, ref)
+        existentes[ref] = cell
 
 
 def _ancho_columna_span(anchos, col_def):
@@ -723,16 +883,16 @@ def _ancho_columna_span(anchos, col_def):
     if rango:
         ini, _, fin = rango.partition(':')
         ini, fin = ini.strip(), fin.strip()
-        if not ini or not fin:
+        if not ini or not fin or not (ini.isalpha() and fin.isalpha()):
             return 8.43
         c1, c2 = _col_to_idx(ini), _col_to_idx(fin)
         if c2 < c1:
             c1, c2 = c2, c1
-        return sum(anchos.get(idx, 8.43) for idx in range(c1, c2 + 1))
+        return sum(anchos.get(idx, 8.43) for idx in range(c1 + 1, c2 + 2))
     col = (col_def.get('celda') or '').strip()
-    if not col:
+    if not col or not col.isalpha():
         return 8.43
-    return anchos.get(_col_to_idx(col), 8.43)
+    return anchos.get(_col_to_idx(col) + 1, 8.43)
 
 
 def _lineas_envueltas(valor, ancho):
@@ -772,7 +932,7 @@ def _agregar_merge(root, ref):
     celdas.set('count', str(len(celdas.findall(f'{{{ns}}}mergeCell'))))
 
 
-def _escribir_bloque(root, rango, texto, etiqueta, estilos, anexos):
+def _escribir_bloque(root, rango, texto, etiqueta, estilos, anexos, rotulo=''):
     """Reparte ``texto`` por las filas del rango (CA-1).
 
     Respeta merges (no escribe en celdas internas), estima el ancho de cada
@@ -782,10 +942,12 @@ def _escribir_bloque(root, rango, texto, etiqueta, estilos, anexos):
     datos = _parse_rango(rango)
     if not datos:
         return
+    if rotulo:
+        texto = f'{rotulo} {texto}'
     col_ini, fila_ini, col_fin, fila_fin = datos
     anchos = _anchos_columnas(root)
     ancho = sum(anchos.get(idx, 8.43) for idx in range(col_ini + 1, col_fin + 2))
-    limite = max(10, int(ancho))
+    limite = max(10, int(ancho * 0.85))
 
     lineas = []
     for parrafo in str(texto or '').split('\n'):
@@ -839,26 +1001,34 @@ def _escribir_bloque(root, rango, texto, etiqueta, estilos, anexos):
             # anexo.
             bloque = list(bloque)
             bloque[-1] = f'{bloque[-1]} … (ver anexo)'
-        style = _get_existing_style(root, ref)
-        if por_fila > 1:
-            style = estilos.con_wrap(style)
+        style = estilos.con_wrap(_get_existing_style(root, ref))
         cell = _build_inline_cell(ref, '\n'.join(bloque), style)
         _replace_or_add_cell(root, cell, ref)
         if por_fila > 1:
-            _set_row_height(root, fila, altura)
+            _set_row_height_max(root, fila, altura)
 
     if pos < len(lineas) and (etiqueta, str(texto)) not in anexos:
         anexos.append((etiqueta, str(texto)))
 
 
 def _refs_columna(col_def, row_num):
-    """Celdas que ocupa una columna de tabla en la fila (1 o 2 para sí/no)."""
-    if str(col_def.get('tipo') or '').strip().lower() == 'si_no':
+    """Celdas que ocupa una columna de tabla en la fila (1, 2 si/no, o N marcas)."""
+    tipo = str(col_def.get('tipo') or '').strip().lower()
+    if tipo == 'si_no':
         refs = []
         for clave in ('celda_si', 'celda_no'):
             col = (col_def.get(clave) or '').strip()
             if col:
                 refs.append(f'{col}{row_num}')
+        return refs
+    if tipo == 'marca_opciones':
+        vistos = set()
+        refs = []
+        for col in (col_def.get('celdas_marca') or {}).values():
+            col_txt = str(col or '').strip()
+            if col_txt and col_txt not in vistos:
+                vistos.add(col_txt)
+                refs.append(f'{col_txt}{row_num}')
         return refs
     col = (col_def.get('celda') or '').strip()
     return [f'{col}{row_num}'] if col else []
@@ -1269,13 +1439,125 @@ def _rango_impresion(root, zf):
     return f'A1:{_col_letter(max_col)}{max_row}'
 
 
-def _preparar_pdf_hoja(root, zf):
+def _ultima_fila_con_contenido(root):
+    """Índice de la última fila en ``sheetData`` con algún valor o texto."""
+    ns = NS['s']
+    data = root.find(f'{{{ns}}}sheetData')
+    if data is None:
+        return 1
+    ultima = 1
+    for row in data.findall(f'{{{ns}}}row'):
+        r_attr = row.get('r') or ''
+        if not r_attr.isdigit():
+            continue
+        tiene_valor = False
+        for c in row.findall(f'{{{ns}}}c'):
+            v = c.find(f'{{{ns}}}v')
+            if v is not None and (v.text or '').strip():
+                tiene_valor = True
+                break
+            is_el = c.find(f'{{{ns}}}is')
+            if is_el is not None and any(
+                (t.text or '').strip() for t in is_el.iter(f'{{{ns}}}t')
+            ):
+                tiene_valor = True
+                break
+        if tiene_valor:
+            ultima = max(ultima, int(r_attr))
+    return ultima
+
+
+def _podar_hoja_para_pdf(root, col_fin_idx, fila_fin):
+    """Poda filas vacías posteriores a ``fila_fin`` y acota ``<dimension>``."""
+    ns = NS['s']
+    celdas_merge = root.find(f'{{{ns}}}mergeCells')
+    if celdas_merge is not None:
+        merges_list = list(celdas_merge.findall(f'{{{ns}}}mergeCell'))
+        rangos = [(_parse_rango(m.get('ref')), m) for m in merges_list]
+        cambio = True
+        while cambio:
+            cambio = False
+            for datos_m, _ in rangos:
+                if datos_m and datos_m[1] <= fila_fin < datos_m[3]:
+                    fila_fin = datos_m[3]
+                    cambio = True
+        for datos_m, merge in rangos:
+            if datos_m and datos_m[1] > fila_fin:
+                celdas_merge.remove(merge)
+        restantes = len(celdas_merge.findall(f'{{{ns}}}mergeCell'))
+        if restantes:
+            celdas_merge.set('count', str(restantes))
+        else:
+            root.remove(celdas_merge)
+
+    data = root.find(f'{{{ns}}}sheetData')
+    if data is not None:
+        for row in list(data.findall(f'{{{ns}}}row')):
+            r_attr = row.get('r') or ''
+            if r_attr.isdigit() and int(r_attr) > fila_fin:
+                data.remove(row)
+
+    dimension = root.find(f'{{{ns}}}dimension')
+    nueva_dim = f'A1:{_col_letter(col_fin_idx)}{fila_fin}'
+    if dimension is not None:
+        dimension.set('ref', nueva_dim)
+    else:
+        dimension = etree.Element(f'{{{ns}}}dimension')
+        dimension.set('ref', nueva_dim)
+        sheet_pr = root.find(f'{{{ns}}}sheetPr')
+        pos = (list(root).index(sheet_pr) + 1) if sheet_pr is not None else 0
+        root.insert(pos, dimension)
+
+    dvs = root.find(f'{{{ns}}}dataValidations')
+    if dvs is not None:
+        for dv in list(dvs.findall(f'{{{ns}}}dataValidation')):
+            tokens = (dv.get('sqref') or '').split()
+            nuevos_tokens = []
+            for tok in tokens:
+                if ':' in tok:
+                    r_parsed = _parse_rango(tok)
+                    if r_parsed:
+                        c1, r1, c2, r2 = r_parsed
+                        if r1 <= fila_fin:
+                            nuevos_tokens.append(
+                                f'{_col_letter(c1)}{r1}:{_col_letter(c2)}{min(r2, fila_fin)}'
+                            )
+                else:
+                    s_parsed = _split_ref(tok)
+                    if s_parsed and s_parsed[1] <= fila_fin:
+                        nuevos_tokens.append(tok)
+            if nuevos_tokens:
+                dv.set('sqref', ' '.join(nuevos_tokens))
+            else:
+                dvs.remove(dv)
+        rest_dvs = len(dvs.findall(f'{{{ns}}}dataValidation'))
+        if rest_dvs:
+            dvs.set('count', str(rest_dvs))
+        else:
+            root.remove(dvs)
+
+    table_parts = root.find(f'{{{ns}}}tableParts')
+    if table_parts is not None:
+        root.remove(table_parts)
+
+    return fila_fin
+
+
+def _preparar_pdf_hoja(root, zf, formato=None):
     """Prepara la hoja del formulario para el PDF (una página de ancho)."""
     ns = NS['s']
     datos = _parse_rango(_rango_impresion(root, zf))
     if not datos:
         return None
     _, _, col_fin, fila_fin = datos
+
+    if _ajuste(formato, 'pdf_rango_dinamico'):
+        fila_min = int(_ajuste_valor(formato, 'pdf_fila_min', 20) or 20)
+        ultima = _ultima_fila_con_contenido(root)
+        max_disponible = max(fila_fin, ultima)
+        objetivo = min(max_disponible, max(ultima + 2, fila_min))
+        fila_fin = _podar_hoja_para_pdf(root, col_fin, objetivo)
+
     rango = f'$A$1:${_col_letter(col_fin)}${fila_fin}'
 
     sheet_pr = root.find(f'{{{ns}}}sheetPr')
@@ -1287,11 +1569,13 @@ def _preparar_pdf_hoja(root, zf):
         page_pr = etree.SubElement(sheet_pr, f'{{{ns}}}pageSetUpPr')
     page_pr.set('fitToPage', '1')
 
+    fit_height = int(_ajuste_valor(formato, 'pdf_fit_height', 0) or 0)
     page_setup = root.find(f'{{{ns}}}pageSetup')
     if page_setup is None:
         page_setup = etree.SubElement(root, f'{{{ns}}}pageSetup')
     page_setup.set('fitToWidth', '1')
-    page_setup.set('fitToHeight', '0')
+    page_setup.set('fitToHeight', str(fit_height))
+    page_setup.attrib.pop('scale', None)
     return rango
 
 

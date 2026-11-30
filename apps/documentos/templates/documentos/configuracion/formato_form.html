@@ -11,7 +11,7 @@
     background: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    max-width: 700px;
+    max-width: 760px;
     width: 100%;
   }
   .form-card-header { padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--color-border); }
@@ -29,76 +29,137 @@
   .form-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
   .form-group-full { grid-column: 1 / -1; }
   .form-label { display: block; font-size: 0.875rem; font-weight: 500; color: var(--color-text); margin-bottom: 0.5rem; }
-  .checkbox-row { display: flex; gap: 1.5rem; flex-wrap: wrap; }
-  .checkbox-item { display: flex; align-items: center; gap: 0.5rem; }
+  .checkbox-row { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+  .checkbox-stack { display: flex; flex-direction: column; gap: 0.5rem; }
   .help-text { font-size: 0.75rem; color: var(--color-muted); margin-top: 0.35rem; }
   .help-text a { color: var(--color-primary); text-decoration: underline; }
+  .form-section-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--color-border);
+    padding-bottom: 0.35rem;
+    margin: 1.25rem 0 0.9rem;
+  }
+  [hidden] { display: none !important; }
   @media (max-width: 768px) { .form-row { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
 
 {% block app_content %}
 <div class="form-card">
-  <div class="form-card-header">
+  <div class="form-card-header" style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
     <h3>{{ accion }} Formato</h3>
+    {% if formato %}
+    <a href="{% url 'documentos:formato_accesos' formato_id=formato.id %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-users-gear"></i> Gestionar accesos nominales
+    </a>
+    {% endif %}
   </div>
   <form method="post" enctype="multipart/form-data">
     {% csrf_token %}
+    <input type="hidden" name="requiere_aprobacion_presente" value="1">
     <div class="form-card-body">
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label">Código *</label>
-          {{ form.codigo }}
-          {% if form.codigo.errors %}<span class="form-error">{{ form.codigo.errors.0 }}</span>{% endif %}
-        </div>
-        <div class="form-group">
-          <label class="form-label">Nombre *</label>
-          {{ form.nombre }}
-          {% if form.nombre.errors %}<span class="form-error">{{ form.nombre.errors.0 }}</span>{% endif %}
-        </div>
+      {% if form.non_field_errors %}
+      <div class="alert alert--danger" style="margin-bottom:1rem;">
+        {{ form.non_field_errors|join:', ' }}
       </div>
+      {% endif %}
+
       <div class="form-row">
         <div class="form-group">
-          <label class="form-label">Versión</label>
-          {{ form.version }}
-        </div>
-        <div class="form-group">
-          <label class="form-label">Edición</label>
-          {{ form.edicion }}
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label">Fecha de Vigencia</label>
-          {{ form.fecha_vigencia }}
-        </div>
-        <div class="form-group">
-          <label class="form-label">Procedimiento</label>
-          {{ form.procedimiento }}
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label">Departamento (área dueña)</label>
+          <label class="form-label" for="{{ form.departamento.id_for_label }}">Departamento (área dueña)</label>
           {{ form.departamento }}
           {% if form.departamento.errors %}<span class="form-error">{{ form.departamento.errors.0 }}</span>{% endif %}
         </div>
         <div class="form-group">
-          <label class="form-label">Visibilidad</label>
+          <label class="form-label" for="{{ form.codigo.id_for_label }}">Código *</label>
+          {{ form.codigo }}
+          <p class="help-text">Sugerencia automática según prefijo del área y correlativo global (Formatos + Documentos).</p>
+          {% if form.codigo.errors %}<span class="form-error">{{ form.codigo.errors.0 }}</span>{% endif %}
+        </div>
+      </div>
+
+      <div class="form-group form-group-full">
+        <label class="form-label" for="{{ form.nombre.id_for_label }}">Nombre *</label>
+        {{ form.nombre }}
+        {% if form.nombre.errors %}<span class="form-error">{{ form.nombre.errors.0 }}</span>{% endif %}
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="{{ form.version.id_for_label }}">Versión</label>
+          {{ form.version }}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="{{ form.edicion.id_for_label }}">Edición</label>
+          {{ form.edicion }}
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="{{ form.fecha_vigencia.id_for_label }}">Fecha de Vigencia</label>
+          {{ form.fecha_vigencia }}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="{{ form.frecuencia.id_for_label }}">Frecuencia</label>
+          {{ form.frecuencia }}
+          {% if form.frecuencia.errors %}<span class="form-error">{{ form.frecuencia.errors.0 }}</span>{% endif %}
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="{{ form.documento_procedimiento.id_for_label }}">Procedimiento controlado (DPR / PRE)</label>
+          {{ form.documento_procedimiento }}
+          <p class="help-text">Agrupa el formulario bajo este procedimiento en el Hub de usuarios.</p>
+          {% if form.documento_procedimiento.errors %}<span class="form-error">{{ form.documento_procedimiento.errors.0 }}</span>{% endif %}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="{{ form.procedimiento.id_for_label }}">Código de procedimiento (texto/legacy)</label>
+          {{ form.procedimiento }}
+        </div>
+      </div>
+
+      <div class="form-section-title">Visibilidad y Modalidad</div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="{{ form.visibilidad.id_for_label }}">Visibilidad</label>
           {{ form.visibilidad }}
           {% if form.visibilidad.errors %}<span class="form-error">{{ form.visibilidad.errors.0 }}</span>{% endif %}
         </div>
+        <div class="form-group">
+          <label class="form-label" for="{{ form.modo_registro.id_for_label }}">Modo de registro</label>
+          {{ form.modo_registro }}
+          <p id="hint-modo-archivo" class="help-text" {% if form.instance.modo_registro != 'archivo' %}hidden{% endif %}>
+            En modo <strong>Archivo adjunto</strong> los usuarios descargan la plantilla y suben el archivo llenado sin mapear campos web.
+          </p>
+          {% if form.modo_registro.errors %}<span class="form-error">{{ form.modo_registro.errors.0 }}</span>{% endif %}
+        </div>
       </div>
+
       <div class="form-group form-group-full">
-        <label class="form-label">Instructivo (HTML)</label>
+        <label class="form-label" for="{{ form.departamentos_compartidos.id_for_label }}">Departamentos compartidos (opcional)</label>
+        {{ form.departamentos_compartidos }}
+        <p class="help-text">Útil cuando un formulario departamental o SGC aplica también a otras áreas específicas (Ctrl/Cmd + clic para múltiples).</p>
+        {% if form.departamentos_compartidos.errors %}<span class="form-error">{{ form.departamentos_compartidos.errors.0 }}</span>{% endif %}
+      </div>
+
+      <div class="form-group form-group-full">
+        <label class="form-label" for="{{ form.instructivo_html.id_for_label }}">Instructivo (HTML)</label>
         {{ form.instructivo_html }}
       </div>
+
       <div class="form-group form-group-full">
         <label class="form-label">Plantilla Excel (.xlsx)</label>
         {% include 'documentos/_file_upload_field.html' with field=form.plantilla_xlsx hint='Solo .xlsx — máximo 10MB' prefijo_actual='Plantilla actual:' %}
         {% if formato.plantilla_xlsx %}
         <p class="help-text" style="margin-top:0.5rem;">
-          <a href="{{ formato.plantilla_xlsx.url }}" target="_blank" rel="noopener">
+          <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=formato.id tipo='xlsx' %}">
             <i class="fa-solid fa-download"></i> Descargar plantilla actual
           </a>
           · Para cambiar palabras impresas: descárgala, edítala en Excel y súbela aquí;
@@ -106,18 +167,42 @@
         </p>
         {% endif %}
       </div>
+
       <div class="form-group form-group-full">
-        <label class="form-label">Aplica para:</label>
+        <label class="form-label">Aplica para planillas SGC:</label>
         <div class="checkbox-row">
-          <label class="checkbox-item">{{ form.aplica_creacion }} Creación</label>
-          <label class="checkbox-item">{{ form.aplica_modificacion }} Modificación</label>
-          <label class="checkbox-item">{{ form.aplica_eliminacion }} Eliminación</label>
+          <div class="form-checkbox-wrapper">
+            {{ form.aplica_creacion }}
+            <label class="form-checkbox-label" for="{{ form.aplica_creacion.id_for_label }}">Creación</label>
+          </div>
+          <div class="form-checkbox-wrapper">
+            {{ form.aplica_modificacion }}
+            <label class="form-checkbox-label" for="{{ form.aplica_modificacion.id_for_label }}">Modificación</label>
+          </div>
+          <div class="form-checkbox-wrapper">
+            {{ form.aplica_eliminacion }}
+            <label class="form-checkbox-label" for="{{ form.aplica_eliminacion.id_for_label }}">Eliminación</label>
+          </div>
         </div>
       </div>
-      <div class="form-group form-group-full">
-        <label class="checkbox-item">{{ form.permite_registros }} Permite registros (formularios llenos por contexto)</label>
-        <label class="checkbox-item">{{ form.requiere_contexto_documento }} Requiere documento de contexto</label>
-        <label class="checkbox-item">{{ form.activo }} Activo</label>
+
+      <div class="form-group form-group-full checkbox-stack">
+        <div class="form-checkbox-wrapper">
+          {{ form.permite_registros }}
+          <label class="form-checkbox-label" for="{{ form.permite_registros.id_for_label }}">Permite registros (formularios llenos desde el Hub o documentos)</label>
+        </div>
+        <div class="form-checkbox-wrapper">
+          {{ form.requiere_contexto_documento }}
+          <label class="form-checkbox-label" for="{{ form.requiere_contexto_documento.id_for_label }}">Requiere documento de contexto (DPR/PRE asociado al crear registro)</label>
+        </div>
+        <div class="form-checkbox-wrapper">
+          {{ form.requiere_aprobacion }}
+          <label class="form-checkbox-label" for="{{ form.requiere_aprobacion.id_for_label }}">Requiere aprobación con firma electrónica (desmarca para cierre directo operativo)</label>
+        </div>
+        <div class="form-checkbox-wrapper">
+          {{ form.activo }}
+          <label class="form-checkbox-label" for="{{ form.activo.id_for_label }}">Activo</label>
+        </div>
       </div>
     </div>
     <div class="form-card-footer">
@@ -126,9 +211,56 @@
     </div>
   </form>
 </div>
-
 {% endblock %}
 
 {% block extra_js %}
 <script src="{% static 'js/file-upload.js' %}" defer></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var modoSel = document.getElementById('{{ form.modo_registro.id_for_label }}');
+  var hintArchivo = document.getElementById('hint-modo-archivo');
+  if (modoSel && hintArchivo) {
+    var syncModoHint = function () {
+      hintArchivo.hidden = (modoSel.value !== 'archivo');
+    };
+    modoSel.addEventListener('change', syncModoHint);
+    syncModoHint();
+  }
+
+  {% if not formato %}
+  var deptoSel = document.getElementById('{{ form.departamento.id_for_label }}');
+  var codigoInput = document.getElementById('{{ form.codigo.id_for_label }}');
+  if (deptoSel && codigoInput) {
+    if (!codigoInput.value.trim()) {
+      codigoInput.dataset.autollenado = '1';
+    }
+    codigoInput.addEventListener('input', function () {
+      codigoInput.dataset.autollenado = '0';
+    });
+    var sugerirCodigo = function () {
+      if (codigoInput.value.trim() && codigoInput.dataset.autollenado !== '1') {
+        return;
+      }
+      var url = "{% url 'documentos:api_formato_siguiente_codigo' %}?departamento_id=" + encodeURIComponent(deptoSel.value || '');
+      fetch(url, { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (data && data.codigo) {
+            codigoInput.value = data.codigo;
+            codigoInput.dataset.autollenado = '1';
+          }
+        })
+        .catch(function () {});
+    };
+    deptoSel.addEventListener('change', function () {
+      codigoInput.dataset.autollenado = '1';
+      sugerirCodigo();
+    });
+    if (!codigoInput.value.trim()) {
+      sugerirCodigo();
+    }
+  }
+  {% endif %}
+});
+</script>
 {% endblock %}

@@ -391,35 +391,52 @@ def aplicar_planilla_al_documento(planilla, usuario=None):
 
     # Referencias pendientes (códigos aún inexistentes): si el destino ya
     # existe y es accesible se enlaza; si no, queda como referencia a resolver.
+    from .referencias import (
+        asegurar_referencia_pendiente,
+        buscar_documento_por_codigo,
+        documento_es_accesible_para_referencia,
+    )
+
     for codigo in (planilla.referencias_pendientes or []):
-        codigo = str(codigo).strip().upper()
+        codigo = str(codigo).strip()
         if not codigo:
             continue
-        destino = Documento.objects.filter(codigo=codigo).first()
-        accesible = destino and (
-            destino.clasificacion == 'publico'
-            or destino.departamento_id == documento.departamento_id
+        destino = buscar_documento_por_codigo(codigo, solo_activos=False)
+        accesible = documento_es_accesible_para_referencia(
+            destino, documento.departamento_id,
         )
         if accesible:
             permitidos = filtrar_relaciones_bloqueadas(documento, [destino])
             if permitidos:
                 documento.documentos_relacionados.add(*permitidos)
         else:
-            ReferenciaDocumento.objects.get_or_create(
-                documento=documento, codigo_destino=codigo,
-                defaults={'creado_por': usuario or planilla.responsable},
+            asegurar_referencia_pendiente(
+                documento,
+                codigo,
+                creado_por=usuario or planilla.responsable,
             )
 
-    VersionDocumento.objects.create(
+    version_creada = VersionDocumento.objects.create(
         documento=documento,
         numero_version=nueva_version,
         archivo=planilla.archivo_propuesto if planilla.archivo_propuesto else documento.archivo,
+        datos_dpr=planilla.datos_dpr_propuestos if planilla.datos_dpr_propuestos else documento.datos_dpr,
         cambios=f'Planilla de Cambios {planilla.codigo}: {planilla.justificacion}',
         # La versión la crea quien elaboró el cambio (responsable de la
         # planilla), no quien lo aprueba: el aprobador queda en la cadena de
         # aprobación y en la auditoría.
         creado_por=planilla.responsable,
     )
+
+    if documento.tipo_id == 'descripcion_procesos' and planilla.datos_dpr_propuestos:
+        from .dpr import guardar_pdf_dpr, sincronizar_indicadores_dpr
+
+        sincronizar_indicadores_dpr(
+            documento, planilla.datos_dpr_propuestos.get('indicadores_vinc') or [],
+        )
+        guardar_pdf_dpr(
+            documento, planilla.datos_dpr_propuestos, version_obj=version_creada,
+        )
 
     cambios = {}
     if clasificacion_nueva != clasificacion_anterior:

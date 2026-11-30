@@ -1,0 +1,247 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Contexto Anual (FODA y Riesgos) - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ctx-header { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem; }
+  .ctx-header h1 { font-size:1.45rem; font-weight:700; margin:0; }
+  .ctx-sub { font-size:.875rem; color:var(--color-muted); margin:.3rem 0 0; }
+  .ctx-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:.85rem; margin-bottom:1.25rem; }
+  .ctx-kpi { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:1rem; }
+  .ctx-kpi__val { font-size:1.5rem; font-weight:700; line-height:1.2; color:var(--color-text); }
+  .ctx-kpi__lbl { font-size:.78rem; color:var(--color-muted); margin-top:.25rem; }
+  .ctx-bar { display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-end; justify-content:space-between; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:1rem; margin-bottom:1.25rem; }
+  .ctx-table { width:100%; table-layout:fixed; min-width:920px; }
+  .ctx-table td { white-space:normal; overflow-wrap:anywhere; vertical-align:middle; }
+  .ctx-table th { white-space:nowrap; }
+  .ctx-fdoa-pills { display:flex; gap:.3rem; flex-wrap:wrap; }
+  .ctx-pill { font-size:.74rem; font-weight:700; padding:.15rem .45rem; border-radius:999px; border:1px solid transparent; }
+  .ctx-pill--F { background:#dcfce7; color:#166534; }
+  .ctx-pill--D { background:#fef3c7; color:#92400e; }
+  .ctx-pill--O { background:#dbeafe; color:#1e40af; }
+  .ctx-pill--A { background:#fee2e2; color:#991b1b; }
+  [hidden] { display:none !important; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="ctx-header">
+  <div>
+    <h1><i class="fa-solid fa-compass" style="color:var(--color-primary);"></i> Contexto Anual (Porter, PESTEL, FODA y Riesgos)</h1>
+    <p class="ctx-sub">
+      Metodología SGC-IDL-001 a 004: análisis estratégico anual por departamento / empresa, matriz FODA, riesgos y planes PTR/PAO.
+    </p>
+  </div>
+  <form method="get" style="display:flex; align-items:flex-end; gap:.5rem;">
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="id_anio_filtro">Año</label>
+      <select id="id_anio_filtro" name="anio" class="form-input form-select" onchange="this.form.submit()">
+        {% for a in anios_opciones %}
+        <option value="{{ a }}" {% if a == anio_sel %}selected{% endif %}>{{ a }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </form>
+</div>
+
+{% if es_admin %}
+<div class="ctx-kpis">
+  <div class="ctx-kpi">
+    <div class="ctx-kpi__val">{{ totales.total_deptos }}</div>
+    <div class="ctx-kpi__lbl">Departamentos / Empresas activas</div>
+  </div>
+  <div class="ctx-kpi">
+    <div class="ctx-kpi__val" style="color:var(--color-primary);">{{ totales.iniciados }}</div>
+    <div class="ctx-kpi__lbl">Iniciados en {{ anio_sel }}</div>
+  </div>
+  <div class="ctx-kpi">
+    <div class="ctx-kpi__val" style="color:#d97706;">{{ totales.en_revision }}</div>
+    <div class="ctx-kpi__lbl">Pendientes de aprobación</div>
+  </div>
+  <div class="ctx-kpi">
+    <div class="ctx-kpi__val" style="color:#16a34a;">{{ totales.aprobado }}</div>
+    <div class="ctx-kpi__lbl">Aprobados {{ anio_sel }}</div>
+  </div>
+  <div class="ctx-kpi">
+    <div class="ctx-kpi__val" style="color:#64748b;">{{ totales.pendientes }}</div>
+    <div class="ctx-kpi__lbl">Sin iniciar</div>
+  </div>
+</div>
+{% endif %}
+
+{% if departamentos %}
+<form method="post" action="{% url 'documentos:contexto_iniciar' %}" class="ctx-bar" id="ctx-iniciar-form">
+  {% csrf_token %}
+  <input type="hidden" name="anio" value="{{ anio_sel }}">
+  <div style="display:flex; flex-wrap:wrap; gap:.85rem; align-items:flex-end; flex:1 1 auto;">
+    <div class="form-group" style="margin:0; min-width:260px; flex:1 1 280px;">
+      <label class="form-label" for="id_depto_iniciar">Iniciar o abrir análisis {{ anio_sel }}</label>
+      <select id="id_depto_iniciar" name="departamento_id" class="form-input form-select">
+        {% for d in departamentos %}
+        <option value="{{ d.id }}">{{ d.codigo }} — {{ d.nombre }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <label class="form-checkbox-wrapper" style="padding-bottom:.45rem;" id="wrap-copiar-anterior" hidden>
+      <input type="checkbox" name="copiar_anterior" value="1" class="form-checkbox" id="id_copiar_anterior">
+      <span class="form-checkbox-label" id="lbl-copiar-anterior">Copiar factores y estrategias del año anterior</span>
+    </label>
+  </div>
+  <button type="submit" class="btn btn--primary btn--sm">
+    <i class="fa-solid fa-folder-plus"></i> Abrir / Iniciar {{ anio_sel }}
+  </button>
+</form>
+{% endif %}
+
+<div class="table-container">
+  <div class="table-wrapper">
+    {% if filas %}
+    <table class="table table--hover ctx-table">
+      <colgroup>
+        <col style="width:23%;">
+        <col style="width:12%;">
+        <col style="width:20%;">
+        <col style="width:11%;">
+        <col style="width:11%;">
+        <col style="width:23%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>Departamento / Empresa</th>
+          <th>Estado</th>
+          <th>FODA</th>
+          <th>Riesgos Alto/Ext</th>
+          <th>Avance PTR/PAO</th>
+          <th style="text-align:right;">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for fila in filas %}
+        <tr>
+          <td>
+            <strong>{{ fila.departamento.codigo }}</strong> — {{ fila.departamento.nombre }}
+            {% if fila.analisis and fila.analisis.codigo_contexto %}
+            <div style="font-size:.75rem; color:var(--color-muted);">{{ fila.analisis.codigo_contexto }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if fila.estado == 'aprobado' %}
+            <span class="badge badge--success">Aprobado</span>
+            {% elif fila.estado == 'en_revision' %}
+            <span class="badge badge--warning">En Revisión</span>
+            {% elif fila.estado == 'borrador' %}
+            <span class="badge badge--info">Borrador</span>
+            {% else %}
+            <span class="badge badge--secondary">Sin iniciar</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if fila.analisis %}
+            <div class="ctx-fdoa-pills">
+              <span class="ctx-pill ctx-pill--F">F: {{ fila.conteos.F }}</span>
+              <span class="ctx-pill ctx-pill--D">D: {{ fila.conteos.D }}</span>
+              <span class="ctx-pill ctx-pill--O">O: {{ fila.conteos.O }}</span>
+              <span class="ctx-pill ctx-pill--A">A: {{ fila.conteos.A }}</span>
+            </div>
+            {% else %}
+            <span style="color:var(--color-muted); font-size:.82rem;">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if fila.analisis %}
+            <span style="font-weight:700; color:{% if fila.riesgos_criticos %}#b91c1c{% else %}var(--color-muted){% endif %};">
+              {{ fila.riesgos_criticos }}
+            </span>
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if fila.analisis %}
+            <strong>{{ fila.avance_global }}%</strong>
+            <div style="font-size:.74rem; color:var(--color-muted);">{{ fila.planes_total }} planes</div>
+            {% else %}—{% endif %}
+          </td>
+          <td style="text-align:right;">
+            {% if fila.analisis %}
+            <div style="display:inline-flex; gap:.35rem; flex-wrap:wrap; justify-content:flex-end;">
+              <a href="{% url 'documentos:contexto_workspace' analisis_uuid=fila.analisis.uuid %}" class="btn btn--primary btn--sm">
+                <i class="fa-solid fa-pen-to-square"></i> Abrir
+              </a>
+              <a href="{% url 'documentos:contexto_descargar' analisis_uuid=fila.analisis.uuid formato='pdf' %}" class="btn btn--ghost btn--sm" title="Descargar PDF">
+                <i class="fa-solid fa-file-pdf"></i>
+              </a>
+              <a href="{% url 'documentos:contexto_descargar' analisis_uuid=fila.analisis.uuid formato='xlsx' %}" class="btn btn--ghost btn--sm" title="Descargar XLSX">
+                <i class="fa-solid fa-file-excel"></i>
+              </a>
+            </div>
+            {% else %}
+            <div style="display:inline-flex; gap:.35rem; flex-wrap:wrap; justify-content:flex-end;">
+              <form method="post" action="{% url 'documentos:contexto_iniciar' %}" style="display:inline;">
+                {% csrf_token %}
+                <input type="hidden" name="departamento_id" value="{{ fila.departamento.id }}">
+                <input type="hidden" name="anio" value="{{ anio_sel }}">
+                <button type="submit" class="btn btn--ghost btn--sm">
+                  <i class="fa-solid fa-play"></i> Iniciar {{ anio_sel }}
+                </button>
+              </form>
+              {% if fila.anio_anterior_disponible %}
+              <form method="post" action="{% url 'documentos:contexto_iniciar' %}" style="display:inline;">
+                {% csrf_token %}
+                <input type="hidden" name="departamento_id" value="{{ fila.departamento.id }}">
+                <input type="hidden" name="anio" value="{{ anio_sel }}">
+                <input type="hidden" name="copiar_anterior" value="1">
+                <button type="submit" class="btn btn--primary btn--sm" title="Clonar factores y estrategias de {{ fila.anio_anterior_disponible }}">
+                  <i class="fa-solid fa-copy"></i> Copiar {{ fila.anio_anterior_disponible }}
+                </button>
+              </form>
+              {% endif %}
+            </div>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div style="padding:2rem; text-align:center; color:var(--color-muted);">
+      No tienes departamentos asignados para gestionar Contexto Anual.
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{{ previos_disponibles|json_script:"ctx-previos-data" }}
+{{ deptos_iniciados|json_script:"ctx-iniciados-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var previosEl = document.getElementById('ctx-previos-data');
+  var iniEl = document.getElementById('ctx-iniciados-data');
+  var sel = document.getElementById('id_depto_iniciar');
+  var wrap = document.getElementById('wrap-copiar-anterior');
+  var lbl = document.getElementById('lbl-copiar-anterior');
+  var chk = document.getElementById('id_copiar_anterior');
+  if (!previosEl || !iniEl || !sel || !wrap || !lbl || !chk) return;
+
+  var previos = JSON.parse(previosEl.textContent || '{}');
+  var iniciados = JSON.parse(iniEl.textContent || '[]');
+
+  function actualizar() {
+    var yaIniciado = iniciados.indexOf(Number(sel.value)) !== -1;
+    var anioPrev = previos[sel.value];
+    if (!yaIniciado && anioPrev) {
+      wrap.hidden = false;
+      lbl.textContent = 'Copiar estructura y causas del año ' + anioPrev;
+    } else {
+      chk.checked = false;
+      wrap.hidden = true;
+    }
+  }
+  sel.addEventListener('change', actualizar);
+  actualizar();
+})();
+</script>
+{% endblock %}

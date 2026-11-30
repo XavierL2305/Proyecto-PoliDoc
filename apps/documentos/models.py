@@ -1,9 +1,11 @@
 import logging
 import os
 import random
+import re
 import time
 import uuid
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, models, transaction
 from django.db.models import Max
@@ -564,6 +566,10 @@ class Documento(models.Model):
         max_length=64, blank=True, default='',
         verbose_name='SHA-256 del organigrama',
     )
+    datos_dpr = models.JSONField(
+        null=True, blank=True,
+        verbose_name='Datos DPR (SGC-FOR-017)',
+    )
 
     # Timestamps
     fecha_creacion = models.DateTimeField(auto_now_add=True)
@@ -943,6 +949,10 @@ class VersionDocumento(models.Model):
         null=True, blank=True,
         verbose_name='Datos del organigrama (JSON)',
     )
+    datos_dpr = models.JSONField(
+        null=True, blank=True,
+        verbose_name='Snapshot DPR (SGC-FOR-017)',
+    )
     cambios = models.TextField(blank=True, default='', verbose_name='Descripción de cambios')
     creado_por = models.ForeignKey(
         User, on_delete=models.PROTECT, related_name='versiones_creadas'
@@ -1242,6 +1252,10 @@ class PlanillaCambios(models.Model):
     solicitud_cambio = models.ForeignKey(
         'SolicitudCambio', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='planillas_cambios', verbose_name='Solicitud de Cambio asociada'
+    )
+    datos_dpr_propuestos = models.JSONField(
+        null=True, blank=True,
+        verbose_name='Datos DPR propuestos (SGC-FOR-017)',
     )
 
     class Meta:
@@ -1969,6 +1983,15 @@ class SolicitudAprobacionDocumento(models.Model):
             # la aprobación: los archivos guardados quedaron desactualizados.
             from .services.planillas import invalidar_planillas_documento
             invalidar_planillas_documento(doc)
+            if doc.tipo_id == 'descripcion_procesos' and doc.datos_dpr:
+                try:
+                    from .services.dpr import regenerar_pdf_dpr_aprobado
+                    regenerar_pdf_dpr_aprobado(doc)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        'No se pudo regenerar PDF DPR al aprobar %s: %s',
+                        doc.codigo, exc,
+                    )
 
 def _cargo_usuario(usuario):
     """Cargo del usuario: el de RRHH si existe; si no, 'Rol — Departamento'."""
@@ -2280,6 +2303,48 @@ class Formato(models.Model):
     requiere_contexto_documento = models.BooleanField(
         default=True, verbose_name='Requiere documento de contexto',
     )
+
+    FRECUENCIA_CHOICES = [
+        ('diaria', 'Diaria'),
+        ('semanal', 'Semanal'),
+        ('quincenal', 'Quincenal'),
+        ('mensual', 'Mensual'),
+        ('bimestral', 'Bimestral'),
+        ('trimestral', 'Trimestral'),
+        ('semestral', 'Semestral'),
+        ('anual', 'Anual'),
+        ('evento', 'Por evento'),
+    ]
+    MODO_REGISTRO_CHOICES = [
+        ('digital', 'Llenado web'),
+        ('archivo', 'Solo archivo subido'),
+        ('hibrido', 'Web o archivo'),
+    ]
+    #: Departamentos adicionales que usan el formato (p. ej. SNd ↔ FS).
+    departamentos_compartidos = models.ManyToManyField(
+        'Departamento', blank=True, related_name='formatos_compartidos',
+        verbose_name='Departamentos compartidos',
+    )
+    frecuencia = models.CharField(
+        max_length=20, choices=FRECUENCIA_CHOICES, default='evento',
+        verbose_name='Frecuencia de llenado',
+    )
+    modo_registro = models.CharField(
+        max_length=15, choices=MODO_REGISTRO_CHOICES, default='digital',
+        verbose_name='Modo de registro',
+    )
+    documento_procedimiento = models.ForeignKey(
+        'Documento', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='formatos_asociados',
+        verbose_name='Procedimiento / DPR asociado',
+    )
+    requiere_aprobacion = models.BooleanField(
+        default=True, verbose_name='Requiere aprobación con firma',
+        help_text=(
+            'Si está desactivado, los registros operativos se cierran '
+            'directamente como aprobados sin firma PIN.'
+        ),
+    )
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_modificacion = models.DateTimeField(auto_now=True)
 
@@ -2298,18 +2363,42 @@ class Formato(models.Model):
         from .sanitizers import sanitizar_html
         self.instructivo_html = sanitizar_html(self.instructivo_html)
         super().save(*args, **kwargs)
-        if self.plantilla_xlsx and not self.plantilla_pdf:
-            # Vista previa en PDF de forma asíncrona: guardar el Formato (p.ej.
-            # el constructor de formatos) ya no espera 2-3 s a LibreOffice. Si
-            # el broker no responde, se degrada al modo síncrono.
-            from .tasks import convertir_formato_a_pdf, convertir_formato_a_pdf_sync
-            try:
-                convertir_formato_a_pdf.delay(self.pk)
-            except Exception:
+        if (
+            self.plantilla_xlsx
+            and not self.plantilla_pdf
+            and self.modo_registro != 'archivo'
+            and not getattr(self, '_omitir_preview_pdf', False)
+        ):
+            # Vista previa en PDF de forma asíncrona tras commit (evita race
+            # condition en worker Celery). En tests con CELERY_TASK_ALWAYS_EAGER
+            # corre en línea dentro de la transacción de prueba.
+            from django.conf import settings as dj_settings
+            from django.db import transaction
+
+            formato_pk = self.pk
+            instancia = self
+
+            def _encolar_preview(usar_instancia=False):
+                import logging
+                from .models import Formato as FormatoCls
+                from .tasks import convertir_formato_a_pdf, convertir_formato_a_pdf_sync
                 try:
-                    convertir_formato_a_pdf_sync(self)
+                    convertir_formato_a_pdf.delay(formato_pk)
                 except Exception:
-                    pass
+                    try:
+                        obj = instancia if usar_instancia else FormatoCls.objects.filter(pk=formato_pk).first()
+                        if obj is not None:
+                            convertir_formato_a_pdf_sync(obj)
+                    except Exception as exc:  # noqa: BLE001
+                        logging.getLogger(__name__).warning(
+                            'No se pudo generar preview PDF para formato %s: %s',
+                            formato_pk, exc,
+                        )
+
+            if getattr(dj_settings, 'CELERY_TASK_ALWAYS_EAGER', False):
+                _encolar_preview(usar_instancia=True)
+            else:
+                transaction.on_commit(_encolar_preview)
 
     def get_secciones(self):
         # Lista evaluada con los campos ya precargados: las plantillas iteran
@@ -3786,3 +3875,545 @@ class AccesoFormato(models.Model):
             else (self.tipo_documento.codigo if self.tipo_documento_id else '—')
         )
         return f'{self.usuario.username} → {destino} ({self.get_nivel_display()})'
+
+
+class Indicador(models.Model):
+    """Catálogo independiente y reutilizable de Indicadores de Gestión.
+
+    Un mismo indicador puede vincularse a múltiples ``Documento`` de tipo
+    ``descripcion_procesos`` (vía ``IndicadorDPR``) y acumular sus series de
+    medición periódicas en ``MedicionIndicador``.
+    """
+
+    TIPO_CALCULO_CHOICES = [
+        ('porcentaje', 'Porcentaje ((A / B) × 100)'),
+        ('ratio', 'Razón (A / B)'),
+        ('valor_directo', 'Valor directo'),
+        ('formula_libre', 'Fórmula libre'),
+    ]
+
+    META_OPERADOR_CHOICES = [
+        ('none', 'Sin meta'),
+        ('gte', 'Mayor o igual (≥)'),
+        ('lte', 'Menor o igual (≤)'),
+        ('eq', 'Igual (=)'),
+    ]
+
+    FRECUENCIA_CHOICES = [
+        ('diaria', 'Diaria'),
+        ('semanal', 'Semanal'),
+        ('quincenal', 'Quincenal'),
+        ('mensual', 'Mensual'),
+        ('bimestral', 'Bimestral'),
+        ('trimestral', 'Trimestral'),
+        ('semestral', 'Semestral'),
+        ('anual', 'Anual'),
+    ]
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    nombre = models.CharField(
+        max_length=255, unique=True, verbose_name='Nombre del indicador',
+    )
+    objetivo = models.TextField(verbose_name='Objetivo del indicador')
+    tipo_calculo = models.CharField(
+        max_length=20, choices=TIPO_CALCULO_CHOICES, default='porcentaje',
+        verbose_name='Tipo de cálculo',
+    )
+    etiqueta_numerador = models.CharField(
+        max_length=300, blank=True, default='', verbose_name='Numerador (A)',
+    )
+    etiqueta_denominador = models.CharField(
+        max_length=300, blank=True, default='', verbose_name='Denominador (B)',
+    )
+    formula_texto = models.TextField(
+        blank=True, default='', verbose_name='Fórmula libre / texto',
+    )
+    unidad = models.CharField(max_length=30, default='%', verbose_name='Unidad')
+    meta_operador = models.CharField(
+        max_length=10, choices=META_OPERADOR_CHOICES, default='none',
+        verbose_name='Criterio de meta',
+    )
+    meta_valor = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        verbose_name='Valor meta',
+    )
+    frecuencia = models.CharField(
+        max_length=20, choices=FRECUENCIA_CHOICES, default='mensual',
+        verbose_name='Frecuencia por defecto',
+    )
+    responsable_cargo = models.CharField(
+        max_length=200, blank=True, default='',
+        verbose_name='Cargo responsable por defecto',
+    )
+    responsable_usuario = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='indicadores_responsable',
+        verbose_name='Usuario responsable',
+    )
+    departamento = models.ForeignKey(
+        Departamento, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='indicadores', verbose_name='Departamento',
+    )
+    activo = models.BooleanField(default=True, verbose_name='Activo')
+    creado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='indicadores_creados', verbose_name='Creado por',
+    )
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+    fecha_actualizacion = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Indicador de Gestión'
+        verbose_name_plural = 'Indicadores de Gestión'
+        ordering = ['nombre', 'id']
+
+    def __str__(self):
+        return self.nombre
+
+    def formula_legible(self):
+        libre = (self.formula_texto or '').strip()
+        num = (self.etiqueta_numerador or '').strip()
+        den = (self.etiqueta_denominador or '').strip()
+        if self.tipo_calculo == 'formula_libre' and libre:
+            return libre
+        if self.tipo_calculo == 'porcentaje' and num and den:
+            return f'({num} / {den}) × 100'
+        if self.tipo_calculo == 'ratio' and num and den:
+            return f'{num} / {den}'
+        if num:
+            return num
+        return libre or self.nombre
+
+    def meta_display(self):
+        if self.meta_operador == 'none' or self.meta_valor is None:
+            return ''
+        simbolos = {'gte': '≥', 'lte': '≤', 'eq': '='}
+        simbolo = simbolos.get(self.meta_operador, '')
+        valor_fmt = f'{self.meta_valor.normalize():f}' if self.meta_valor % 1 else f'{int(self.meta_valor)}'
+        unidad = (self.unidad or '').strip()
+        return f'{simbolo} {valor_fmt}{(" " + unidad) if unidad else ""}'.strip()
+
+    def evaluar(self, numerador, denominador=None):
+        """Calcula ``(valor_calculado, cumple_meta)`` protegiendo división entre 0."""
+        if numerador is None or numerador == '':
+            return None, None
+        try:
+            num = Decimal(str(numerador))
+        except (InvalidOperation, ValueError, TypeError):
+            return None, None
+        if not num.is_finite():
+            return None, None
+
+        if self.tipo_calculo in ('porcentaje', 'ratio'):
+            if denominador is None or denominador == '':
+                return None, None
+            try:
+                den = Decimal(str(denominador))
+            except (InvalidOperation, ValueError, TypeError):
+                return None, None
+            if not den.is_finite() or den == 0:
+                return None, None
+            val = (
+                (num / den) * Decimal('100')
+                if self.tipo_calculo == 'porcentaje'
+                else (num / den)
+            )
+        else:
+            val = num
+
+        val = val.quantize(Decimal('0.0001'))
+        cumple = None
+        if self.meta_valor is not None and self.meta_operador != 'none':
+            meta = Decimal(self.meta_valor)
+            if self.meta_operador == 'gte':
+                cumple = val >= meta
+            elif self.meta_operador == 'lte':
+                cumple = val <= meta
+            elif self.meta_operador == 'eq':
+                cumple = val == meta
+        return val, cumple
+
+
+class IndicadorDPR(models.Model):
+    """Vínculo entre un documento DPR (SGC-FOR-017) y un ``Indicador`` del catálogo."""
+
+    documento = models.ForeignKey(
+        Documento, on_delete=models.CASCADE, related_name='indicadores_dpr',
+        verbose_name='DPR',
+    )
+    indicador = models.ForeignKey(
+        Indicador, on_delete=models.PROTECT, related_name='usos_dpr',
+        verbose_name='Indicador',
+    )
+    orden = models.PositiveSmallIntegerField(default=0, verbose_name='Orden')
+    frecuencia_override = models.CharField(
+        max_length=20, blank=True, default='', verbose_name='Frecuencia específica',
+    )
+    responsable_override = models.CharField(
+        max_length=200, blank=True, default='', verbose_name='Responsable específico',
+    )
+    meta_valor_override = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        verbose_name='Meta específica',
+    )
+
+    class Meta:
+        verbose_name = 'Indicador vinculado a DPR'
+        verbose_name_plural = 'Indicadores vinculados a DPR'
+        ordering = ['orden', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['documento', 'indicador'],
+                name='uniq_indicador_por_dpr',
+            ),
+        ]
+
+    @property
+    def frecuencia_efectiva(self):
+        return (self.frecuencia_override or '').strip() or self.indicador.frecuencia
+
+    @property
+    def frecuencia_efectiva_display(self):
+        mapa = dict(Indicador.FRECUENCIA_CHOICES)
+        clave = self.frecuencia_efectiva
+        return mapa.get(clave, clave.capitalize() if clave else '')
+
+    @property
+    def responsable_efectivo(self):
+        return (self.responsable_override or '').strip() or self.indicador.responsable_cargo
+
+    @property
+    def meta_valor_efectiva(self):
+        return (
+            self.meta_valor_override
+            if self.meta_valor_override is not None
+            else self.indicador.meta_valor
+        )
+
+    def __str__(self):
+        return f'{self.documento.codigo} → {self.indicador.nombre}'
+
+
+class MedicionIndicador(models.Model):
+    """Registro periódico de medición de un ``Indicador`` para métricas futuras."""
+
+    indicador = models.ForeignKey(
+        Indicador, on_delete=models.CASCADE, related_name='mediciones',
+        verbose_name='Indicador',
+    )
+    documento_dpr = models.ForeignKey(
+        Documento, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='mediciones_indicador', verbose_name='DPR de contexto',
+    )
+    empresa = models.CharField(
+        max_length=10, choices=Documento.EMPRESA_CHOICES, blank=True, default='',
+        verbose_name='Empresa',
+    )
+    periodo_inicio = models.DateField(verbose_name='Inicio del período')
+    periodo_fin = models.DateField(verbose_name='Fin del período')
+    valor_numerador = models.DecimalField(
+        max_digits=14, decimal_places=4, null=True, blank=True,
+        verbose_name='Numerador / Valor A',
+    )
+    valor_denominador = models.DecimalField(
+        max_digits=14, decimal_places=4, null=True, blank=True,
+        verbose_name='Denominador / Valor B',
+    )
+    valor_calculado = models.DecimalField(
+        max_digits=14, decimal_places=4, null=True, blank=True,
+        verbose_name='Valor calculado',
+    )
+    cumple_meta = models.BooleanField(
+        null=True, blank=True, verbose_name='Cumple meta',
+    )
+    observaciones = models.TextField(blank=True, default='', verbose_name='Observaciones')
+    registrado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='mediciones_registradas', verbose_name='Registrado por',
+    )
+    fecha_registro = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Medición de Indicador'
+        verbose_name_plural = 'Mediciones de Indicadores'
+        ordering = ['-periodo_fin', '-id']
+
+    def save(self, *args, **kwargs):
+        if self.valor_numerador is not None and self.indicador_id:
+            calc, cumple = self.indicador.evaluar(
+                self.valor_numerador, self.valor_denominador,
+            )
+            if calc is not None:
+                self.valor_calculado = calc
+                self.cumple_meta = cumple
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.indicador.nombre} ({self.periodo_inicio}..{self.periodo_fin})'
+
+
+class AnalisisContextoAnual(models.Model):
+    """Análisis anual de Contexto (Porter + PESTEL -> FODA -> Riesgos -> PTR/PAO)."""
+
+    ESTADO_CHOICES = [
+        ('borrador', 'Borrador'),
+        ('en_revision', 'En Revisión'),
+        ('aprobado', 'Aprobado'),
+    ]
+
+    uuid = models.UUIDField(
+        default=uuid.uuid4, editable=False, unique=True, verbose_name='UUID',
+    )
+    departamento = models.ForeignKey(
+        Departamento, on_delete=models.PROTECT, related_name='analisis_contexto',
+        verbose_name='Departamento / Empresa',
+    )
+    anio = models.PositiveSmallIntegerField(db_index=True, verbose_name='Año')
+    codigo_contexto = models.CharField(
+        max_length=40, blank=True, default='',
+        verbose_name='Código Contexto / FODA',
+    )
+    codigo_riesgos = models.CharField(
+        max_length=40, blank=True, default='',
+        verbose_name='Código Análisis de Riesgos',
+    )
+    codigo_ptr = models.CharField(
+        max_length=40, blank=True, default='',
+        verbose_name='Código Plan Tratamiento Riesgos (PTR)',
+    )
+    codigo_pao = models.CharField(
+        max_length=40, blank=True, default='',
+        verbose_name='Código Plan Abordar Oportunidades (PAO)',
+    )
+    estado = models.CharField(
+        max_length=20, choices=ESTADO_CHOICES, default='borrador',
+        verbose_name='Estado',
+    )
+    version = models.PositiveSmallIntegerField(default=1, verbose_name='Versión')
+    edicion = models.PositiveSmallIntegerField(default=1, verbose_name='Edición')
+    fecha_vigencia = models.DateField(
+        null=True, blank=True, verbose_name='Fecha de vigencia',
+    )
+    notas_contexto = models.TextField(
+        blank=True, default='', verbose_name='Notas / Definición del contexto',
+    )
+    creado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='analisis_contexto_creados', verbose_name='Creado por',
+    )
+    actualizado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='analisis_contexto_actualizados',
+        verbose_name='Actualizado por',
+    )
+    aprobado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='analisis_contexto_aprobados', verbose_name='Aprobado por',
+    )
+    aprobado_en = models.DateTimeField(
+        null=True, blank=True, verbose_name='Aprobado en',
+    )
+    observaciones_revision = models.TextField(
+        blank=True, default='', verbose_name='Observaciones de revisión',
+    )
+    archivo_xlsx = models.FileField(
+        upload_to='contexto/%Y/', blank=True, null=True,
+        verbose_name='Archivo XLSX',
+    )
+    archivo_pdf = models.FileField(
+        upload_to='contexto/%Y/', blank=True, null=True,
+        verbose_name='Archivo PDF',
+    )
+    creado = models.DateTimeField(auto_now_add=True)
+    actualizado = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Análisis Anual de Contexto'
+        verbose_name_plural = 'Análisis Anuales de Contexto'
+        ordering = ['-anio', 'departamento__nombre']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['departamento', 'anio'],
+                name='contexto_anual_depto_anio_unico',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.departamento.codigo} · Contexto {self.anio}'
+
+
+class FactorContexto(models.Model):
+    """Causa detectada en 5 Fuerzas de Porter o PESTEL, clasificada en F/D/O/A."""
+
+    HERRAMIENTA_CHOICES = [
+        ('porter', '5 Fuerzas de Porter'),
+        ('pestel', 'PESTEL'),
+    ]
+    CLASIFICACION_CHOICES = [
+        ('F', 'Fortaleza'),
+        ('D', 'Debilidad'),
+        ('O', 'Oportunidad'),
+        ('A', 'Amenaza'),
+    ]
+
+    analisis = models.ForeignKey(
+        AnalisisContextoAnual, on_delete=models.CASCADE,
+        related_name='factores', verbose_name='Análisis anual',
+    )
+    herramienta = models.CharField(
+        max_length=10, choices=HERRAMIENTA_CHOICES, verbose_name='Herramienta',
+    )
+    dimension = models.CharField(max_length=30, verbose_name='Dimensión')
+    clasificacion = models.CharField(
+        max_length=1, blank=True, default='', choices=CLASIFICACION_CHOICES,
+        verbose_name='Clasificación FODA',
+    )
+    codigo_foda = models.CharField(
+        max_length=10, blank=True, default='', verbose_name='Código FODA',
+    )
+    descripcion = models.TextField(verbose_name='Descripción / Causa')
+    orden = models.PositiveIntegerField(default=0, verbose_name='Orden')
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Factor de Contexto'
+        verbose_name_plural = 'Factores de Contexto'
+        ordering = ['herramienta', 'dimension', 'orden', 'id']
+
+    def __str__(self):
+        etiqueta = self.codigo_foda or self.clasificacion or 'Sin clasificar'
+        return f'{etiqueta}: {self.descripcion[:50]}'
+
+
+class EvaluacionRiesgo(models.Model):
+    """Evaluación de riesgo (SGC-IDL-002) asociada a cada Debilidad o Amenaza."""
+
+    ORIGEN_CHOICES = [
+        ('interno', 'Riesgo Interno'),
+        ('externo', 'Riesgo Externo'),
+    ]
+    SEVERIDAD_CHOICES = [
+        ('BAJO', 'Bajo'),
+        ('MODERADO', 'Moderado'),
+        ('ALTO', 'Alto'),
+        ('EXTREMO', 'Extremo'),
+    ]
+
+    analisis = models.ForeignKey(
+        AnalisisContextoAnual, on_delete=models.CASCADE,
+        related_name='riesgos', verbose_name='Análisis anual',
+    )
+    factor = models.OneToOneField(
+        FactorContexto, on_delete=models.CASCADE,
+        related_name='evaluacion_riesgo', verbose_name='Factor FODA (D/A)',
+    )
+    origen = models.CharField(
+        max_length=10, choices=ORIGEN_CHOICES, default='interno',
+        verbose_name='Origen del riesgo',
+    )
+    tipo_riesgo = models.CharField(
+        max_length=25, blank=True, default='', verbose_name='Tipo de riesgo',
+    )
+    probabilidad = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name='Probabilidad (1-5)',
+    )
+    impacto = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name='Impacto (1-5)',
+    )
+    severidad = models.CharField(
+        max_length=12, blank=True, default='', choices=SEVERIDAD_CHOICES,
+        verbose_name='Severidad del riesgo',
+    )
+    nivel_severidad = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name='Nivel de severidad (P×I)',
+    )
+    opcion_tratamiento = models.CharField(
+        max_length=35, blank=True, default='',
+        verbose_name='Opción de tratamiento',
+    )
+    accion_abordar = models.TextField(
+        blank=True, default='', verbose_name='Acción para abordar el riesgo',
+    )
+    activo = models.BooleanField(default=True, db_index=True, verbose_name='Activo')
+
+    class Meta:
+        verbose_name = 'Evaluación de Riesgo'
+        verbose_name_plural = 'Evaluaciones de Riesgos'
+        ordering = ['id']
+
+    @property
+    def requiere_ptr(self):
+        return self.severidad in ('ALTO', 'EXTREMO')
+
+    def __str__(self):
+        return f'{self.factor.codigo_foda or self.origen} · {self.severidad or "Pendiente"}'
+
+
+class PlanTratamientoContexto(models.Model):
+    """Plan PTR (riesgos Alto/Extremo) o PAO (oportunidades) según SGC-IDL-003/004."""
+
+    TIPO_CHOICES = [
+        ('PTR', 'Plan para Tratamiento de Riesgos'),
+        ('PAO', 'Plan para Abordar Oportunidades'),
+    ]
+    CRUCE_CHOICES = [
+        ('DO', 'DO (Desgaste)'),
+        ('FA', 'FA (Ilusión)'),
+        ('DA', 'DA (Vulnerable)'),
+        ('FO', 'FO (Éxito)'),
+    ]
+
+    analisis = models.ForeignKey(
+        AnalisisContextoAnual, on_delete=models.CASCADE,
+        related_name='planes', verbose_name='Análisis anual',
+    )
+    tipo = models.CharField(
+        max_length=3, choices=TIPO_CHOICES, verbose_name='Tipo de plan',
+    )
+    numero = models.PositiveSmallIntegerField(default=1, verbose_name='Consecutivo')
+    factor = models.ForeignKey(
+        FactorContexto, on_delete=models.CASCADE,
+        related_name='planes_tratamiento', verbose_name='Factor origen',
+    )
+    tipo_cruce = models.CharField(
+        max_length=2, blank=True, default='', choices=CRUCE_CHOICES,
+        verbose_name='Estrategia (DO/FA/DA/FO)',
+    )
+    factores_relacionados = models.CharField(
+        max_length=80, blank=True, default='',
+        verbose_name='Factores cruzados (ej. D1 - O3)',
+    )
+    estrategia = models.TextField(
+        blank=True, default='', verbose_name='Objetivo / Estrategia principal',
+    )
+    recursos = models.JSONField(
+        default=list, blank=True, verbose_name='Recursos',
+    )
+    responsables = models.CharField(
+        max_length=300, blank=True, default='', verbose_name='Responsables',
+    )
+    acciones = models.JSONField(
+        default=list, blank=True, verbose_name='Acciones de seguimiento',
+    )
+    avance_promedio = models.PositiveSmallIntegerField(
+        default=0, verbose_name='% Avance promedio',
+    )
+    activo = models.BooleanField(default=True, db_index=True, verbose_name='Activo')
+
+    class Meta:
+        verbose_name = 'Plan PTR / PAO'
+        verbose_name_plural = 'Planes PTR / PAO'
+        ordering = ['tipo', 'numero', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['analisis', 'tipo', 'factor'],
+                name='plan_contexto_unico_por_factor',
+            ),
+        ]
+
+    @property
+    def codigo_plan(self):
+        return f'{self.tipo} - {self.numero}'
+
+    def __str__(self):
+        return f'{self.codigo_plan} ({self.factor.codigo_foda})'

@@ -1,24 +1,117 @@
 {% extends 'base_app.html' %}
 {% load static %}
 
-{% block title %}Registros de formato - POLIDOC{% endblock %}
+{% block title %}Formularios y Registros - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .hub-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .hub-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.5rem 0.9rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: all 0.15s ease;
+  }
+  .hub-tab:hover { border-color: var(--color-primary); color: var(--color-primary); }
+  .hub-tab--active {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: #fff;
+  }
+  .hub-tab--active:hover { color: #fff; }
+  .hub-tab__badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: var(--color-bg-alt);
+    color: var(--color-text);
+  }
+  .hub-tab--active .hub-tab__badge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+  }
+  .hub-grupo-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    margin-bottom: 1.25rem;
+    overflow: hidden;
+  }
+  .hub-grupo-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1.25rem;
+    background: var(--color-bg-alt);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .hub-grupo-header h2 {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-text);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .hub-wrap-cell { white-space: normal; overflow-wrap: anywhere; }
+</style>
+{% endblock %}
 
 {% block app_content %}
-<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem;">
   <div>
-    <h1 style="font-size:1.25rem;margin:0;">Registros de formato</h1>
+    <h1 style="font-size:1.35rem;margin:0;">Formularios y Registros</h1>
     <p style="color:var(--color-muted);font-size:.875rem;margin:.35rem 0 0;">
-      Instancias llenas de un formato. El código del formato se repite; cada
-      registro se distingue por su contexto y fecha.
+      Explora los formularios habilitados para tu área, descarga plantillas o consulta el historial de registros.
     </p>
   </div>
 </div>
 
+<!-- Nivel 1: Áreas accesibles + vista global de registros -->
+<nav class="hub-tabs" aria-label="Áreas de formularios">
+  {% for area in apartados %}
+  <a href="?apartado={{ area.id|urlencode }}"
+     class="hub-tab {% if apartado_activo == area.id %}hub-tab--active{% endif %}">
+    <i class="fa-solid {{ area.icono }}" aria-hidden="true"></i>
+    <span>{{ area.titulo }}</span>
+    <span class="hub-tab__badge">{{ area.total_formatos }}</span>
+  </a>
+  {% endfor %}
+  <a href="?apartado=todos"
+     class="hub-tab {% if apartado_activo == 'todos' %}hub-tab--active{% endif %}">
+    <i class="fa-solid fa-table-list" aria-hidden="true"></i>
+    <span>Todos mis registros</span>
+    <span class="hub-tab__badge">{{ total_registros_visibles }}</span>
+  </a>
+</nav>
+
+{% if apartado_activo == 'todos' %}
+<!-- Vista global filtrable de todos los registros visibles -->
 <form method="get" class="form-card"
       style="padding:1rem;margin-bottom:1rem;display:flex;gap:.75rem;flex-wrap:wrap;align-items:flex-end;">
+  <input type="hidden" name="apartado" value="todos">
   <div class="form-group" style="margin:0;flex:1 1 240px;">
-    <label class="form-label">Formato</label>
-    <select name="formato" class="form-input">
+    <label class="form-label" for="id_flt_formato">Formato</label>
+    <select name="formato" id="id_flt_formato" class="form-input form-select">
       <option value="">Todos</option>
       {% for f in formatos %}
       <option value="{{ f.id }}" {% if filtro_formato == f.id|stringformat:'s' %}selected{% endif %}>
@@ -28,8 +121,8 @@
     </select>
   </div>
   <div class="form-group" style="margin:0;flex:0 1 180px;">
-    <label class="form-label">Estado</label>
-    <select name="estado" class="form-input">
+    <label class="form-label" for="id_flt_estado">Estado</label>
+    <select name="estado" id="id_flt_estado" class="form-input form-select">
       <option value="">Todos</option>
       {% for valor, etiqueta in estados %}
       <option value="{{ valor }}" {% if filtro_estado == valor %}selected{% endif %}>{{ etiqueta }}</option>
@@ -37,8 +130,8 @@
     </select>
   </div>
   <div class="form-group" style="margin:0;flex:1 1 220px;">
-    <label class="form-label">Buscar</label>
-    <input type="text" name="q" value="{{ q }}" class="form-input"
+    <label class="form-label" for="id_flt_q">Buscar</label>
+    <input type="text" name="q" id="id_flt_q" value="{{ q }}" class="form-input"
            placeholder="Título o código del formato">
   </div>
   <button type="submit" class="btn btn--primary">Filtrar</button>
@@ -47,8 +140,8 @@
 <div class="form-card">
   <div class="form-card-body" style="padding:0;">
     {% if registros %}
-    <div style="overflow-x:auto;">
-      <table class="table" style="width:100%;">
+    <div class="table-container" style="border:none;border-radius:0;">
+      <table class="table table--hover">
         <thead>
           <tr>
             <th>Código</th>
@@ -63,17 +156,21 @@
         <tbody>
           {% for r in registros %}
           <tr>
-            <td><strong>{{ r.formato_codigo }}</strong></td>
-            <td>{{ r.titulo }}</td>
-            <td style="font-size:.8rem;color:var(--color-muted);">{{ r.contexto_tipo }}: {{ r.contexto_id|truncatechars:14 }}</td>
+            <td style="white-space:nowrap;">
+              <a href="{% url 'documentos:registro_formato_lista' codigo=r.formato_codigo %}">
+                <strong>{{ r.formato_codigo }}</strong>
+              </a>
+            </td>
+            <td class="hub-wrap-cell">{{ r.titulo }}</td>
+            <td style="font-size:.8rem;color:var(--color-muted);">{{ r.contexto_tipo }}: {{ r.contexto_id|truncatechars:16 }}</td>
             <td>{{ r.responsable.get_full_name|default:r.responsable.username }}</td>
-            <td>{{ r.fecha|date:"d/m/Y" }}</td>
+            <td style="white-space:nowrap;">{{ r.fecha|date:"d/m/Y" }}</td>
             <td>
               <span class="badge badge--{% if r.estado == 'aprobado' %}success{% elif r.estado == 'rechazado' %}danger{% elif r.estado == 'en_revision' %}warning{% elif r.estado == 'obsoleto' %}secondary{% else %}info{% endif %}">
                 {{ r.get_estado_display }}
               </span>
             </td>
-            <td style="text-align:right;">
+            <td style="text-align:right;white-space:nowrap;">
               <a href="{% url 'documentos:registro_detalle' registro_uuid=r.uuid %}"
                  class="btn btn--ghost btn--sm">Ver</a>
             </td>
@@ -93,12 +190,167 @@
 {% if page_obj.has_other_pages %}
 <div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem;">
   {% if page_obj.has_previous %}
-  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&formato={{ filtro_formato }}&estado={{ filtro_estado }}&q={{ q }}">Anterior</a>
+  <a class="btn btn--ghost btn--sm" href="?apartado=todos&page={{ page_obj.previous_page_number }}&formato={{ filtro_formato|urlencode }}&estado={{ filtro_estado|urlencode }}&q={{ q|urlencode }}">Anterior</a>
   {% endif %}
   <span class="badge">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
   {% if page_obj.has_next %}
-  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&formato={{ filtro_formato }}&estado={{ filtro_estado }}&q={{ q }}">Siguiente</a>
+  <a class="btn btn--ghost btn--sm" href="?apartado=todos&page={{ page_obj.next_page_number }}&formato={{ filtro_formato|urlencode }}&estado={{ filtro_estado|urlencode }}&q={{ q|urlencode }}">Siguiente</a>
   {% endif %}
 </div>
+{% endif %}
+
+{% else %}
+<!-- Nivel 2: Catálogo del área seleccionada agrupado por procedimiento -->
+{% if grupos_procedimiento %}
+  {% for grupo in grupos_procedimiento %}
+  <section class="hub-grupo-card">
+    <div class="hub-grupo-header">
+      <h2>
+        <i class="fa-solid fa-folder-open" style="color:var(--color-primary);"></i>
+        {{ grupo.titulo }}
+      </h2>
+      {% if grupo.documento_procedimiento %}
+      <a href="{% url 'documentos:detalle' tipo=grupo.documento_procedimiento.tipo_id documento_id=grupo.documento_procedimiento.uuid %}"
+         class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-file-lines"></i> Ver procedimiento
+      </a>
+      {% endif %}
+    </div>
+    <div class="table-container" style="border:none;border-radius:0;">
+      <table class="table table--hover">
+        <thead>
+          <tr>
+            <th>Código</th>
+            <th>Formulario</th>
+            <th>Modo / Frecuencia</th>
+            <th>Registros</th>
+            <th style="text-align:right;">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in grupo.formatos %}
+          {% with f=item.formato %}
+          <tr>
+            <td style="white-space:nowrap;">
+              <a href="{% url 'documentos:registro_formato_lista' codigo=f.codigo %}">
+                <strong>{{ f.codigo }}</strong>
+              </a>
+              <div style="font-size:0.72rem;color:var(--color-muted);">v{{ f.version }} · E{{ f.edicion }}</div>
+            </td>
+            <td class="hub-wrap-cell">
+              <div style="font-weight:500;">{{ f.nombre }}</div>
+              <div style="font-size:0.75rem;color:var(--color-muted);">
+                {% if f.requiere_aprobacion %}Requiere firma{% else %}Cierre operativo directo{% endif %}
+                {% if f.requiere_contexto_documento %} · Ligado a DPR{% endif %}
+              </div>
+            </td>
+            <td>
+              <span class="badge {% if f.modo_registro == 'archivo' %}badge--secondary{% elif f.modo_registro == 'hibrido' %}badge--warning{% else %}badge--info{% endif %}" style="font-size:0.7rem;">
+                {{ f.get_modo_registro_display }}
+              </span>
+              <div style="font-size:0.75rem;color:var(--color-muted);margin-top:0.2rem;">
+                {{ f.get_frecuencia_display }}
+              </div>
+            </td>
+            <td>
+              <a href="{% url 'documentos:registro_formato_lista' codigo=f.codigo %}" class="badge badge--info">
+                {{ item.total_registros }}
+              </a>
+            </td>
+            <td style="text-align:right;white-space:nowrap;">
+              <div class="actions" style="justify-content:flex-end;">
+                {% if f.codigo in codigos_contexto_anual %}
+                <a href="{% url 'documentos:contexto_lista' %}"
+                   class="btn btn--primary btn--sm">
+                  <i class="fa-solid fa-compass"></i> Ir a Contexto Anual
+                </a>
+                {% else %}
+                <a href="{% url 'documentos:registro_formato_lista' codigo=f.codigo %}"
+                   class="btn btn--ghost btn--sm">
+                  <i class="fa-solid fa-clock-rotate-left"></i> Historial
+                </a>
+                {% endif %}
+                {% if f.plantilla_xlsx %}
+                <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=f.id tipo='xlsx' %}"
+                   class="btn btn--ghost btn--sm" data-tooltip="Descargar plantilla XLSX" data-tooltip-position="top">
+                  <i class="fa-solid fa-file-excel"></i> Plantilla
+                </a>
+                {% endif %}
+                {% if f.permite_registros and not f.requiere_contexto_documento %}
+                <a href="{% url 'documentos:registro_crear' %}?formato={{ f.id }}"
+                   class="btn btn--primary btn--sm">
+                  <i class="fa-solid fa-plus"></i> Nuevo
+                </a>
+                {% elif f.permite_registros and f.requiere_contexto_documento %}
+                <span class="badge badge--secondary" style="font-size:0.7rem;" data-tooltip="Este registro se crea desde el documento DPR vinculado">Desde DPR</span>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endfor %}
+{% else %}
+<div class="hub-grupo-card" style="padding:2rem;text-align:center;color:var(--color-muted);">
+  No hay formularios habilitados para ti en esta área.
+</div>
+{% endif %}
+
+{% if mostrar_recientes and registros_recientes %}
+<section class="hub-grupo-card" style="margin-top:1.5rem;">
+  <div class="hub-grupo-header">
+    <h2>
+      <i class="fa-solid fa-clock-rotate-left" style="color:var(--color-primary);"></i>
+      Registros recientes visibles
+    </h2>
+    <a href="?apartado=todos" class="btn btn--ghost btn--sm">
+      Ver todos ({{ total_registros_visibles }})
+    </a>
+  </div>
+  <div class="table-container" style="border:none;border-radius:0;">
+    <table class="table table--hover">
+      <thead>
+        <tr>
+          <th>Código</th>
+          <th>Título</th>
+          <th>Contexto</th>
+          <th>Responsable</th>
+          <th>Fecha</th>
+          <th>Estado</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in registros_recientes %}
+        <tr>
+          <td style="white-space:nowrap;">
+            <a href="{% url 'documentos:registro_formato_lista' codigo=r.formato_codigo %}">
+              <strong>{{ r.formato_codigo }}</strong>
+            </a>
+          </td>
+          <td class="hub-wrap-cell">{{ r.titulo }}</td>
+          <td style="font-size:.8rem;color:var(--color-muted);">{{ r.contexto_tipo }}: {{ r.contexto_id|truncatechars:16 }}</td>
+          <td>{{ r.responsable.get_full_name|default:r.responsable.username }}</td>
+          <td style="white-space:nowrap;">{{ r.fecha|date:"d/m/Y" }}</td>
+          <td>
+            <span class="badge badge--{% if r.estado == 'aprobado' %}success{% elif r.estado == 'rechazado' %}danger{% elif r.estado == 'en_revision' %}warning{% elif r.estado == 'obsoleto' %}secondary{% else %}info{% endif %}">
+              {{ r.get_estado_display }}
+            </span>
+          </td>
+          <td style="text-align:right;white-space:nowrap;">
+            <a href="{% url 'documentos:registro_detalle' registro_uuid=r.uuid %}"
+               class="btn btn--ghost btn--sm">Ver</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}

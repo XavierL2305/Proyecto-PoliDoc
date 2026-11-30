@@ -21,6 +21,10 @@
     }
 
     var mode = ws.dataset.mode || 'viewer';
+    var isEmbedded = ws.dataset.embedded === 'true';
+    var embeddedInput = isEmbedded && ws.dataset.inputId
+      ? document.getElementById(ws.dataset.inputId)
+      : null;
     var datosUrl = ws.dataset.datosUrl || '';
     var guardarUrl = ws.dataset.guardarUrl || '';
     var exportarUrl = ws.dataset.exportarUrl || '';
@@ -610,6 +614,48 @@
         });
       }
 
+      var presetBtns = ws.querySelectorAll('[data-add-preset]');
+      var PRESETS = {
+        start: {
+          shape: 'pill', w: 140, h: 48, text: 'Inicio',
+          style: { bgColor: '#F8FAFC', borderColor: '#334155', textColor: '#0F172A', fontWeight: 'bold' },
+        },
+        step: {
+          shape: 'rounded', w: 220, h: 72, text: 'Nueva actividad',
+          style: { bgColor: '#EFF6FF', borderColor: '#2563EB', textColor: '#0F172A', fontWeight: 'normal' },
+        },
+        decision: {
+          shape: 'diamond', w: 180, h: 96, text: '¿Decisión?',
+          style: { bgColor: '#FEFCE8', borderColor: '#CA8A04', textColor: '#0F172A', fontWeight: 'bold' },
+        },
+        end: {
+          shape: 'pill', w: 140, h: 48, text: 'Fin',
+          style: { bgColor: '#F8FAFC', borderColor: '#334155', textColor: '#0F172A', fontWeight: 'bold' },
+        },
+      };
+      for (var p = 0; p < presetBtns.length; p++) {
+        (function (btn) {
+          btn.addEventListener('click', function () {
+            var spec = PRESETS[btn.dataset.addPreset] || PRESETS.step;
+            var rect = viewportEl.getBoundingClientRect();
+            var center = viewport.clientToWorld(
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2
+            );
+            store.setTool('select');
+            store.addNode({
+              shape: spec.shape,
+              x: center.x - spec.w / 2,
+              y: center.y - spec.h / 2,
+              w: spec.w,
+              h: spec.h,
+              text: spec.text,
+              style: Object.assign({}, spec.style),
+            });
+          });
+        })(presetBtns[p]);
+      }
+
       var snapBtn = document.getElementById('org-btn-snap');
       if (snapBtn) {
         snapBtn.addEventListener('click', function () {
@@ -1142,7 +1188,34 @@
         });
     }
 
-    fetchDatos(ws.dataset.version);
+    function syncEmbeddedInput() {
+      if (!embeddedInput) return;
+      try {
+        embeddedInput.value = JSON.stringify(store.state.datos);
+      } catch (e) {}
+    }
+
+    if (isEmbedded && embeddedInput) {
+      store.on('render', syncEmbeddedInput);
+      store.on('dirty', syncEmbeddedInput);
+      var parentForm = ws.closest('form');
+      if (parentForm) {
+        parentForm.addEventListener('submit', syncEmbeddedInput);
+      }
+      ws.__syncFlowchartInput = syncEmbeddedInput;
+
+      if (loadingOverlayEl) loadingOverlayEl.hidden = true;
+      var initialDatos = {};
+      try {
+        initialDatos = JSON.parse(embeddedInput.value || '{}');
+      } catch (e) {
+        initialDatos = {};
+      }
+      store.loadPayload({ datos: initialDatos });
+      syncEmbeddedInput();
+    } else {
+      fetchDatos(ws.dataset.version);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);

@@ -158,7 +158,13 @@ class ListaYConstructorTest(BaseFormato002Test):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Descargar plantilla actual')
-        self.assertContains(resp, self.formato_002.plantilla_xlsx.url)
+        self.assertContains(
+            resp,
+            reverse(
+                'documentos:formato_descargar_plantilla',
+                args=[self.formato_002.id, 'xlsx'],
+            ),
+        )
 
     def test_error_de_validacion_repita_lo_que_se_estaba_editando(self):
         """El form bound re-renderiza con lo enviado, no con la instancia.

@@ -11,9 +11,9 @@ La minuta sirve para cualquier reunión del SGC: ``tipo_reunion='revision'``
 (Revisión por la Dirección, puede enlazarse al FOR-007) u ``'otra'`` (no
 planificada, Nº ``XXX - NPR``).
 """
+import copy
 import io
 import logging
-import math
 import re
 import textwrap
 import uuid
@@ -342,11 +342,28 @@ def _ancho_rango(hoja, rango):
     return total
 
 
+def _rango_de_celda(hoja, ref):
+    from openpyxl.utils import coordinate_to_tuple
+
+    fila, columna = coordinate_to_tuple(ref)
+    for rango in hoja.merged_cells.ranges:
+        if (
+            rango.min_row <= fila <= rango.max_row
+            and rango.min_col <= columna <= rango.max_col
+        ):
+            return str(rango)
+    return ref
+
+
 def _lineas_estimadas(texto, ancho):
-    limite = max(10, int(ancho))
+    limite = max(10, int(ancho * 0.85))
     lineas = 0
     for parrafo in str(texto or '').split('\n'):
-        lineas += max(1, math.ceil(len(parrafo) / limite))
+        envueltas = textwrap.wrap(
+            parrafo, width=limite, break_long_words=True,
+            break_on_hyphens=True,
+        ) or ['']
+        lineas += len(envueltas)
     return max(1, lineas)
 
 
@@ -437,17 +454,39 @@ def _escribir_responsable(hoja, valor):
 
 
 def _escribir_asistentes(hoja, filas, config):
+    from openpyxl.styles import Alignment
+
     columnas = {c.get('clave'): c.get('celda')
                 for c in (config.get('columnas') or [])}
     inicio = int(config.get('fila_inicio') or 26)
     maximo = int(config.get('max_filas') or MAX_ASISTENTES_HOJA)
     for offset, fila in enumerate(filas[:maximo]):
         numero = inicio + offset
+        max_lineas = 1
         for clave, columna in columnas.items():
-            if columna:
-                _escribir_celda(
-                    hoja, f'{columna}{numero}', str(fila.get(clave) or ''),
+            if not columna:
+                continue
+            ref = f'{columna}{numero}'
+            valor = str(fila.get(clave) or '')
+            celda = _escribir_celda(hoja, ref, valor)
+            if celda is not None:
+                alineacion = (
+                    copy.copy(celda.alignment)
+                    if celda.alignment is not None else Alignment()
                 )
+                alineacion.wrap_text = True
+                if not alineacion.vertical:
+                    alineacion.vertical = 'center'
+                celda.alignment = alineacion
+            lineas = _lineas_estimadas(
+                valor, _ancho_rango(hoja, _rango_de_celda(hoja, ref)),
+            )
+            if lineas > max_lineas:
+                max_lineas = lineas
+        actual = hoja.row_dimensions[numero].height or 20.1
+        necesario = max_lineas * 15 + 4
+        if necesario > actual:
+            hoja.row_dimensions[numero].height = min(409, necesario)
 
 
 def _crear_anexo_texto(wb, respuestas, registro, desbordes):
@@ -519,6 +558,7 @@ def generar_xlsx(registro):
             hoja, CELDAS['reunion_no'], respuestas.get('reunion_no', ''),
         )
         _escribir_celda(hoja, CELDAS['fecha'], _fecha_texto(registro.fecha))
+        _merge_si_falta(hoja, MERGES['fecha'])
         _merge_si_falta(hoja, 'B10:C11')
         if es_primera:
             for clave, valor in (

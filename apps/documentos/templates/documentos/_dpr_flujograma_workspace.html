@@ -1,0 +1,108 @@
+{% load static %}
+<div id="org-workspace"
+     class="org-workspace org-workspace--embedded org-workspace--editor"
+     data-embedded="true"
+     data-input-id="id_flujograma_json"
+     data-mode="editor"
+     data-puede-exportar="false"
+     data-doc-kind="descripcion_procesos"
+     data-doc-label="Flujograma del Proceso"
+     data-doc-codigo="{{ codigo_preview|default:'DPR' }}"
+     data-doc-nombre="Secuencia del Proceso"
+     style="height:560px; min-height:500px; border:1px solid var(--color-border); border-radius:var(--radius-lg); overflow:hidden;">
+
+  <div class="org-toolbar" role="toolbar" aria-label="Herramientas del flujograma">
+    <div class="org-toolbar-group org-toolbar-tools" role="group" aria-label="Figuras de flujograma">
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-undo" title="Deshacer (Ctrl+Z)" disabled>
+        <i class="fa-solid fa-rotate-left"></i>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-redo" title="Rehacer (Ctrl+Y)" disabled>
+        <i class="fa-solid fa-rotate-right"></i>
+      </button>
+      <span class="org-toolbar-sep" aria-hidden="true"></span>
+      <button type="button" class="btn btn--primary btn--sm org-tool-btn is-active" data-tool="select" title="Seleccionar y mover">
+        <i class="fa-solid fa-arrow-pointer"></i><span>Mover</span>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm org-tool-btn" data-tool="pan" title="Desplazar lienzo">
+        <i class="fa-solid fa-hand"></i>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm org-tool-btn" data-tool="connect" title="Conectar nodos (o arrastra desde los puntos de enlace)">
+        <i class="fa-solid fa-diagram-project"></i><span>Conectar</span>
+      </button>
+      <span class="org-toolbar-sep" aria-hidden="true"></span>
+      <button type="button" class="btn btn--ghost btn--sm" data-add-preset="start" title="Agregar Inicio">
+        <i class="fa-regular fa-circle-play"></i><span>Inicio</span>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" data-add-preset="step" title="Agregar Actividad">
+        <i class="fa-regular fa-square"></i><span>Actividad</span>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" data-add-preset="decision" title="Agregar Decisión (Rombo Sí/No)">
+        <i class="fa-solid fa-diamond"></i><span>Decisión</span>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" data-add-preset="end" title="Agregar Fin">
+        <i class="fa-regular fa-circle-stop"></i><span>Fin</span>
+      </button>
+    </div>
+
+    <div class="org-toolbar-group org-toolbar-right">
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-zoom-out" title="Alejar">
+        <i class="fa-solid fa-magnifying-glass-minus"></i>
+      </button>
+      <span id="org-zoom-label" class="org-zoom-label">100%</span>
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-zoom-in" title="Acercar">
+        <i class="fa-solid fa-magnifying-glass-plus"></i>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-fit" title="Encuadrar flujograma">
+        <i class="fa-solid fa-maximize"></i><span>Encuadrar</span>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm is-active" id="org-btn-snap" title="Ajustar a grilla">
+        <i class="fa-solid fa-border-all"></i>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-toggle-inspector" title="Mostrar u ocultar panel de propiedades">
+        <i class="fa-solid fa-sliders"></i>
+      </button>
+    </div>
+  </div>
+
+  <div class="org-main">
+    <div class="org-viewport" id="org-viewport" tabindex="0" aria-label="Lienzo del flujograma">
+      <div class="org-canvas" id="org-canvas">
+        <div class="org-layer-sections" id="org-layer-sections"></div>
+        <svg class="org-layer-edges" id="org-layer-edges" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="org-layer-nodes" id="org-layer-nodes"></div>
+        <svg class="org-layer-draft" id="org-layer-draft" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+
+      <div id="org-empty-hint" class="org-empty-hint" hidden>
+        <i class="fa-solid fa-diagram-project"></i>
+        <p>Usa Inicio, Actividad, Decisión o Fin para construir la secuencia del proceso.</p>
+      </div>
+
+      <div id="org-status-pill" class="org-status-pill">
+        <span id="org-status-text">Doble clic en cualquier figura para editar su texto</span>
+      </div>
+
+      <div id="org-minimap" class="org-minimap" aria-label="Minimapa">
+        <div class="org-minimap-header">
+          <span>Minimapa</span>
+          <button type="button" class="btn btn--ghost btn--xs" id="org-minimap-toggle" aria-label="Minimizar">
+            <i class="fa-solid fa-compress"></i>
+          </button>
+        </div>
+        <canvas id="org-minimap-canvas" class="org-minimap-canvas" width="164" height="104"></canvas>
+      </div>
+
+      <div id="org-loading-overlay" class="org-loading-overlay" hidden></div>
+    </div>
+
+    <aside class="org-inspector" id="org-inspector" aria-label="Propiedades">
+      <div class="org-inspector-header">
+        <span id="org-inspector-title">Propiedades</span>
+      </div>
+      <div id="org-inspector-body" class="org-inspector-body"></div>
+    </aside>
+  </div>
+</div>
+
+{{ departamentos_catalogo|json_script:"org-departamentos-data" }}
+{{ empresas_catalogo|json_script:"org-empresas-data" }}

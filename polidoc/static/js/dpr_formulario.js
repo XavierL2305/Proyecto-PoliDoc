@@ -1,0 +1,579 @@
+/* === Formulario interactivo DPR (SGC-FOR-017) e Indicadores escalables === */
+(function (root) {
+  'use strict';
+
+  function readJsonScript(id, fallback) {
+    var el = document.getElementById(id);
+    if (!el) return fallback;
+    try {
+      return JSON.parse(el.textContent);
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function el(tag, attrs, text) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        if (k === 'className') node.className = attrs[k];
+        else if (k === 'value') node.value = attrs[k];
+        else node.setAttribute(k, attrs[k]);
+      });
+    }
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function init() {
+    var form = document.getElementById('dpr-main-form');
+    if (!form) return;
+
+    var initialDatos = readJsonScript('dpr-initial-datos', {});
+    var initialInds = readJsonScript('dpr-initial-indicadores', []);
+    var frequencies = readJsonScript('dpr-frecuencias-data', []);
+    var apiBuscarUrl = form.dataset.apiIndBuscar || '';
+    var apiCrearUrl = form.dataset.apiIndCrear || '';
+    var csrfInput = form.querySelector('[name=csrfmiddlewaretoken]');
+    var csrfToken = csrfInput ? csrfInput.value : '';
+
+    // 1. Código automático por empresa + secuencia
+    var empresaRadios = form.querySelectorAll('input[name="empresa"]');
+    var seqInput = document.getElementById('id_secuencia_dpr');
+    var codigoPreviewEl = document.getElementById('dpr-codigo-preview');
+    var seqUrl = form.dataset.apiSeqUrl || '';
+    var deptoId = form.dataset.deptoId || '';
+    var lockedCodigo = form.dataset.codigoLocked === 'true';
+
+    function selectedEmpresa() {
+      for (var i = 0; i < empresaRadios.length; i++) {
+        if (empresaRadios[i].checked) return empresaRadios[i].value;
+      }
+      return form.dataset.empresaActual || 'PTCA';
+    }
+
+    function updateCodigoPreview() {
+      if (lockedCodigo || !codigoPreviewEl || !seqInput) return;
+      var emp = selectedEmpresa();
+      var raw = String(seqInput.value || '1').replace(/\D/g, '') || '1';
+      var padded = raw.padStart(3, '0');
+      codigoPreviewEl.textContent = emp + '-DPR-' + padded;
+    }
+
+    if (!lockedCodigo && seqUrl && deptoId) {
+      for (var r = 0; r < empresaRadios.length; r++) {
+        empresaRadios[r].addEventListener('change', function () {
+          var emp = selectedEmpresa();
+          fetch(
+            seqUrl + '?departamento_id=' + encodeURIComponent(deptoId) +
+            '&tipo_codigo=DPR&empresa=' + encodeURIComponent(emp)
+          )
+            .then(function (resp) { return resp.ok ? resp.json() : null; })
+            .then(function (data) {
+              if (data && data.secuencia && seqInput) {
+                seqInput.value = data.secuencia;
+                updateCodigoPreview();
+              }
+            })
+            .catch(function () { updateCodigoPreview(); });
+        });
+      }
+      if (seqInput) seqInput.addEventListener('input', updateCodigoPreview);
+      updateCodigoPreview();
+    }
+
+    // 2. Listas de texto simples (Participa, Responsables, Info Documentada externa)
+    function setupStringList(containerId, addBtnId, initialItems, placeholder) {
+      var listEl = document.getElementById(containerId);
+      var addBtn = document.getElementById(addBtnId);
+      if (!listEl) return function () { return []; };
+
+      function addRow(val) {
+        var row = el('div', { className: 'dpr-dyn-row' });
+        var inp = el('input', {
+          type: 'text',
+          className: 'form-input',
+          placeholder: placeholder,
+          value: val || '',
+        });
+        var rm = el('button', { type: 'button', className: 'btn btn--ghost btn--sm', title: 'Quitar' });
+        rm.appendChild(el('i', { className: 'fa-solid fa-trash-can' }));
+        rm.addEventListener('click', function () {
+          listEl.removeChild(row);
+        });
+        row.appendChild(inp);
+        row.appendChild(rm);
+        listEl.appendChild(row);
+      }
+
+      var seed = Array.isArray(initialItems) && initialItems.length ? initialItems : [''];
+      seed.forEach(addRow);
+      if (addBtn) {
+        addBtn.addEventListener('click', function () { addRow(''); });
+      }
+      return function collect() {
+        var out = [];
+        var inputs = listEl.querySelectorAll('input');
+        for (var i = 0; i < inputs.length; i++) {
+          var v = inputs[i].value.trim();
+          if (v) out.push(v);
+        }
+        return out;
+      };
+    }
+
+    var collectParticipa = setupStringList(
+      'dpr-participa-list', 'dpr-add-participa',
+      initialDatos.participa, 'Ej. Gerencia General (GG)'
+    );
+    var collectResponsables = setupStringList(
+      'dpr-responsables-list', 'dpr-add-responsable',
+      initialDatos.responsables_proceso, 'Ej. Coordinador de Fuente de Soda'
+    );
+    var collectInfoExtra = setupStringList(
+      'dpr-info-extra-list', 'dpr-add-info-extra',
+      initialDatos.informacion_documentada_extra, 'Ej. LOTTT / LOPCYMAT / Normativa externa'
+    );
+
+    // 3. Pares SIPOC (Fuentes de la entrada + Entradas del proceso)
+    var sipocListEl = document.getElementById('dpr-sipoc-list');
+    var addSipocBtn = document.getElementById('dpr-add-sipoc');
+
+    function addSipocRow(fuente, entrada) {
+      if (!sipocListEl) return;
+      var row = el('div', { className: 'dpr-sipoc-row' });
+      var inpF = el('input', {
+        type: 'text', className: 'form-input', placeholder: 'Fuente de la entrada',
+        value: fuente || '',
+      });
+      var inpE = el('input', {
+        type: 'text', className: 'form-input', placeholder: 'Entrada del proceso',
+        value: entrada || '',
+      });
+      var rm = el('button', { type: 'button', className: 'btn btn--ghost btn--sm', title: 'Quitar' });
+      rm.appendChild(el('i', { className: 'fa-solid fa-trash-can' }));
+      rm.addEventListener('click', function () {
+        sipocListEl.removeChild(row);
+      });
+      row.appendChild(inpF);
+      row.appendChild(inpE);
+      row.appendChild(rm);
+      sipocListEl.appendChild(row);
+    }
+
+    var sipocSeed = Array.isArray(initialDatos.entradas_sipoc) && initialDatos.entradas_sipoc.length
+      ? initialDatos.entradas_sipoc
+      : [{ fuente: '', entrada: '' }];
+    sipocSeed.forEach(function (it) {
+      addSipocRow(it && it.fuente, it && it.entrada);
+    });
+    if (addSipocBtn) {
+      addSipocBtn.addEventListener('click', function () { addSipocRow('', ''); });
+    }
+
+    function collectSipoc() {
+      if (!sipocListEl) return [];
+      var out = [];
+      var rows = sipocListEl.querySelectorAll('.dpr-sipoc-row');
+      for (var i = 0; i < rows.length; i++) {
+        var inps = rows[i].querySelectorAll('input');
+        var f = inps[0] ? inps[0].value.trim() : '';
+        var e = inps[1] ? inps[1].value.trim() : '';
+        if (f || e) out.push({ fuente: f, entrada: e });
+      }
+      return out;
+    }
+
+    // 4. Bloque de Indicadores de Gestión (Catálogo reutilizable + creación inline)
+    var selectedInds = Array.isArray(initialInds) ? initialInds.slice() : [];
+    var indTableBody = document.getElementById('dpr-indicadores-tbody');
+    var indEmptyEl = document.getElementById('dpr-indicadores-empty');
+    var searchInp = document.getElementById('dpr-ind-search');
+    var resultsBox = document.getElementById('dpr-ind-results');
+    var searchTimer = null;
+
+    function isAlreadyAdded(indId) {
+      return selectedInds.some(function (x) { return Number(x.indicador_id) === Number(indId); });
+    }
+
+    function renderSelectedIndicators() {
+      if (!indTableBody) return;
+      indTableBody.innerHTML = '';
+      if (indEmptyEl) indEmptyEl.hidden = selectedInds.length > 0;
+
+      selectedInds.forEach(function (item, idx) {
+        var tr = el('tr');
+
+        var tdName = el('td');
+        tdName.appendChild(el('strong', null, item.nombre));
+        tdName.appendChild(el('div', { className: 'dpr-ind-obj' }, item.objetivo || ''));
+
+        var tdForm = el('td');
+        tdForm.appendChild(el('span', { className: 'dpr-formula-chip' }, item.formula_legible || ''));
+        if (item.meta_display) {
+          tdForm.appendChild(el('div', { className: 'dpr-ind-meta' }, 'Meta base: ' + item.meta_display));
+        }
+
+        var tdFreq = el('td');
+        var selFreq = el('select', { className: 'form-input form-select', style: 'min-width:120px;' });
+        var optDefault = el('option', { value: '' }, 'Por defecto (' + (item.frecuencia_display || item.frecuencia || 'Mensual') + ')');
+        selFreq.appendChild(optDefault);
+        frequencies.forEach(function (pair) {
+          var opt = el('option', { value: pair[0] }, pair[1]);
+          if (item.frecuencia_override === pair[0]) opt.selected = true;
+          selFreq.appendChild(opt);
+        });
+        selFreq.addEventListener('change', function () {
+          item.frecuencia_override = selFreq.value;
+        });
+        tdFreq.appendChild(selFreq);
+
+        var tdResp = el('td');
+        var inpResp = el('input', {
+          type: 'text',
+          className: 'form-input',
+          placeholder: item.responsable_cargo || 'Responsable específico',
+          value: item.responsable_override || '',
+        });
+        inpResp.addEventListener('input', function () {
+          item.responsable_override = inpResp.value;
+        });
+        tdResp.appendChild(inpResp);
+
+        var tdAct = el('td', { style: 'text-align:right; white-space:nowrap;' });
+        var btnRm = el('button', { type: 'button', className: 'btn btn--danger btn--sm', title: 'Desvincular de este DPR' });
+        btnRm.appendChild(el('i', { className: 'fa-solid fa-xmark' }));
+        btnRm.addEventListener('click', function () {
+          selectedInds.splice(idx, 1);
+          renderSelectedIndicators();
+        });
+        tdAct.appendChild(btnRm);
+
+        tr.appendChild(tdName);
+        tr.appendChild(tdForm);
+        tr.appendChild(tdFreq);
+        tr.appendChild(tdResp);
+        tr.appendChild(tdAct);
+        indTableBody.appendChild(tr);
+      });
+    }
+
+    function addIndicatorFromCatalog(ind) {
+      if (!ind || isAlreadyAdded(ind.id)) return;
+      selectedInds.push({
+        indicador_id: ind.id,
+        nombre: ind.nombre,
+        objetivo: ind.objetivo,
+        formula_legible: ind.formula_legible,
+        meta_display: ind.meta_display || '',
+        frecuencia: ind.frecuencia || 'mensual',
+        frecuencia_display: ind.frecuencia_display || 'Mensual',
+        responsable_cargo: ind.responsable_cargo || '',
+        frecuencia_override: '',
+        responsable_override: '',
+        meta_valor_override: '',
+      });
+      renderSelectedIndicators();
+    }
+
+    function renderSearchResults(items) {
+      if (!resultsBox) return;
+      resultsBox.innerHTML = '';
+      if (!items || !items.length) {
+        resultsBox.appendChild(
+          el('div', { className: 'dpr-search-empty' }, 'No hay indicadores coincidentes. Usa "+ Crear nuevo indicador".')
+        );
+        resultsBox.hidden = false;
+        return;
+      }
+      items.forEach(function (ind) {
+        var row = el('button', { type: 'button', className: 'dpr-search-item' });
+        var main = el('div', { className: 'dpr-search-main' });
+        main.appendChild(el('strong', null, ind.nombre));
+        var subParts = [ind.formula_legible || ''];
+        if (ind.responsable_cargo) subParts.push(ind.responsable_cargo);
+        if (Array.isArray(ind.dprs_codigos) && ind.dprs_codigos.length) {
+          subParts.push('DPR: ' + ind.dprs_codigos.join(', '));
+        }
+        main.appendChild(el('small', null, subParts.filter(Boolean).join(' · ')));
+        row.appendChild(main);
+
+        var badgeText = isAlreadyAdded(ind.id)
+          ? 'Vinculado'
+          : (ind.usos_count ? ('Usado en ' + ind.usos_count + ' DPR') : 'Agregar');
+        var badge = el('span', { className: 'badge ' + (isAlreadyAdded(ind.id) ? 'badge--secondary' : 'badge--primary') }, badgeText);
+        row.appendChild(badge);
+
+        if (!isAlreadyAdded(ind.id)) {
+          row.addEventListener('click', function () {
+            addIndicatorFromCatalog(ind);
+            resultsBox.hidden = true;
+            if (searchInp) searchInp.value = '';
+          });
+        }
+        resultsBox.appendChild(row);
+      });
+      resultsBox.hidden = false;
+    }
+
+    function fetchIndicators(query) {
+      if (!apiBuscarUrl) return;
+      var url = apiBuscarUrl + '?q=' + encodeURIComponent(query || '');
+      fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (data && Array.isArray(data.indicadores)) {
+            renderSearchResults(data.indicadores);
+          }
+        })
+        .catch(function () {});
+    }
+
+    if (searchInp) {
+      searchInp.addEventListener('focus', function () {
+        fetchIndicators(searchInp.value.trim());
+      });
+      searchInp.addEventListener('input', function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(function () {
+          fetchIndicators(searchInp.value.trim());
+        }, 200);
+      });
+      document.addEventListener('click', function (ev) {
+        if (resultsBox && !resultsBox.contains(ev.target) && ev.target !== searchInp) {
+          resultsBox.hidden = true;
+        }
+      });
+    }
+
+    renderSelectedIndicators();
+
+    // 5. Modal "Crear indicador nuevo" (POST inline al catálogo)
+    var modal = document.getElementById('dpr-ind-modal');
+    var openModalBtn = document.getElementById('dpr-btn-open-ind-modal');
+    var closeModalBtn = document.getElementById('dpr-ind-modal-close');
+    var cancelModalBtn = document.getElementById('dpr-ind-modal-cancel');
+    var saveModalBtn = document.getElementById('dpr-ind-modal-save');
+    var errBox = document.getElementById('dpr-ind-modal-error');
+    var previewBox = document.getElementById('dpr-ind-modal-preview');
+
+    function updateModalPreview() {
+      if (!previewBox) return;
+      var tipo = (document.getElementById('m_ind_tipo') || {}).value || 'porcentaje';
+      var num = ((document.getElementById('m_ind_num') || {}).value || '').trim();
+      var den = ((document.getElementById('m_ind_den') || {}).value || '').trim();
+      var libre = ((document.getElementById('m_ind_libre') || {}).value || '').trim();
+      if (tipo === 'porcentaje') {
+        previewBox.textContent = '(' + (num || 'Numerador A') + ' / ' + (den || 'Denominador B') + ') × 100';
+      } else if (tipo === 'ratio') {
+        previewBox.textContent = (num || 'Numerador A') + ' / ' + (den || 'Denominador B');
+      } else {
+        previewBox.textContent = libre || num || 'Valor directo / fórmula libre';
+      }
+    }
+
+    ['m_ind_tipo', 'm_ind_num', 'm_ind_den', 'm_ind_libre'].forEach(function (id) {
+      var node = document.getElementById(id);
+      if (node) {
+        node.addEventListener('input', updateModalPreview);
+        node.addEventListener('change', updateModalPreview);
+      }
+    });
+
+    function openIndModal() {
+      if (!modal) return;
+      if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+      updateModalPreview();
+      modal.hidden = false;
+    }
+
+    function closeIndModal() {
+      if (modal) modal.hidden = true;
+    }
+
+    if (openModalBtn) openModalBtn.addEventListener('click', openIndModal);
+    if (closeModalBtn) closeModalBtn.addEventListener('click', closeIndModal);
+    if (cancelModalBtn) cancelModalBtn.addEventListener('click', closeIndModal);
+
+    if (saveModalBtn && apiCrearUrl) {
+      saveModalBtn.addEventListener('click', function () {
+        var payload = {
+          nombre: (document.getElementById('m_ind_nombre') || {}).value || '',
+          objetivo: (document.getElementById('m_ind_objetivo') || {}).value || '',
+          tipo_calculo: (document.getElementById('m_ind_tipo') || {}).value || 'porcentaje',
+          etiqueta_numerador: (document.getElementById('m_ind_num') || {}).value || '',
+          etiqueta_denominador: (document.getElementById('m_ind_den') || {}).value || '',
+          formula_texto: (document.getElementById('m_ind_libre') || {}).value || '',
+          unidad: (document.getElementById('m_ind_unidad') || {}).value || '%',
+          meta_operador: (document.getElementById('m_ind_meta_op') || {}).value || 'none',
+          meta_valor: (document.getElementById('m_ind_meta_val') || {}).value || '',
+          frecuencia: (document.getElementById('m_ind_freq') || {}).value || 'mensual',
+          responsable_cargo: (document.getElementById('m_ind_resp') || {}).value || '',
+        };
+
+        saveModalBtn.disabled = true;
+        fetch(apiCrearUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken,
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify(payload),
+        })
+          .then(function (r) {
+            return r.json().then(function (d) { return { ok: r.ok, data: d }; });
+          })
+          .then(function (res) {
+            saveModalBtn.disabled = false;
+            if (!res.ok || !res.data.indicador) {
+              if (errBox) {
+                errBox.textContent = (res.data && res.data.error) || 'No se pudo crear el indicador.';
+                errBox.hidden = false;
+              }
+              return;
+            }
+            addIndicatorFromCatalog(res.data.indicador);
+            ['m_ind_nombre', 'm_ind_objetivo', 'm_ind_num', 'm_ind_den', 'm_ind_libre', 'm_ind_meta_val', 'm_ind_resp']
+              .forEach(function (fid) {
+                var fn = document.getElementById(fid);
+                if (fn) fn.value = '';
+              });
+            closeIndModal();
+          })
+          .catch(function () {
+            saveModalBtn.disabled = false;
+            if (errBox) {
+              errBox.textContent = 'Error de conexión al guardar el indicador.';
+              errBox.hidden = false;
+            }
+          });
+      });
+    }
+
+    // 6. Serializar payload completo antes de enviar al backend
+    form.addEventListener('submit', function () {
+      var ws = document.getElementById('org-workspace');
+      if (ws && typeof ws.__syncFlowchartInput === 'function') {
+        ws.__syncFlowchartInput();
+      }
+      var flujoRaw = {};
+      var flujoInput = document.getElementById('id_flujograma_json');
+      try {
+        flujoRaw = JSON.parse((flujoInput && flujoInput.value) || '{}');
+      } catch (e) {
+        flujoRaw = {};
+      }
+
+      var payload = {
+        schema_version: 1,
+        tipo_proceso: (document.getElementById('id_tipo_proceso') || {}).value || 'no_contratado',
+        dueno_proceso: (document.getElementById('id_dueno_proceso') || {}).value || '',
+        participa: collectParticipa(),
+        cliente: (document.getElementById('id_cliente') || {}).value || '',
+        objetivo_general: (document.getElementById('id_objetivo_general') || {}).value || '',
+        alcance: (document.getElementById('id_alcance') || {}).value || '',
+        entradas_sipoc: collectSipoc(),
+        flujograma: flujoRaw,
+        responsables_proceso: collectResponsables(),
+        salidas_proceso: (document.getElementById('id_salidas_proceso') || {}).value || '',
+        receptores_proceso: (document.getElementById('id_receptores_proceso') || {}).value || '',
+        recursos: (document.getElementById('id_recursos') || {}).value || '',
+        informacion_documentada_extra: collectInfoExtra(),
+        interaccion_procesos: (document.getElementById('id_interaccion_procesos') || {}).value || 'Todos los procesos interactúan',
+        indicadores_vinc: selectedInds.map(function (it, i) {
+          return {
+            indicador_id: it.indicador_id,
+            orden: i,
+            frecuencia_override: it.frecuencia_override || '',
+            responsable_override: it.responsable_override || '',
+            meta_valor_override: it.meta_valor_override || null,
+          };
+        }),
+        firmas: initialDatos.firmas || {},
+      };
+
+      var outInput = document.getElementById('id_datos_dpr_json');
+      if (outInput) outInput.value = JSON.stringify(payload);
+    });
+
+    // 7. Selector con tags para Departamentos afectados + "Todos los departamentos"
+    var chkAfectaTodos = document.getElementById('id_afecta_todos');
+    var deptoSelect = document.getElementById('dpr-depto-select');
+    var deptoTags = document.getElementById('dpr-depto-tags');
+    var deptoHidden = document.getElementById('dpr-depto-hidden');
+    var initialDeptosIds = readJsonScript('dpr-initial-deptos-afectados', []);
+    var selectedDeptos = {};
+
+    function renderDeptos() {
+      if (!deptoTags || !deptoHidden) return;
+      deptoTags.innerHTML = '';
+      deptoHidden.innerHTML = '';
+      Object.keys(selectedDeptos).forEach(function (id) {
+        var tag = el('span', { className: 'depto-tag' }, selectedDeptos[id]);
+        var btnRm = el('button', {
+          type: 'button',
+          className: 'depto-tag-remove',
+          title: 'Quitar',
+          'aria-label': 'Quitar departamento',
+        });
+        btnRm.appendChild(el('i', { className: 'fa-solid fa-xmark' }));
+        btnRm.addEventListener('click', function () {
+          delete selectedDeptos[id];
+          renderDeptos();
+        });
+        tag.appendChild(btnRm);
+        deptoTags.appendChild(tag);
+        deptoHidden.appendChild(el('input', {
+          type: 'hidden',
+          name: 'departamentos_afectados',
+          value: id,
+        }));
+      });
+    }
+
+    if (deptoSelect) {
+      if (Array.isArray(initialDeptosIds)) {
+        initialDeptosIds.forEach(function (rawId) {
+          var idStr = String(rawId || '');
+          if (!idStr) return;
+          for (var i = 0; i < deptoSelect.options.length; i++) {
+            var opt = deptoSelect.options[i];
+            if (opt.value === idStr) {
+              selectedDeptos[idStr] = opt.dataset.nombre || opt.textContent;
+              break;
+            }
+          }
+        });
+      }
+      deptoSelect.addEventListener('change', function () {
+        var val = deptoSelect.value;
+        if (!val) return;
+        if (!selectedDeptos[val]) {
+          var opt = deptoSelect.options[deptoSelect.selectedIndex];
+          selectedDeptos[val] = (opt && (opt.dataset.nombre || opt.textContent)) || val;
+          renderDeptos();
+        }
+        deptoSelect.value = '';
+      });
+      renderDeptos();
+    }
+
+    if (chkAfectaTodos && deptoSelect) {
+      var syncAfectaTodos = function () {
+        if (chkAfectaTodos.checked) {
+          selectedDeptos = {};
+          renderDeptos();
+          deptoSelect.value = '';
+          deptoSelect.disabled = true;
+        } else {
+          deptoSelect.disabled = false;
+        }
+      };
+      chkAfectaTodos.addEventListener('change', syncAfectaTodos);
+      if (chkAfectaTodos.checked) syncAfectaTodos();
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})(window);

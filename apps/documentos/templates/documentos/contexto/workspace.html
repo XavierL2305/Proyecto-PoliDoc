@@ -1,0 +1,260 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Contexto {{ analisis.anio }} · {{ analisis.departamento.codigo }} - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ctx-ws-top { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem; margin-bottom:1rem; }
+  .ctx-ws-top h1 { font-size:1.35rem; font-weight:700; margin:0; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+  .ctx-ws-sub { font-size:.85rem; color:var(--color-muted); margin:.3rem 0 0; }
+  .ctx-ws-actions { display:flex; gap:.45rem; flex-wrap:wrap; align-items:center; }
+
+  .ctx-tabs { display:flex; gap:.4rem; flex-wrap:wrap; border-bottom:2px solid var(--color-border); padding-bottom:.5rem; margin-bottom:1.15rem; }
+  .ctx-tab { display:inline-flex; align-items:center; gap:.45rem; padding:.5rem .85rem; border-radius:var(--radius); border:1px solid transparent; background:transparent; color:var(--color-muted); font-weight:600; font-size:.86rem; cursor:pointer; transition:all .15s ease; }
+  .ctx-tab:hover { background:var(--color-surface); color:var(--color-text); }
+  .ctx-tab.is-active { background:var(--color-primary); color:#fff; border-color:var(--color-primary); }
+  .ctx-tab__count { font-size:.72rem; padding:.08rem .42rem; border-radius:999px; background:rgba(148,163,184,.2); }
+  .ctx-tab.is-active .ctx-tab__count { background:rgba(255,255,255,.22); color:#fff; }
+
+  .ctx-panel[hidden], [hidden] { display:none !important; }
+
+  .ctx-dim-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:1rem; margin-bottom:1rem; }
+  .ctx-dim-head { display:flex; justify-content:space-between; align-items:center; gap:.75rem; flex-wrap:wrap; margin-bottom:.65rem; }
+  .ctx-dim-head h3 { margin:0; font-size:1rem; font-weight:700; }
+  .ctx-guide { background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); padding:.65rem .85rem; margin-bottom:.75rem; font-size:.8rem; color:var(--color-muted); }
+  .ctx-guide ul { margin:.35rem 0 0 1.1rem; padding:0; }
+
+  .ctx-factor-row { display:grid; grid-template-columns:155px 80px 1fr auto; gap:.55rem; align-items:start; padding:.55rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg); margin-bottom:.5rem; }
+  @media (max-width: 780px) { .ctx-factor-row { grid-template-columns:1fr; } }
+
+  .ctx-code-badge { display:inline-flex; align-items:center; justify-content:center; min-width:54px; padding:.38rem .5rem; border-radius:var(--radius); font-size:.8rem; font-weight:700; text-align:center; background:var(--color-surface); border:1px solid var(--color-border); }
+  .ctx-code--F { background:#dcfce7; color:#166534; border-color:#86efac; }
+  .ctx-code--D { background:#fef3c7; color:#92400e; border-color:#fcd34d; }
+  .ctx-code--O { background:#dbeafe; color:#1e40af; border-color:#93c5fd; }
+  .ctx-code--A { background:#fee2e2; color:#991b1b; border-color:#fca5a5; }
+
+  .ctx-foda-grid { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  @media (max-width: 900px) { .ctx-foda-grid { grid-template-columns:1fr; } }
+  .ctx-foda-box { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); overflow:hidden; }
+  .ctx-foda-box__hd { padding:.65rem 1rem; font-weight:700; font-size:.9rem; display:flex; justify-content:space-between; align-items:center; }
+  .ctx-foda-box__bd { padding:.75rem 1rem; }
+  .ctx-foda-item { display:flex; gap:.6rem; align-items:flex-start; padding:.5rem 0; border-bottom:1px solid var(--color-border); font-size:.86rem; }
+  .ctx-foda-item:last-child { border-bottom:none; }
+
+  .ctx-risk-table { width:100%; table-layout:fixed; min-width:1120px; }
+  .ctx-risk-table td { white-space:normal; overflow-wrap:anywhere; vertical-align:top; padding:.6rem .5rem; }
+  .ctx-risk-table th { white-space:normal; font-size:.78rem; padding:.6rem .5rem; }
+
+  .ctx-sev { display:inline-block; padding:.22rem .55rem; border-radius:999px; font-size:.76rem; font-weight:700; }
+  .ctx-sev--EXTREMO { background:#fee2e2; color:#991b1b; }
+  .ctx-sev--ALTO { background:#ffedd5; color:#9a3412; }
+  .ctx-sev--MODERADO { background:#fef9c3; color:#854d0e; }
+  .ctx-sev--BAJO { background:#dcfce7; color:#166534; }
+
+  .ctx-plan-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:1rem; margin-bottom:1rem; }
+  .ctx-plan-head { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:.85rem; padding-bottom:.65rem; border-bottom:1px solid var(--color-border); }
+  .ctx-plan-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:.75rem; margin-bottom:.85rem; }
+  .ctx-recursos { display:flex; flex-wrap:wrap; gap:.75rem; align-items:center; padding:.45rem 0; }
+  .ctx-accion-row { display:grid; grid-template-columns:1fr 155px 100px auto; gap:.5rem; align-items:center; margin-bottom:.45rem; }
+  @media (max-width: 720px) { .ctx-accion-row { grid-template-columns:1fr; } }
+
+  .ctx-matrix-ref { width:100%; border-collapse:collapse; font-size:.78rem; margin-top:.5rem; }
+  .ctx-matrix-ref th, .ctx-matrix-ref td { border:1px solid var(--color-border); padding:.35rem .5rem; text-align:center; }
+
+  .ctx-save-bar { display:flex; justify-content:space-between; align-items:center; gap:.75rem; flex-wrap:wrap; margin-bottom:1rem; padding:.65rem 1rem; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); }
+  .ctx-status-msg { font-size:.84rem; font-weight:600; color:var(--color-muted); }
+  .ctx-obs-box { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:.7rem 1rem; margin-bottom:1rem; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="ctx-ws-top">
+  <div>
+    <h1>
+      <i class="fa-solid fa-compass" style="color:var(--color-primary);"></i>
+      Contexto {{ analisis.anio }} — {{ analisis.departamento.codigo }} ({{ analisis.departamento.nombre }})
+      {% if analisis.estado == 'aprobado' %}
+      <span class="badge badge--success">Aprobado</span>
+      {% elif analisis.estado == 'en_revision' %}
+      <span class="badge badge--warning">En Revisión</span>
+      {% else %}
+      <span class="badge badge--info">Borrador</span>
+      {% endif %}
+    </h1>
+    <p class="ctx-ws-sub">
+      <span id="ctx-codes-summary">
+        Códigos: <strong>{{ analisis.codigo_contexto|default:"FOR-022" }}</strong> ·
+        <strong>{{ analisis.codigo_riesgos|default:"FOR-023" }}</strong> ·
+        <strong>{{ analisis.codigo_ptr|default:"FOR-024" }}</strong> ·
+        <strong>{{ analisis.codigo_pao|default:"FOR-025" }}</strong>
+      </span>
+      {% if analisis.estado == 'aprobado' and analisis.aprobado_por %}
+      · Aprobado por {{ analisis.aprobado_por.get_full_name|default:analisis.aprobado_por.username }}
+      {% endif %}
+    </p>
+  </div>
+  <div class="ctx-ws-actions">
+    <a href="{% url 'documentos:contexto_lista' %}?anio={{ analisis.anio }}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-arrow-left"></i> Tablero {{ analisis.anio }}
+    </a>
+    <a href="{% url 'documentos:contexto_descargar' analisis_uuid=analisis.uuid formato='xlsx' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-file-excel"></i> XLSX
+    </a>
+    <a href="{% url 'documentos:contexto_descargar' analisis_uuid=analisis.uuid formato='pdf' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-file-pdf"></i> PDF
+    </a>
+    {% if puede_editar and analisis.estado == 'borrador' %}
+    <form method="post" action="{% url 'documentos:contexto_cambiar_estado' analisis_uuid=analisis.uuid %}" style="display:inline;" class="js-estado-form" data-confirm="¿Enviar el análisis anual {{ analisis.anio }} a revisión del SGC?">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="enviar">
+      <button type="submit" class="btn btn--primary btn--sm">
+        <i class="fa-solid fa-paper-plane"></i> Enviar a Revisión
+      </button>
+    </form>
+    {% endif %}
+    {% if es_admin and analisis.estado != 'aprobado' %}
+    <form method="post" action="{% url 'documentos:contexto_cambiar_estado' analisis_uuid=analisis.uuid %}" style="display:inline;" class="js-estado-form" data-confirm="¿Aprobar oficialmente el Contexto Anual {{ analisis.anio }}? Quedará bloqueado para edición.">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="aprobar">
+      <input type="hidden" name="observaciones" value="" class="js-obs-hidden">
+      <button type="submit" class="btn btn--primary btn--sm" style="background:#16a34a; border-color:#16a34a;">
+        <i class="fa-solid fa-circle-check"></i> Aprobar {{ analisis.anio }}
+      </button>
+    </form>
+    {% endif %}
+    {% if es_admin and analisis.estado != 'borrador' %}
+    <form method="post" action="{% url 'documentos:contexto_cambiar_estado' analisis_uuid=analisis.uuid %}" style="display:inline;" class="js-estado-form" data-confirm="¿Devolver el análisis a borrador para realizar correcciones?">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="devolver">
+      <input type="hidden" name="observaciones" value="" class="js-obs-hidden">
+      <button type="submit" class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-rotate-left"></i> Devolver a Borrador
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if es_admin %}
+<div class="ctx-obs-box">
+  <label class="form-label" for="id-obs-revision" style="margin:0; white-space:nowrap;">
+    <i class="fa-solid fa-comment-dots"></i> Observaciones de revisión / aprobación:
+  </label>
+  <input id="id-obs-revision" type="text" class="form-input" style="flex:1 1 280px;" placeholder="Opcional al aprobar o devolver a borrador..." value="{{ analisis.observaciones_revision }}">
+</div>
+{% endif %}
+
+{% if not puede_editar %}
+<div class="alert alert--warning" style="margin-bottom:1rem;">
+  <span class="alert-icon"><i class="fa-solid fa-lock"></i></span>
+  <div class="alert-content">
+    Este análisis está en estado <strong>{{ analisis.get_estado_display }}</strong> (solo lectura). {% if es_admin %}Si necesitas modificarlo, utiliza "Devolver a Borrador".{% else %}Si necesitas cambios, solicita a un administrador devolverlo a borrador.{% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if analisis.observaciones_revision %}
+<div class="alert alert--info" style="margin-bottom:1rem;">
+  <span class="alert-icon"><i class="fa-solid fa-comment-dots"></i></span>
+  <div class="alert-content"><strong>Observaciones de revisión:</strong> {{ analisis.observaciones_revision }}</div>
+</div>
+{% endif %}
+
+<div class="ctx-save-bar">
+  <span class="ctx-status-msg" id="ctx-status-msg">
+    {% if puede_editar %}Listo para editar. Los cambios se sincronizan automáticamente hacia FODA, Riesgos y PTR/PAO al guardar.{% else %}Modo solo lectura.{% endif %}
+  </span>
+  <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-toggle-meta">
+      <i class="fa-solid fa-sliders"></i> Códigos y Metadatos
+    </button>
+    {% if puede_editar %}
+    <button type="button" class="btn btn--primary btn--sm" id="btn-guardar-activo">
+      <i class="fa-solid fa-floppy-disk"></i> Guardar cambios
+    </button>
+    {% endif %}
+  </div>
+</div>
+
+<div id="ctx-meta-panel" class="ctx-dim-card" hidden>
+  <div class="ctx-dim-head">
+    <h3><i class="fa-solid fa-sliders"></i> Códigos documentales y vigencia</h3>
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-cerrar-meta">Cerrar</button>
+  </div>
+  <div class="ctx-plan-grid">
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-cod-ctx">Código Contexto / FODA</label>
+      <input id="meta-cod-ctx" type="text" class="form-input" value="{{ analisis.codigo_contexto }}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-cod-rie">Código Análisis Riesgos</label>
+      <input id="meta-cod-rie" type="text" class="form-input" value="{{ analisis.codigo_riesgos }}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-cod-ptr">Código PTR</label>
+      <input id="meta-cod-ptr" type="text" class="form-input" value="{{ analisis.codigo_ptr }}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-cod-pao">Código PAO</label>
+      <input id="meta-cod-pao" type="text" class="form-input" value="{{ analisis.codigo_pao }}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-version">Versión</label>
+      <input id="meta-version" type="number" min="1" max="32767" class="form-input" value="{{ analisis.version }}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-edicion">Edición</label>
+      <input id="meta-edicion" type="number" min="1" max="32767" class="form-input" value="{{ analisis.edicion }}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+    <div class="form-group" style="margin:0;">
+      <label class="form-label" for="meta-vigencia">Fecha de vigencia</label>
+      <input id="meta-vigencia" type="date" class="form-input" value="{% if analisis.fecha_vigencia %}{{ analisis.fecha_vigencia|date:'Y-m-d' }}{% endif %}" {% if not puede_editar %}disabled{% endif %}>
+    </div>
+  </div>
+  <div class="form-group" style="margin-top:.75rem;">
+    <label class="form-label" for="meta-notas">Notas / Definición del contexto del área</label>
+    <textarea id="meta-notas" rows="2" class="form-input" {% if not puede_editar %}disabled{% endif %}>{{ analisis.notas_contexto }}</textarea>
+  </div>
+  {% if puede_editar %}
+  <div style="text-align:right; margin-top:.65rem;">
+    <button type="button" class="btn btn--primary btn--sm" id="btn-guardar-meta">Guardar metadatos</button>
+  </div>
+  {% endif %}
+</div>
+
+<div class="ctx-tabs" role="tablist">
+  <button type="button" id="ctx-tab-porter" class="ctx-tab is-active" data-tab="porter" role="tab" aria-selected="true" aria-controls="tab-porter">
+    1. 5 Fuerzas de Porter <span class="ctx-tab__count" id="cnt-porter">0</span>
+  </button>
+  <button type="button" id="ctx-tab-pestel" class="ctx-tab" data-tab="pestel" role="tab" aria-selected="false" aria-controls="tab-pestel">
+    2. PESTEL <span class="ctx-tab__count" id="cnt-pestel">0</span>
+  </button>
+  <button type="button" id="ctx-tab-foda" class="ctx-tab" data-tab="foda" role="tab" aria-selected="false" aria-controls="tab-foda">
+    3. Matriz FODA <span class="ctx-tab__count" id="cnt-foda">0</span>
+  </button>
+  <button type="button" id="ctx-tab-riesgos" class="ctx-tab" data-tab="riesgos" role="tab" aria-selected="false" aria-controls="tab-riesgos">
+    4. Análisis de Riesgos <span class="ctx-tab__count" id="cnt-riesgos">0</span>
+  </button>
+  <button type="button" id="ctx-tab-planes" class="ctx-tab" data-tab="planes" role="tab" aria-selected="false" aria-controls="tab-planes">
+    5. Planes PTR y PAO <span class="ctx-tab__count" id="cnt-planes">0</span>
+  </button>
+</div>
+
+<div id="tab-porter" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-porter"></div>
+<div id="tab-pestel" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-pestel" hidden></div>
+<div id="tab-foda" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-foda" hidden></div>
+<div id="tab-riesgos" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-riesgos" hidden></div>
+<div id="tab-planes" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-planes" hidden></div>
+
+{{ datos_iniciales|json_script:"ctx-initial-data" }}
+{{ catalogos|json_script:"ctx-catalogos-data" }}
+{{ urls_api|json_script:"ctx-urls-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  window.CTX_PUEDE_EDITAR = {{ puede_editar|yesno:"true,false" }};
+</script>
+<script src="{% static 'js/contexto_workspace.js' %}"></script>
+{% endblock %}

@@ -320,6 +320,44 @@ class GeneracionTest(BaseFor006Test):
         self.assertEqual(ws['C37'].value, 'TI-PRG-024')
         self.assertEqual(ws.print_title_rows, '$1:$12')
 
+    def test_generar_xlsx_wrap_alturas_y_ancho_horizontal(self):
+        import openpyxl
+
+        registro = self._registro_con([
+            self._fila(
+                _clave='L-1',
+                codigo='FS-DPR-005',
+                titulo='Provisión de Infraestructura y Mantenimiento de Equipos Críticos de Cocina y Refrigeración',
+                uso='Interno/No Confidencial',
+                permanencia_activo='Hasta que cambie de versión o edición',
+                responsable='Gerente de Mantenimiento de Infraestructura y Resguardo (GMI)',
+                empresa='Policlínica Táchira Hospitalización',
+            ),
+            self._fila(_clave='C-1', codigo='FS-DPR-001', titulo='Corto', responsable='ADM', empresa='PTCA'),
+        ])
+        xlsx_bytes = svc.generar_xlsx(registro)
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
+        ws = wb['SGC-FOR-006']
+
+        for coord in ('D13', 'E13', 'I13', 'M13', 'N13'):
+            self.assertTrue(ws[coord].alignment.wrap_text)
+
+        self.assertGreater(ws.row_dimensions[13].height, 30.0)
+        self.assertGreater(ws.row_dimensions[13].height, ws.row_dimensions[14].height)
+        self.assertEqual(ws.page_setup.orientation, 'landscape')
+        self.assertIn('$A$1:$N$34', str(ws.print_area))
+        self.assertLessEqual(ws.page_margins.left, 0.3)
+        self.assertLessEqual(ws.page_margins.right, 0.3)
+        self.assertGreater(ws.column_dimensions['D'].width, ws.column_dimensions['C'].width)
+        self.assertGreater(ws.column_dimensions['C'].width, ws.column_dimensions['A'].width)
+
+        wb_pdf = openpyxl.load_workbook(io.BytesIO(svc._preparar_para_pdf(xlsx_bytes)))
+        ws_pdf = wb_pdf['SGC-FOR-006']
+        self.assertEqual(ws_pdf.page_setup.orientation, 'landscape')
+        self.assertTrue(ws_pdf.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual(ws_pdf.page_setup.fitToWidth, 1)
+        self.assertEqual(ws_pdf.page_setup.fitToHeight, 0)
+
     def test_generar_y_guardar(self):
         from unittest.mock import patch
 

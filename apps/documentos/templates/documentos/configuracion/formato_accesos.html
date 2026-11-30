@@ -1,0 +1,158 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Accesos de {{ formato.codigo }} - Configuración{% endblock %}
+
+{% block extra_css %}
+<style>
+  .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 1.5rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .page-header h1 { font-size: 1.4rem; font-weight: 700; color: var(--color-text); margin: 0; }
+  .accesos-grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 360px) 1fr;
+    gap: 1.5rem;
+    align-items: flex-start;
+  }
+  .form-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+  }
+  .form-card-header { padding: 1rem 1.25rem; border-bottom: 1px solid var(--color-border); }
+  .form-card-header h3 { font-size: 0.95rem; font-weight: 600; margin: 0; color: var(--color-text); }
+  .form-card-body { padding: 1.25rem; }
+  .form-group { margin-bottom: 1rem; }
+  .form-label { display: block; font-size: 0.8125rem; font-weight: 500; margin-bottom: 0.375rem; color: var(--color-text); }
+  @media (max-width: 900px) { .accesos-grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="page-header">
+  <div>
+    <h1>Accesos nominales: {{ formato.codigo }}</h1>
+    <p style="font-size:0.875rem;color:var(--color-muted);margin:0.25rem 0 0;">
+      {{ formato.nombre }} · Visibilidad: <strong>{{ formato.get_visibilidad_display }}</strong>
+      {% if formato.departamento %} · Departamento: <strong>{{ formato.departamento.codigo }}</strong>{% endif %}
+    </p>
+  </div>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+    <a href="{% url 'documentos:formato_editar' formato_id=formato.id %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-pen"></i> Editar formato
+    </a>
+    <a href="{% url 'documentos:formatos_lista' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-arrow-left"></i> Volver
+    </a>
+  </div>
+</div>
+
+<div class="accesos-grid">
+  <div class="form-card">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-user-plus"></i> Otorgar acceso nominal</h3>
+    </div>
+    <div class="form-card-body">
+      <p style="font-size:0.8rem;color:var(--color-muted);margin-top:0;">
+        Las concesiones aplican por persona independientemente del departamento o cargo.
+        Los usuarios con nivel <strong>Editar</strong> también pueden crear registros si el formato lo permite.
+      </p>
+      {% if usuarios_disponibles %}
+      <form method="post">
+        {% csrf_token %}
+        <div class="form-group">
+          <label class="form-label" for="id_usuario_id">Usuario *</label>
+          <select name="usuario_id" id="id_usuario_id" class="form-input form-select" required>
+            <option value="">Selecciona una persona...</option>
+            {% for u in usuarios_disponibles %}
+            <option value="{{ u.id }}">
+              {{ u.get_full_name|default:u.username }} ({{ u.username }}){% if u.perfil.departamento %} — {{ u.perfil.departamento.codigo }}{% endif %}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="id_nivel">Nivel de acceso *</label>
+          <select name="nivel" id="id_nivel" class="form-input form-select">
+            <option value="editar">Editar / Registrar</option>
+            <option value="ver">Solo ver</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn--primary" style="width:100%;">
+          <i class="fa-solid fa-check"></i> Conceder acceso
+        </button>
+      </form>
+      {% else %}
+      <p style="font-size:0.85rem;color:var(--color-muted);margin:0;">
+        Todos los usuarios activos ya tienen acceso nominal otorgado.
+      </p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="form-card">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-users"></i> Personas autorizadas ({{ concesiones|length }})</h3>
+    </div>
+    <div class="form-card-body" style="padding:0;">
+      {% if concesiones %}
+      <div class="table-container" style="border:none;border-radius:0;">
+        <table class="table table--hover">
+          <thead>
+            <tr>
+              <th>Usuario</th>
+              <th>Departamento</th>
+              <th>Nivel</th>
+              <th>Otorgado por</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in concesiones %}
+            <tr>
+              <td>
+                <strong>{{ c.usuario.get_full_name|default:c.usuario.username }}</strong>
+                <div style="font-size:0.75rem;color:var(--color-muted);">{{ c.usuario.username }}</div>
+              </td>
+              <td>{{ c.usuario.perfil.departamento.codigo|default:"-" }}</td>
+              <td>
+                <form method="post" style="display:inline-flex;gap:0.35rem;align-items:center;">
+                  {% csrf_token %}
+                  <input type="hidden" name="usuario_id" value="{{ c.usuario.id }}">
+                  <select name="nivel" class="form-input form-select" style="padding:0.2rem 0.5rem;font-size:0.8rem;" onchange="this.form.submit()">
+                    <option value="editar" {% if c.nivel == 'editar' %}selected{% endif %}>Editar / Registrar</option>
+                    <option value="ver" {% if c.nivel == 'ver' %}selected{% endif %}>Solo ver</option>
+                  </select>
+                </form>
+              </td>
+              <td style="font-size:0.8rem;color:var(--color-muted);">
+                {% if c.creado_por %}{{ c.creado_por.get_full_name|default:c.creado_por.username }}{% else %}-{% endif %}
+              </td>
+              <td>
+                <form method="post" action="{% url 'documentos:formato_acceso_revocar' formato_id=formato.id usuario_id=c.usuario.id %}" style="display:inline;">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn--ghost btn--sm" onclick="return confirm('¿Revocar el acceso de este usuario?')" data-tooltip="Revocar acceso" data-tooltip-position="top">
+                    <i class="fa-solid fa-user-xmark"></i> Revocar
+                  </button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div style="padding:2rem;text-align:center;color:var(--color-muted);font-size:0.875rem;">
+        No hay accesos nominales registrados para este formato.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

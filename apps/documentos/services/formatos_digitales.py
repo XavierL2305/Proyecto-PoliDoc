@@ -1,0 +1,998 @@
+"""Definiciones declarativas y servicio de digitalización web interactiva (Fase 4).
+
+Convierte formularios oficiales previamente cargados en ``modo_registro='archivo'``
+(Fase 3) a modo interactivo (``'hibrido'`` por defecto o ``'digital'``),
+creando sus ``SeccionFormato`` y ``CampoFormato`` con mapeo verificado celda a
+celda contra los archivos XLSX reales de ``documentacion/``.
+"""
+import copy
+
+from django.db import transaction
+
+from documentos.models import CampoFormato, SeccionFormato
+
+MESES_ES = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+]
+
+SEMANAS_ROMANAS = ['I', 'II', 'III', 'IV', 'V']
+
+_COLUMNAS_DIETAS_SND_001 = [
+    {'clave': 'completa', 'etiqueta': 'Completa', 'celda': 'B', 'wrap': True},
+    {'clave': 'hiposodica', 'etiqueta': 'Hiposódica', 'celda': 'C', 'wrap': True},
+    {'clave': 'hipoglucidica', 'etiqueta': 'Hipoglucídica', 'celda': 'D', 'wrap': True},
+    {'clave': 'blanda', 'etiqueta': 'Blanda', 'celda': 'E', 'wrap': True},
+    {'clave': 'papilla', 'etiqueta': 'Papilla', 'celda': 'F', 'wrap': True},
+    {'clave': 'antidiarreica', 'etiqueta': 'Antidiarreica', 'celda': 'G', 'wrap': True},
+    {'clave': 'prot_gastrica', 'etiqueta': 'Prot. Gástrica', 'celda': 'H', 'wrap': True},
+    {'clave': 'prot_hepatica', 'etiqueta': 'Prot. Hepática', 'celda': 'I', 'wrap': True},
+    {'clave': 'prot_renal', 'etiqueta': 'Prot. Renal', 'celda': 'J', 'wrap': True},
+    {'clave': 'hipopurinica', 'etiqueta': 'Hipopurínica', 'celda': 'K', 'wrap': True},
+    {'clave': 'hipoalergenica', 'etiqueta': 'Hipoalergénica', 'celda': 'L', 'wrap': True},
+    {'clave': 'liq_clara', 'etiqueta': 'Líquida Clara', 'celda': 'M', 'wrap': True},
+    {'clave': 'liq_licuada', 'etiqueta': 'Líquida Licuada', 'celda': 'N', 'wrap': True},
+]
+
+
+def _tabla_dieta_snd_001(clave, etiqueta, fila_inicio, fila_fin, max_filas):
+    return {
+        'clave': clave,
+        'etiqueta': etiqueta,
+        'tipo': 'tabla',
+        'requerido': False,
+        'ancho': 'full',
+        'ayuda': f'Ingrese los platos de {etiqueta.lower()} por tipo de dieta (máximo {max_filas} filas).',
+        'config_tabla': {
+            'fila_inicio': fila_inicio,
+            'fila_fin': fila_fin,
+            'max_filas': max_filas,
+            'limpiar_filas': True,
+            'columnas': copy.deepcopy(_COLUMNAS_DIETAS_SND_001),
+        },
+    }
+
+
+def _columnas_entrega_snd_005(turno_a, turno_b):
+    return [
+        {'clave': 'habitacion', 'etiqueta': 'Nº Habitación', 'celda': 'A', 'merge': 'A:B'},
+        {'clave': 'paciente', 'etiqueta': 'Nombre del Paciente', 'celda': 'C', 'merge': 'C:D', 'wrap': True},
+        {'clave': 'hora_1', 'etiqueta': f'Hora {turno_a}', 'celda': 'E', 'merge': 'E:F', 'tipo': 'hora'},
+        {'clave': 'firma_1', 'etiqueta': f'Confirmación / Firma {turno_a}', 'celda': 'G', 'merge': 'G:I'},
+        {'clave': 'obs_1', 'etiqueta': f'Observaciones {turno_a}', 'celda': 'J', 'merge': 'J:L', 'wrap': True},
+        {'clave': 'hora_2', 'etiqueta': f'Hora {turno_b}', 'celda': 'M', 'merge': 'M:N', 'tipo': 'hora'},
+        {'clave': 'firma_2', 'etiqueta': f'Confirmación / Firma {turno_b}', 'celda': 'O', 'merge': 'O:Q'},
+        {'clave': 'obs_2', 'etiqueta': f'Observaciones {turno_b}', 'celda': 'R', 'merge': 'R:S', 'wrap': True},
+    ]
+
+
+# Fila 16 en FS-FOR-001 se omite porque G15:G16 y H15:H16 están combinadas en plantilla.
+_ITEMS_FS_FOR_001 = (
+    ('nc_01', 11, '1. Se observa la existencia de plagas'),
+    ('nc_02', 12, '2. Existen goteras o humedad en el lugar de almacenamiento'),
+    ('nc_03', 13, '3. Existen grietas en los pisos que dificultan su limpieza'),
+    ('nc_04', 14, '4. Se observa suciedad en los techos'),
+    ('nc_05', 15, '5. Los alimentos no se encuentran almacenados respetando las condiciones de temperatura requeridas por los mismos'),
+    ('nc_06', 17, '6. Existen alimentos almacenados sin etiquetas'),
+    ('nc_07', 18, '7. Existen alimentos almacenados vencidos'),
+    ('nc_08', 19, '8. Existen alimentos almacenados con el envase deteriorado'),
+    ('nc_09', 20, '9. Existen alimentos almacenados directamente en el suelo'),
+    ('nc_10', 21, '10. Existen alimentos almacenados apilados'),
+)
+
+
+def _campos_checklist_fs_for_001():
+    return [
+        {
+            'clave': clave,
+            'etiqueta': etiqueta,
+            'tipo': 'select',
+            'requerido': True,
+            'ancho': 'half',
+            'celda_excel': '',
+            'opciones': [
+                {'valor': 'si', 'etiqueta': 'Sí', 'celda_marca': f'G{fila}'},
+                {'valor': 'no', 'etiqueta': 'No', 'celda_marca': f'H{fila}'},
+            ],
+        }
+        for clave, fila, etiqueta in _ITEMS_FS_FOR_001
+    ]
+
+
+def _campos_sucursal_fs_for_004(prefijo, num_etiqueta, f_dir, f_geo, f_tel):
+    return [
+        {
+            'clave': f'{prefijo}_direccion',
+            'etiqueta': f'Sucursal {num_etiqueta} — Dirección',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'full',
+            'celda_excel': f'A{f_dir}',
+        },
+        {
+            'clave': f'{prefijo}_ciudad',
+            'etiqueta': f'Sucursal {num_etiqueta} — Ciudad',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'half',
+            'celda_excel': f'A{f_geo}',
+        },
+        {
+            'clave': f'{prefijo}_estado',
+            'etiqueta': f'Sucursal {num_etiqueta} — Estado',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'half',
+            'celda_excel': f'D{f_geo}',
+        },
+        {
+            'clave': f'{prefijo}_pais',
+            'etiqueta': f'Sucursal {num_etiqueta} — País',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'half',
+            'celda_excel': f'G{f_geo}',
+        },
+        {
+            'clave': f'{prefijo}_telefono',
+            'etiqueta': f'Sucursal {num_etiqueta} — Teléfono',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'half',
+            'celda_excel': f'A{f_tel}',
+        },
+        {
+            'clave': f'{prefijo}_fax',
+            'etiqueta': f'Sucursal {num_etiqueta} — Fax',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'half',
+            'celda_excel': f'D{f_tel}',
+        },
+        {
+            'clave': f'{prefijo}_email',
+            'etiqueta': f'Sucursal {num_etiqueta} — Email',
+            'tipo': 'texto',
+            'requerido': False,
+            'ancho': 'half',
+            'celda_excel': f'F{f_tel}',
+        },
+    ]
+
+
+def _cols_vencimiento_fs_for_005():
+    pares = (
+        ('venc_registro_mercantil', 'Venc. Reg. Mercantil', 'F', 'actualizar_rm', '¿Actualizar RM?', 'G'),
+        ('venc_rif', 'Venc. R.I.F.', 'H', 'actualizar_rif', '¿Actualizar R.I.F.?', 'I'),
+        ('venc_permiso_sanitario', 'Venc. Permiso Sanitario', 'J', 'actualizar_ps', '¿Actualizar PS?', 'K'),
+        ('venc_junta_directiva', 'Venc. Junta Directiva', 'L', 'actualizar_jd', '¿Actualizar JD?', 'M'),
+    )
+    cols = []
+    for cl_f, et_f, col_f, cl_a, et_a, col_a in pares:
+        cols.append({'clave': cl_f, 'etiqueta': et_f, 'celda': col_f, 'tipo': 'fecha'})
+        cols.append({
+            'clave': cl_a, 'etiqueta': et_a, 'celda': col_a,
+            'tipo': 'select', 'opciones': ['SI', 'NO'],
+        })
+    return cols
+
+
+DEFINICIONES_DIGITALES = {
+    'SNd-FOR-001': {
+        'lote': 2,
+        'secciones': [
+            {
+                'titulo': 'Encabezado del Plan',
+                'descripcion': 'Periodo y fecha de vigencia semanal del menú hospitalario.',
+                'campos': [
+                    {
+                        'clave': 'mes',
+                        'etiqueta': 'Mes',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                        'opciones': list(MESES_ES),
+                        'ayuda': 'Mes correspondiente al plan de dietas.',
+                    },
+                    {
+                        'clave': 'semana',
+                        'etiqueta': 'Semana',
+                        'tipo': 'select',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D8',
+                        'opciones': list(SEMANAS_ROMANAS),
+                        'ayuda': 'Número de semana dentro del mes (I a V).',
+                    },
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'F8',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Desayuno',
+                'campos': [_tabla_dieta_snd_001('desayuno', 'Desayuno', 12, 19, 8)],
+            },
+            {
+                'titulo': 'Almuerzo',
+                'campos': [_tabla_dieta_snd_001('almuerzo', 'Almuerzo', 21, 26, 6)],
+            },
+            {
+                'titulo': 'Merienda',
+                'campos': [_tabla_dieta_snd_001('merienda', 'Merienda', 28, 31, 4)],
+            },
+            {
+                'titulo': 'Cena',
+                'campos': [_tabla_dieta_snd_001('cena', 'Cena', 33, 38, 6)],
+            },
+            {
+                'titulo': 'Elaboración y Aprobación',
+                'campos': [
+                    {
+                        'clave': 'elaborado_por',
+                        'etiqueta': 'Elaborado por (Nutricionista)',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'C40',
+                    },
+                    {
+                        'clave': 'aprobado_por',
+                        'etiqueta': 'Aprobado por (Administrador)',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'I40',
+                    },
+                ],
+            },
+        ],
+    },
+    'SNd-FOR-005': {
+        'lote': 2,
+        'secciones': [
+            {
+                'titulo': 'Datos Generales',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha de entrega',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'L9',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Desayuno y Almuerzo',
+                'campos': [
+                    {
+                        'clave': 'desayuno_almuerzo',
+                        'etiqueta': 'Confirmación de entrega — Desayuno y Almuerzo',
+                        'tipo': 'tabla',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 15 registros de pacientes para el bloque Desayuno/Almuerzo.',
+                        'config_tabla': {
+                            'fila_inicio': 13,
+                            'fila_fin': 27,
+                            'max_filas': 15,
+                            'limpiar_filas': True,
+                            'columnas': _columnas_entrega_snd_005('Desayuno', 'Almuerzo'),
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Merienda y Cena',
+                'campos': [
+                    {
+                        'clave': 'merienda_cena',
+                        'etiqueta': 'Confirmación de entrega — Merienda y Cena',
+                        'tipo': 'tabla',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 16 registros de pacientes para el bloque Merienda/Cena.',
+                        'config_tabla': {
+                            'fila_inicio': 37,
+                            'fila_fin': 52,
+                            'max_filas': 16,
+                            'limpiar_filas': True,
+                            'columnas': _columnas_entrega_snd_005('Merienda', 'Cena'),
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-001': {
+        'lote': 2,
+        'secciones': [
+            {
+                'titulo': 'Fecha de Verificación',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A8',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Lista de Verificación (No Conformidades)',
+                'descripcion': 'Indique Sí o No para cada condición observada en almacén.',
+                'campos': _campos_checklist_fs_for_001(),
+            },
+            {
+                'titulo': 'Responsables',
+                'campos': [
+                    {
+                        'clave': 'cargo_inventario',
+                        'etiqueta': 'Cargo — Responsable del inventario',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'B24',
+                    },
+                    {
+                        'clave': 'firma_inventario',
+                        'etiqueta': 'Firma / Nombre — Responsable del inventario',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'B25',
+                    },
+                    {
+                        'clave': 'cargo_verificacion',
+                        'etiqueta': 'Cargo — Responsable de la verificación',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'F24',
+                    },
+                    {
+                        'clave': 'firma_verificacion',
+                        'etiqueta': 'Firma / Nombre — Responsable de la verificación',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'F25',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-002': {
+        'lote': 2,
+        'secciones': [
+            {
+                'titulo': 'Control Diario de Almuerzos',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'D8',
+                    },
+                    {
+                        'clave': 'almuerzos',
+                        'etiqueta': 'Pesaje y control de almuerzos',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 12 platos o componentes del menú diario.',
+                        'config_tabla': {
+                            'fila_inicio': 11,
+                            'fila_fin': 22,
+                            'max_filas': 12,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'menu', 'etiqueta': 'Menú', 'celda': 'A', 'wrap': True},
+                                {'clave': 'peso_total', 'etiqueta': 'Peso Total', 'celda': 'B', 'tipo': 'numero'},
+                                {'clave': 'menos_molde', 'etiqueta': 'Menos Molde', 'celda': 'C', 'tipo': 'numero'},
+                                {'clave': 'peso_neto', 'etiqueta': 'Peso Neto', 'celda': 'D', 'tipo': 'numero'},
+                                {'clave': 'sobrante', 'etiqueta': 'Sobrante', 'celda': 'E', 'tipo': 'numero'},
+                                {'clave': 'observaciones', 'etiqueta': 'Observaciones', 'celda': 'F', 'merge': 'F:I', 'wrap': True},
+                            ],
+                        },
+                    },
+                    {
+                        'clave': 'total_comida_pesada',
+                        'etiqueta': 'Total comida pesada',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D23',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Responsables',
+                'campos': [
+                    {
+                        'clave': 'coordinador',
+                        'etiqueta': 'Coordinador de Fuente de Soda',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'B26',
+                    },
+                    {
+                        'clave': 'asistente',
+                        'etiqueta': 'Asistente de Fuente de Soda',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'F26',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-030': {
+        'lote': 2,
+        'secciones': [
+            {
+                'titulo': 'Matriz de Plan de Comunicación',
+                'campos': [
+                    {
+                        'clave': 'comunicaciones',
+                        'etiqueta': 'Comunicaciones planificadas',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 5 filas por hoja según plantilla oficial.',
+                        'config_tabla': {
+                            'fila_inicio': 9,
+                            'fila_fin': 13,
+                            'max_filas': 5,
+                            'limpiar_filas': True,
+                            'estilo_fila': 9,
+                            'columnas': [
+                                {'clave': 'parte_interesada', 'etiqueta': '¿A quién? Parte Interesada', 'celda': 'A', 'wrap': True},
+                                {'clave': 'necesidad_expectativa', 'etiqueta': 'Necesidad y Expectativa', 'celda': 'B', 'wrap': True},
+                                {'clave': 'requisito_especifico', 'etiqueta': 'Requisito Específico', 'celda': 'C', 'wrap': True},
+                                {'clave': 'responsable', 'etiqueta': '¿Quién? Responsable', 'celda': 'D', 'wrap': True},
+                                {'clave': 'que_comunicar', 'etiqueta': 'Qué Comunicar', 'celda': 'E', 'wrap': True},
+                                {'clave': 'canal_medio', 'etiqueta': '¿Cómo? Canal / Medio', 'celda': 'F', 'wrap': True},
+                                {'clave': 'frecuencia', 'etiqueta': '¿Cuándo? Frecuencia', 'celda': 'G', 'wrap': True},
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-032': {
+        'lote': 2,
+        'secciones': [
+            {
+                'titulo': 'Datos del Cliente',
+                'campos': [
+                    {
+                        'clave': 'nombre',
+                        'etiqueta': 'Nombre',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A16',
+                    },
+                    {
+                        'clave': 'telefono',
+                        'etiqueta': 'Teléfono',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D16',
+                    },
+                    {
+                        'clave': 'email',
+                        'etiqueta': 'Email',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'G16',
+                    },
+                    {
+                        'clave': 'motivo_seleccion',
+                        'etiqueta': '¿Por qué seleccionó a Fuente de Soda Policlínica?',
+                        'tipo': 'select',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'F20',
+                        'opciones': [
+                            'Por Referencia',
+                            'Por Reconocimiento de la Marca',
+                            'Redes Sociales/ Paginas Web',
+                        ],
+                    },
+                ],
+            },
+            {
+                'titulo': 'Evaluación del Servicio',
+                'campos': [
+                    {
+                        'clave': 'evaluacion',
+                        'etiqueta': 'Ítems evaluados',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 6 aspectos evaluados (escala 5 a 1).',
+                        'config_tabla': {
+                            'fila_inicio': 24,
+                            'fila_fin': 29,
+                            'max_filas': 6,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'item', 'etiqueta': 'Ítem', 'celda': 'A', 'merge': 'A:D', 'wrap': True},
+                                {
+                                    'clave': 'calificacion',
+                                    'etiqueta': 'Nivel de Satisfacción',
+                                    'tipo': 'marca_opciones',
+                                    'celdas_marca': {'5': 'E', '4': 'F', '3': 'G', '2': 'H', '1': 'I'},
+                                    'opciones': [
+                                        {'valor': '5', 'etiqueta': 'Totalmente Satisfecho (5)'},
+                                        {'valor': '4', 'etiqueta': 'Muy Satisfecho (4)'},
+                                        {'valor': '3', 'etiqueta': 'Neutral (3)'},
+                                        {'valor': '2', 'etiqueta': 'Poco Satisfecho (2)'},
+                                        {'valor': '1', 'etiqueta': 'Nunca Satisfecho (1)'},
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Observaciones y Sugerencias',
+                'campos': [
+                    {
+                        'clave': 'observaciones',
+                        'etiqueta': 'Observaciones y Sugerencias',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A30',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-004': {
+        'lote': 3,
+        'secciones': [
+            {
+                'titulo': 'A.1 Información General de la Empresa',
+                'campos': [
+                    {
+                        'clave': 'razon_social',
+                        'etiqueta': '1. Razón Social',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'celda_excel': 'A9',
+                    },
+                    {
+                        'clave': 'direccion',
+                        'etiqueta': '2. Dirección',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'celda_excel': 'A10',
+                    },
+                    {
+                        'clave': 'rif',
+                        'etiqueta': '3. RIF',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A11',
+                    },
+                    {
+                        'clave': 'nit',
+                        'etiqueta': '4. NIT',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E11',
+                    },
+                    {
+                        'clave': 'ciudad',
+                        'etiqueta': '5. Ciudad',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A12',
+                    },
+                    {
+                        'clave': 'estado',
+                        'etiqueta': '6. Estado',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D12',
+                    },
+                    {
+                        'clave': 'pais',
+                        'etiqueta': '7. País',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'G12',
+                    },
+                    {
+                        'clave': 'telefono',
+                        'etiqueta': '8. Teléfono',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A13',
+                    },
+                    {
+                        'clave': 'fax',
+                        'etiqueta': '9. Fax',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D13',
+                    },
+                    {
+                        'clave': 'email',
+                        'etiqueta': '10. Email',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'F13',
+                    },
+                ],
+            },
+            {
+                'titulo': 'A.2 Sucursales (opcional)',
+                'campos': (
+                    _campos_sucursal_fs_for_004('suc1', 1, 15, 16, 17)
+                    + _campos_sucursal_fs_for_004('suc2', 2, 18, 19, 20)
+                ),
+            },
+            {
+                'titulo': 'A.3 Representantes Legales y A.4 Personas Contacto de Ventas',
+                'campos': [
+                    {
+                        'clave': 'representantes',
+                        'etiqueta': 'A.3 Representante(s) Legal(es)',
+                        'tipo': 'tabla',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 2 representantes legales.',
+                        'config_tabla': {
+                            'fila_inicio': 23,
+                            'fila_fin': 24,
+                            'max_filas': 2,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'nombre', 'etiqueta': 'Nombre y Apellido', 'celda': 'A', 'merge': 'A:B', 'wrap': True},
+                                {'clave': 'ci', 'etiqueta': 'C.I.', 'celda': 'C', 'merge': 'C:D'},
+                                {'clave': 'nacionalidad', 'etiqueta': 'Nacionalidad', 'celda': 'E', 'merge': 'E:F'},
+                                {'clave': 'cargo', 'etiqueta': 'Cargo', 'celda': 'G', 'merge': 'G:H', 'wrap': True},
+                            ],
+                        },
+                    },
+                    {
+                        'clave': 'contactos_ventas',
+                        'etiqueta': 'A.4 Persona(s) Contacto de Ventas',
+                        'tipo': 'tabla',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 2 contactos de ventas.',
+                        'config_tabla': {
+                            'fila_inicio': 27,
+                            'fila_fin': 28,
+                            'max_filas': 2,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'nombre', 'etiqueta': 'Nombre y Apellido', 'celda': 'A', 'merge': 'A:D', 'wrap': True},
+                                {'clave': 'telefono_ext', 'etiqueta': 'Teléfono y Extensión', 'celda': 'E', 'merge': 'E:H', 'wrap': True},
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'B. Productos, Control de Calidad y Reclamos',
+                'campos': [
+                    {
+                        'clave': 'productos',
+                        'etiqueta': '1. Productos que suministra (Relacione)',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A31:H31',
+                    },
+                    {
+                        'clave': 'control_fabricante',
+                        'etiqueta': '1.1 Si es fabricante: actividades de control de calidad',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A33:H33',
+                    },
+                    {
+                        'clave': 'control_no_fabricante',
+                        'etiqueta': '1.2 Si no es fabricante: actividades de control para productos suministrados',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A35:H35',
+                    },
+                    {
+                        'clave': 'certificacion_calidad',
+                        'etiqueta': '1.3.1 ¿Posee certificación de calidad? ¿Cuál?',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A36',
+                        'ayuda': 'Indique la certificación vigente (dejar vacío si no aplica).',
+                    },
+                    {
+                        'clave': 'proceso_implantacion',
+                        'etiqueta': '1.3.2 En proceso de implantación: ¿Cuál?',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A37',
+                        'ayuda': 'Indique la norma en implantación (dejar vacío si no aplica).',
+                    },
+                    {
+                        'clave': 'sin_certificacion',
+                        'etiqueta': '1.3.3 No posee certificación',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A38',
+                        'ayuda': 'Escriba Sí/X u observación si no posee certificación.',
+                    },
+                    {
+                        'clave': 'capacidad_reclamos',
+                        'etiqueta': '2.1 Capacidad de respuesta ante solución de reclamos',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A41:H44',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Condiciones Comerciales y Firma',
+                'campos': [
+                    {
+                        'clave': 'tiempo_entrega',
+                        'etiqueta': '3. Tiempo de entrega',
+                        'tipo': 'select',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': '',
+                        'opciones': [
+                            {'valor': '15_30', 'etiqueta': '3.1 Entre 15 y 30 días', 'celda_marca': 'D52'},
+                            {'valor': '8_14', 'etiqueta': '3.2 Entre 8 y 14 días', 'celda_marca': 'D53'},
+                            {'valor': 'menor_8', 'etiqueta': '3.3 Menor a 8 días', 'celda_marca': 'D54'},
+                        ],
+                    },
+                    {
+                        'clave': 'obs_tiempo_entrega',
+                        'etiqueta': 'Observaciones (Tiempo de entrega)',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E52:H54',
+                    },
+                    {
+                        'clave': 'condiciones_pago',
+                        'etiqueta': '4. Condiciones de pago',
+                        'tipo': 'select',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': '',
+                        'opciones': [
+                            {'valor': 'pronto_pago', 'etiqueta': '4.1 Pronto Pago', 'celda_marca': 'D56'},
+                            {'valor': 'credito_15_30', 'etiqueta': '4.2 Crédito entre 15 y 30 días', 'celda_marca': 'D57'},
+                            {'valor': 'credito_8_15', 'etiqueta': '4.3 Crédito entre 8 y 15 días', 'celda_marca': 'D58'},
+                            {'valor': 'contado', 'etiqueta': '4.4 De contado', 'celda_marca': 'D59'},
+                        ],
+                    },
+                    {
+                        'clave': 'obs_condiciones_pago',
+                        'etiqueta': 'Observaciones (Condiciones de pago)',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E56:H59',
+                    },
+                    {
+                        'clave': 'suministrado_nombre',
+                        'etiqueta': 'Información suministrada por (Nombre)',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A62',
+                    },
+                    {
+                        'clave': 'suministrado_firma',
+                        'etiqueta': 'Firma / Sello del proveedor',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E61',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-005': {
+        'lote': 3,
+        'secciones': [
+            {
+                'titulo': 'Registro de Proveedores',
+                'campos': [
+                    {
+                        'clave': 'proveedores',
+                        'etiqueta': 'Listado de proveedores registrados',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 19 proveedores por hoja. Se limpian fechas y fórmulas de ejemplo de la plantilla.',
+                        'config_tabla': {
+                            'fila_inicio': 9,
+                            'fila_fin': 27,
+                            'max_filas': 19,
+                            'limpiar_filas': True,
+                            'estilo_fila': 9,
+                            'estilo_fila_forzar': True,
+                            'columnas': [
+                                {'clave': 'razon_social', 'etiqueta': 'Razón Social', 'celda': 'A', 'wrap': True},
+                                {
+                                    'clave': 'tipo_proveedor',
+                                    'etiqueta': 'Tipo de Proveedor',
+                                    'celda': 'B',
+                                    'tipo': 'select',
+                                    'opciones': ['CRITICO', 'NO CRITICO'],
+                                },
+                                {'clave': 'direccion', 'etiqueta': 'Dirección', 'celda': 'C', 'wrap': True},
+                                {'clave': 'telefono', 'etiqueta': 'Teléfono', 'celda': 'D'},
+                                {'clave': 'persona_contacto', 'etiqueta': 'Persona Contacto', 'celda': 'E', 'wrap': True},
+                            ] + _cols_vencimiento_fs_for_005(),
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-028': {
+        'lote': 3,
+        'secciones': [
+            {
+                'titulo': 'Registro de Llamadas al Cliente',
+                'campos': [
+                    {
+                        'clave': 'llamadas',
+                        'etiqueta': 'Llamadas de postventa realizadas',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'ayuda': 'Máximo 50 llamadas por registro. La exportación PDF se ajusta dinámicamente a las filas usadas.',
+                        'config_tabla': {
+                            'fila_inicio': 9,
+                            'fila_fin': 58,
+                            'max_filas': 50,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'fecha_llamada', 'etiqueta': 'Fecha de la Llamada', 'celda': 'A', 'tipo': 'fecha'},
+                                {'clave': 'hora_llamada', 'etiqueta': 'Hora de Llamada', 'celda': 'B', 'tipo': 'hora'},
+                                {'clave': 'correo_cliente', 'etiqueta': 'Correo Electrónico', 'celda': 'C'},
+                                {'clave': 'telefono_cliente', 'etiqueta': 'Teléfono del Cliente', 'celda': 'D'},
+                                {
+                                    'clave': 'responsable',
+                                    'etiqueta': 'Responsable',
+                                    'celda': 'E',
+                                    'tipo': 'combo',
+                                    'opciones': ['ADMINISTRADOR'],
+                                },
+                                {
+                                    'clave': 'observaciones',
+                                    'etiqueta': 'Observaciones',
+                                    'celda': 'F',
+                                    'tipo': 'combo',
+                                    'wrap': True,
+                                    'opciones': [
+                                        'CLIENTE CONFORME',
+                                        'CLIENTE NO UBICADO',
+                                        'CLIENTE EXCLUIDO DE POSTVENTA',
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+}
+
+
+def aplicar_estructura_digital(
+    formato, definicion, *, forzar_estructura=False, modo='hibrido',
+):
+    """Aplica la estructura digital al ``formato`` y actualiza ``modo_registro``.
+
+    Conserva secciones/campos previos si ya existían salvo que
+    ``forzar_estructura=True`` (respeta ediciones desde el Constructor).
+
+    Returns:
+        str: ``'digitalizado'`` (se crearon secciones), ``'conservado'``
+        (se conservaron secciones previas pero se actualizó el modo), u
+        ``'omitido'`` (sin cambios).
+    """
+    if modo not in ('hibrido', 'digital'):
+        raise ValueError(f'Modo de registro inválido: {modo!r}.')
+
+    with transaction.atomic():
+        cache_pref = getattr(formato, '_prefetched_objects_cache', None) or {}
+        if 'secciones' in cache_pref:
+            ya_tiene_estructura = len(cache_pref['secciones']) > 0
+        else:
+            ya_tiene_estructura = formato.secciones.exists()
+        recrear = forzar_estructura or not ya_tiene_estructura
+        cambio_modo = formato.modo_registro != modo
+
+        if not recrear and not cambio_modo:
+            return 'omitido'
+
+        if recrear:
+            if forzar_estructura and ya_tiene_estructura:
+                formato.secciones.all().delete()
+            for idx_sec, sec_def in enumerate(definicion.get('secciones') or [], start=1):
+                seccion = SeccionFormato.objects.create(
+                    formato=formato,
+                    titulo=sec_def['titulo'],
+                    descripcion=sec_def.get('descripcion', ''),
+                    orden=idx_sec,
+                )
+                for idx_cmp, cmp_def in enumerate(sec_def.get('campos') or [], start=1):
+                    CampoFormato.objects.create(
+                        seccion=seccion,
+                        clave=cmp_def['clave'],
+                        etiqueta=cmp_def['etiqueta'],
+                        tipo=cmp_def['tipo'],
+                        origen=cmp_def.get('origen', 'usuario'),
+                        ayuda=cmp_def.get('ayuda', ''),
+                        opciones=copy.deepcopy(cmp_def.get('opciones', [])),
+                        requerido=bool(cmp_def.get('requerido', False)),
+                        ancho=cmp_def.get('ancho', 'full'),
+                        orden=idx_cmp,
+                        celda_excel=cmp_def.get('celda_excel', ''),
+                        config_tabla=copy.deepcopy(cmp_def.get('config_tabla', {})),
+                        incluir_etiqueta=bool(cmp_def.get('incluir_etiqueta', False)),
+                    )
+
+        if cambio_modo:
+            formato.modo_registro = modo
+            formato._omitir_preview_pdf = True
+            formato._omitir_lista_maestra = True
+            formato.save(update_fields=['modo_registro', 'fecha_modificacion'])
+
+        if hasattr(formato, '_secciones_precargadas'):
+            delattr(formato, '_secciones_precargadas')
+        if hasattr(formato, '_prefetched_objects_cache'):
+            formato._prefetched_objects_cache.pop('secciones', None)
+
+        return 'digitalizado' if recrear else 'conservado'

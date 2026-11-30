@@ -51,7 +51,12 @@ def get_item(dictionary, key):
 def to_json(value):
     """Serialize a value to JSON string for safe use in <script> tags."""
     try:
-        return json.dumps(value, ensure_ascii=False).replace('</', '<\\/')
+        return (
+            json.dumps(value, ensure_ascii=False)
+            .replace('<', '\\u003c')
+            .replace('>', '\\u003e')
+            .replace('&', '\\u0026')
+        )
     except (TypeError, ValueError):
         return '[]'
 
@@ -144,6 +149,46 @@ def seccion_visible_edicion(context, seccion):
         _campo_visible_en_edicion(c, user, permitir)
         for c in seccion.campos.all()
     )
+
+
+@register.filter(name='etiqueta_opcion')
+def etiqueta_opcion(valor, opciones):
+    """Etiqueta legible de un valor (preserva '0'; devuelve '—' si está vacío)."""
+    if valor is None or valor == '':
+        return '—'
+    texto = str(valor).strip()
+    if texto == '':
+        return '—'
+    for opt in (opciones or []):
+        if isinstance(opt, dict):
+            opt_val = str(opt.get('valor', opt.get('label', ''))).strip()
+            if opt_val == texto or opt_val.lower() == texto.lower():
+                return str(opt.get('etiqueta', opt.get('label', opt_val)))
+    return texto
+
+
+@register.filter(name='etiqueta_celda_tabla')
+def etiqueta_celda_tabla(fila, col):
+    """Valor legible de una celda de tabla en modo solo lectura."""
+    if not isinstance(fila, dict) or not isinstance(col, dict):
+        return ''
+    valor = fila.get(col.get('clave', ''))
+    if valor is None or valor == '':
+        return ''
+    tipo = str(col.get('tipo') or '').strip().lower()
+    if tipo == 'si_no':
+        if valor is True:
+            return 'Sí'
+        if valor is False:
+            return 'No'
+        low = str(valor).strip().lower()
+        if low in ('si', 'sí', 's', '1', 'true', 'x'):
+            return 'Sí'
+        if low in ('no', 'n', '0', 'false'):
+            return 'No'
+    if tipo in ('select', 'marca_opciones'):
+        return etiqueta_opcion(valor, col.get('opciones'))
+    return str(valor)
 
 
 @register.simple_tag(takes_context=True, name='formato_visible_edicion')

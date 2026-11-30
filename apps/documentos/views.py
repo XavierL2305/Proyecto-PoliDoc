@@ -247,29 +247,36 @@ def _procesar_referencias(doc, request, perfil):
     except (json.JSONDecodeError, TypeError):
         referencias_codigos = []
 
+    from .services.referencias import (
+        asegurar_referencia_pendiente,
+        buscar_documentos_por_codigos,
+        documento_es_accesible_para_referencia,
+    )
+
     codigos = []
+    vistos_upper = set()
     for ref in referencias_codigos:
-        codigo = str(ref).strip().upper()
-        if codigo and codigo not in codigos:
+        codigo = str(ref or '').strip()
+        clave = codigo.upper()
+        if codigo and clave not in vistos_upper:
+            vistos_upper.add(clave)
             codigos.append(codigo)
     if not codigos:
         return
 
-    destinos = {
-        d.codigo: d
-        for d in Documento.objects.filter(codigo__in=codigos).select_related(
-            'departamento',
-        )
-    }
+    destinos = buscar_documentos_por_codigos(
+        codigos, select_related=('departamento',),
+    )
     relacionados = []
     pendientes = []
     for codigo in codigos:
-        destino = destinos.get(codigo)
+        destino = destinos.get(codigo.upper())
         if destino is None:
             pendientes.append(codigo)
             continue
-        mismo_depto = destino.departamento_id == perfil.departamento_id
-        es_accesible = mismo_depto or destino.clasificacion == 'publico'
+        es_accesible = documento_es_accesible_para_referencia(
+            destino, perfil.departamento_id,
+        )
         if es_accesible and destino.estado == 'activo':
             relacionados.append(destino)
         elif destino.estado != 'activo':
@@ -296,14 +303,10 @@ def _procesar_referencias(doc, request, perfil):
             )
         if relacionados:
             doc.documentos_relacionados.add(*relacionados)
-    if pendientes:
-        ReferenciaDocumento.objects.bulk_create([
-            ReferenciaDocumento(
-                documento=doc, codigo_destino=codigo,
-                creado_por=request.user,
-            )
-            for codigo in pendientes
-        ], ignore_conflicts=True)
+    for codigo in pendientes:
+        asegurar_referencia_pendiente(
+            doc, codigo, creado_por=request.user,
+        )
 
 
 def _selector_relacionados(documento=None):
@@ -980,6 +983,9 @@ def crear_documento(request, tipo):
         if emp_q in Documento.EMPRESAS_VALIDAS:
             return redirect('documentos:mapa_procesos_constructor', empresa=emp_q)
         return redirect('documentos:mapa_procesos_index')
+    if tipo == 'descripcion_procesos':
+        from . import views_dpr
+        return views_dpr.dpr_crear(request)
 
     tipo_obj = TipoDocumento.objects.filter(key=tipo, activo=True).first()
     if not tipo_obj:
@@ -1107,7 +1113,9 @@ def crear_documento(request, tipo):
                         for err in errores_formato:
                             messages.error(request, err)
 
-                if Documento.objects.filter(codigo=codigo).exists():
+                from .services.referencias import existe_codigo_documento
+
+                if existe_codigo_documento(codigo):
                     messages.error(request, f'El código {codigo} ya existe. Usa otro número de secuencia.')
                 elif not errores_formato:
                     with transaction.atomic():
@@ -1467,6 +1475,9 @@ def editar_borrador(request, tipo, documento_id):
         return redirect('documentos:organigrama_constructor')
     if documento.tipo_id == 'mapa_procesos':
         return redirect('documentos:mapa_procesos_constructor', empresa=documento.empresa or 'PTCA')
+    if documento.tipo_id == 'descripcion_procesos':
+        from . import views_dpr
+        return views_dpr.dpr_editar_borrador(request, documento)
 
     perfil = request.user.perfil
     tipo_obj = TipoDocumento.objects.filter(key=tipo).first()
@@ -1898,7 +1909,9 @@ def detalle_documento(request, tipo, documento_id):
             if isinstance(item, dict) and str(item.get('codigo', '')).strip()
         ]
         if codigos:
-            for rel in Documento.objects.filter(codigo__in=codigos):
+            from .services.referencias import buscar_documentos_por_codigos
+
+            for rel in buscar_documentos_por_codigos(codigos).values():
                 codigos_relacionados[rel.codigo.upper()] = {
                     'uuid': str(rel.uuid),
                     'tipo': rel.tipo_id,
@@ -1915,14 +1928,70 @@ def detalle_documento(request, tipo, documento_id):
 
     # Registros del documento de contexto: si puede ver el documento, puede
     # ver su evidencia. Evita una consulta extra de visibilidad por ficha.
+    from .jefatura import departamentos_jefados
+    from .services import acceso_formato as svc_acceso
+    from .services.formatos_oficiales import CODIGOS_CONTEXTO_ANUAL
+
     registros_doc = list(
         RegistroFormato.objects.filter(
             contexto_tipo='documento', contexto_id=str(documento.uuid),
         ).select_related('formato', 'responsable')[:20]
     )
-    formatos_registro = Formato.objects.filter(
-        activo=True, permite_registros=True,
-    ).order_by('codigo')
+    es_admin_usr = getattr(
+        getattr(request.user, 'perfil', None), 'es_administrador', False,
+    )
+    concesiones_map = (
+        None if es_admin_usr else svc_acceso.mapa_concesiones_usuario(request.user)
+    )
+    jefados_usr = (
+        None if es_admin_usr else departamentos_jefados(request.user)
+    )
+    formatos_registro = [
+        f for f in Formato.objects.filter(
+            activo=True,
+            permite_registros=True,
+            requiere_contexto_documento=True,
+        ).select_related('departamento').prefetch_related(
+            'departamentos_compartidos',
+        ).order_by('codigo')
+        if f.codigo not in svc_acceso.CODIGOS_VISTA_EXCLUSIVA
+        and svc_acceso.puede_usar_formato(
+            request.user,
+            f,
+            para_crear=True,
+            concesiones_map=concesiones_map,
+            jefados=jefados_usr,
+        )
+    ]
+    formatos_asociados_detalle = [
+        {
+            'formato': f,
+            'puede_crear': (
+                f.permite_registros
+                and svc_acceso.puede_usar_formato(
+                    request.user,
+                    f,
+                    para_crear=True,
+                    concesiones_map=concesiones_map,
+                    jefados=jefados_usr,
+                )
+            ),
+            'es_contexto_anual': f.codigo in CODIGOS_CONTEXTO_ANUAL,
+        }
+        for f in documento.formatos_asociados.filter(
+            activo=True,
+        ).select_related('departamento').prefetch_related(
+            'departamentos_compartidos',
+        ).order_by('codigo')
+        if f.codigo not in svc_acceso.CODIGOS_VISTA_EXCLUSIVA
+        and svc_acceso.puede_usar_formato(
+            request.user,
+            f,
+            para_crear=False,
+            concesiones_map=concesiones_map,
+            jefados=jefados_usr,
+        )
+    ]
     puede_crear_registro = puede_editar_documento(request.user, documento)
 
     from .services import for_003 as svc_for_003
@@ -1947,9 +2016,33 @@ def detalle_documento(request, tipo, documento_id):
         deptos_cat, empresas_cat = _catalogo_organigrama()
 
     is_map = (documento.tipo_id == 'mapa_procesos')
+    is_dpr_digital = bool(
+        documento.tipo_id == 'descripcion_procesos' and documento.datos_dpr
+    )
+    indicadores_dpr = (
+        list(
+            documento.indicadores_dpr
+            .select_related('indicador')
+            .order_by('orden', 'id')
+        )
+        if documento.tipo_id == 'descripcion_procesos' else []
+    )
+    from .views_indicadores import (
+        departamentos_permitidos_indicadores,
+        puede_acceder_indicadores,
+    )
+
+    permitidos_ind = departamentos_permitidos_indicadores(request.user)
+    puede_ver_indicadores_catalogo = puede_acceder_indicadores(request.user) and (
+        permitidos_ind is None or documento.departamento_id in permitidos_ind
+    )
     return render(request, 'documentos/detalle.html', {
         'documento': documento,
         'es_organigrama': es_organigrama,
+        'es_dpr_digital': is_dpr_digital,
+        'dpr_datos': documento.datos_dpr if is_dpr_digital else None,
+        'indicadores_dpr': indicadores_dpr,
+        'puede_ver_indicadores_catalogo': puede_ver_indicadores_catalogo,
         'diagrama_kind': documento.tipo_id if es_organigrama else '',
         'diagrama_label': 'Mapa de Procesos' if is_map else 'Organigrama',
         'diagrama_icon': 'fa-diagram-project' if is_map else 'fa-sitemap',
@@ -2044,6 +2137,7 @@ def detalle_documento(request, tipo, documento_id):
         'ia_limite': ai.limite_diario(),
         'registros_doc': registros_doc,
         'formatos_registro': formatos_registro,
+        'formatos_asociados_detalle': formatos_asociados_detalle,
         'puede_crear_registro': puede_crear_registro,
     })
 
@@ -2068,6 +2162,8 @@ def editar_documento(request, tipo, documento_id):
         return redirect('documentos:mapa_procesos_constructor', empresa=documento.empresa or 'PTCA')
     if documento.estado == 'borrador':
         return redirect('documentos:editar_borrador', tipo=tipo, documento_id=documento.uuid)
+    if documento.tipo_id == 'descripcion_procesos':
+        return redirect('documentos:dpr_modificar', documento_id=documento.uuid)
     return redirect(f'/documentos/planilla-cambios/nueva/?tipo={tipo}&doc_uuid={documento.uuid}')
 
 
@@ -6081,12 +6177,102 @@ def _admin_required(request):
     return True
 
 
+def _es_formato_sgc(formato):
+    """Determina si el formato pertenece al bloque SGC / Transversal."""
+    if not formato.departamento_id:
+        return True
+    return (formato.departamento.codigo or '').strip().upper() == 'SGC'
+
+
 @login_required(login_url='/login/')
 def formatos_lista(request):
     if not _admin_required(request):
         return redirect('documentos:mis_documentos')
-    formatos = Formato.objects.all().order_by('codigo')
-    return render(request, 'documentos/configuracion/formatos_lista.html', {'formatos': formatos})
+
+    from .services import acceso_formato as svc_acceso
+
+    filtro_depto = (request.GET.get('departamento') or '').strip()
+    filtro_modo = (request.GET.get('modo_registro') or '').strip()
+    filtro_visibilidad = (request.GET.get('visibilidad') or '').strip()
+    filtro_estado = (request.GET.get('estado') or '').strip()
+    buscar = (request.GET.get('q') or '').strip()
+
+    qs = (
+        Formato.objects.select_related(
+            'departamento', 'documento_procedimiento',
+        )
+        .prefetch_related('departamentos_compartidos')
+        .annotate(total_registros=Count('registros'))
+        .order_by('codigo')
+    )
+    if filtro_depto == 'sgc':
+        qs = qs.filter(Q(departamento__isnull=True) | Q(departamento__codigo__iexact='SGC'))
+    elif filtro_depto.isdigit():
+        qs = qs.filter(departamento_id=int(filtro_depto))
+    if filtro_modo:
+        qs = qs.filter(modo_registro=filtro_modo)
+    if filtro_visibilidad:
+        qs = qs.filter(visibilidad=filtro_visibilidad)
+    if filtro_estado == 'activo':
+        qs = qs.filter(activo=True)
+    elif filtro_estado == 'inactivo':
+        qs = qs.filter(activo=False)
+    if buscar:
+        qs = qs.filter(
+            Q(codigo__icontains=buscar)
+            | Q(nombre__icontains=buscar)
+            | Q(departamento__nombre__icontains=buscar)
+            | Q(departamento__codigo__icontains=buscar),
+        )
+
+    todos_formatos = list(qs)
+    if not request.user.perfil.es_administrador:
+        from .jefatura import departamentos_jefados
+
+        concesiones_map = svc_acceso.mapa_concesiones_usuario(request.user)
+        jefados = departamentos_jefados(request.user)
+        todos_formatos = [
+            f for f in todos_formatos
+            if svc_acceso.puede_usar_formato(
+                request.user,
+                f,
+                para_crear=False,
+                concesiones_map=concesiones_map,
+                jefados=jefados,
+            )
+            or (f.departamento_id and f.departamento_id in jefados)
+        ]
+
+    grupo_sgc = []
+    grupos_depto_map = {}
+    for fmt in todos_formatos:
+        if _es_formato_sgc(fmt):
+            grupo_sgc.append(fmt)
+        else:
+            depto = fmt.departamento
+            bucket = grupos_depto_map.setdefault(
+                depto.id, {'departamento': depto, 'formatos': []},
+            )
+            bucket['formatos'].append(fmt)
+
+    grupos_departamento = sorted(
+        grupos_depto_map.values(),
+        key=lambda g: (g['departamento'].nombre or '').lower(),
+    )
+
+    return render(request, 'documentos/configuracion/formatos_lista.html', {
+        'formatos': todos_formatos,
+        'grupo_sgc': grupo_sgc,
+        'grupos_departamento': grupos_departamento,
+        'departamentos': departamentos_activos(),
+        'modos': Formato.MODO_REGISTRO_CHOICES,
+        'visibilidades': Formato._meta.get_field('visibilidad').choices,
+        'filtro_departamento': filtro_depto,
+        'filtro_modo': filtro_modo,
+        'filtro_visibilidad': filtro_visibilidad,
+        'filtro_estado': filtro_estado,
+        'q': buscar,
+    })
 
 
 @login_required(login_url='/login/')
@@ -6095,14 +6281,25 @@ def formato_crear(request):
         messages.error(request, 'Solo los administradores pueden crear formatos.')
         return redirect('documentos:formatos_lista')
     from .forms import FormatoForm
+    from .services import acceso_formato as svc_acceso
+
     if request.method == 'POST':
         form = FormatoForm(request.POST, request.FILES)
         if form.is_valid():
             formato = form.save()
             messages.success(request, f'Formato "{formato.codigo}" creado correctamente.')
+            if formato.modo_registro == 'archivo':
+                return redirect('documentos:formatos_lista')
             return redirect('documentos:formato_constructor', formato_id=formato.id)
     else:
-        form = FormatoForm()
+        initial = {}
+        depto_id = (request.GET.get('departamento') or '').strip()
+        if depto_id.isdigit():
+            depto = Departamento.objects.filter(pk=int(depto_id), activo=True).first()
+            if depto:
+                initial['departamento'] = depto.pk
+                initial['codigo'] = svc_acceso.sugerir_siguiente_codigo_formato(depto)
+        form = FormatoForm(initial=initial)
     return render(request, 'documentos/configuracion/formato_form.html', {
         'form': form, 'accion': 'Crear',
     })
@@ -6118,8 +6315,10 @@ def formato_editar(request, formato_id):
     if request.method == 'POST':
         form = FormatoForm(request.POST, request.FILES, instance=formato)
         if form.is_valid():
-            form.save()
+            formato = form.save()
             messages.success(request, f'Formato "{formato.codigo}" actualizado correctamente.')
+            if formato.modo_registro == 'archivo':
+                return redirect('documentos:formatos_lista')
             return redirect('documentos:formato_constructor', formato_id=formato.id)
     else:
         form = FormatoForm(instance=formato)
@@ -6161,6 +6360,12 @@ def formato_constructor(request, formato_id):
     if not _admin_required(request):
         return redirect('documentos:mis_documentos')
     formato = get_object_or_404(Formato, id=formato_id)
+    if formato.modo_registro == 'archivo':
+        messages.info(
+            request,
+            'Este formato es de tipo Archivo adjunto y no utiliza constructor de campos web.',
+        )
+        return redirect('documentos:formatos_lista')
     secciones = formato.get_secciones()
     campos_por_seccion = {}
     for seccion in secciones:
@@ -6586,81 +6791,156 @@ def _contexto_registro(request):
 
 @login_required(login_url='/login/')
 def registros_lista(request):
-    """Listado global de registros visibles para el usuario."""
-    from .services import registros as svc
+    """Delega al Hub unificado de Formularios y Registros (Fase 1)."""
+    from .views_hub_formatos import registros_hub
 
-    qs = svc.registros_visibles(request.user).select_related(
-        'formato', 'responsable', 'aprobador',
-    )
-    formato_id = request.GET.get('formato') or ''
-    estado = request.GET.get('estado') or ''
-    buscar = (request.GET.get('q') or '').strip()
-    if formato_id.isdigit():
-        qs = qs.filter(formato_id=int(formato_id))
-    if estado:
-        qs = qs.filter(estado=estado)
-    if buscar:
-        qs = qs.filter(
-            Q(titulo__icontains=buscar) | Q(formato_codigo__icontains=buscar),
+    return registros_hub(request)
+
+
+def _via_y_validar_registro(request, formato, *, previo=None):
+    """Valida respuestas dinámicas o archivo adjunto según ``modo_registro``."""
+    modo = formato.modo_registro
+    if modo == 'archivo':
+        via = 'archivo'
+    elif modo == 'hibrido':
+        via_req = (request.POST.get('via_registro') or 'web').strip()
+        via = via_req if via_req in ('web', 'archivo') else 'web'
+    else:
+        via = 'web'
+
+    if via == 'archivo':
+        respuestas = {}
+        archivo_nuevo = request.FILES.get('archivo')
+        errores = []
+        if archivo_nuevo:
+            nombre_up = str(getattr(archivo_nuevo, 'name', '') or '').lower()
+            if not nombre_up.endswith(('.xlsx', '.pdf')):
+                errores.append(
+                    'En vía archivo adjunto solo se admiten archivos .xlsx o .pdf.',
+                )
+        else:
+            prev_arch = getattr(previo, 'archivo', None) if previo else None
+            nombre_prev = str(getattr(prev_arch, 'name', '') or '').lower()
+            if not nombre_prev or not nombre_prev.endswith(('.xlsx', '.pdf')):
+                errores.append(
+                    'Debes adjuntar el archivo llenado (XLSX o PDF) para este formato.',
+                )
+        return via, respuestas, errores
+
+    respuestas, errores = validar_respuestas(formato, request.POST, parcial=False)
+    return via, respuestas, errores
+
+
+def _via_inicial_registro(formato, registro=None):
+    if formato.modo_registro == 'archivo':
+        return 'archivo'
+    if formato.modo_registro == 'hibrido' and registro is not None:
+        if registro.archivo and not (registro.respuestas or {}):
+            return 'archivo'
+    return 'web'
+
+
+def _obtener_documento_contexto(request, contexto_id):
+    """Valida UUID, existencia y permiso de edición sobre el documento de contexto."""
+    try:
+        doc_uuid = uuid.UUID(str(contexto_id))
+    except (ValueError, TypeError):
+        messages.error(request, 'El documento de contexto no es válido.')
+        return None, redirect('documentos:registros_lista')
+    doc = get_object_or_404(Documento, uuid=doc_uuid)
+    if (not puede_editar_documento(request.user, doc)
+            and not request.user.perfil.es_administrador):
+        messages.error(
+            request, 'No tienes permisos sobre el documento de contexto.',
         )
-    page = Paginator(qs.order_by('-creado'), 20).get_page(
-        request.GET.get('page', 1),
-    )
-    return render(request, 'documentos/registros_lista.html', {
-        'registros': page,
-        'page_obj': page,
-        'formatos': Formato.objects.filter(
-            activo=True, permite_registros=True,
-        ).order_by('codigo'),
-        'filtro_formato': formato_id,
-        'filtro_estado': estado,
-        'q': buscar,
-        'estados': RegistroFormato.ESTADO_CHOICES,
-    })
+        return None, redirect('documentos:mis_documentos')
+    return doc, None
 
 
 @login_required(login_url='/login/')
 def registro_crear(request):
-    """Crea un registro (formulario lleno) de un formato habilitado."""
+    """Crea un registro (formulario lleno o archivo adjunto) de un formato."""
+    from .services import acceso_formato as svc_acceso
     from .services import registros as svc
 
     formato_id = request.GET.get('formato') or request.POST.get('formato')
-    contexto_tipo, contexto_id = _contexto_registro(request)
-    documento_contexto = None
-    if contexto_tipo == 'documento' and contexto_id:
-        documento_contexto = get_object_or_404(Documento, uuid=contexto_id)
-        if (not puede_editar_documento(request.user, documento_contexto)
-                and not request.user.perfil.es_administrador):
-            messages.error(
-                request, 'No tienes permisos sobre el documento de contexto.',
-            )
-            return redirect('documentos:mis_documentos')
-
-    if not formato_id:
+    if not formato_id or not str(formato_id).isdigit():
         messages.error(request, 'Selecciona un formato que permita registros.')
         return redirect('documentos:registros_lista')
     formato = get_object_or_404(
-        Formato, pk=formato_id, activo=True, permite_registros=True,
+        Formato.objects.select_related('departamento').prefetch_related(
+            'departamentos_compartidos',
+        ),
+        pk=int(formato_id),
+        activo=True,
+        permite_registros=True,
     )
 
+    contexto_tipo, contexto_id = _contexto_registro(request)
+    if (
+        contexto_tipo in svc.CONTEXTOS_VISTA_EXCLUSIVA
+        or formato.codigo in svc_acceso.CODIGOS_VISTA_EXCLUSIVA
+    ):
+        messages.error(
+            request,
+            'Este formato se administra desde su módulo específico.',
+        )
+        return redirect('documentos:registros_lista')
+
+    if not svc_acceso.puede_usar_formato(request.user, formato, para_crear=True):
+        messages.error(
+            request,
+            'No tienes permisos para crear registros en este formato.',
+        )
+        return redirect('documentos:registros_lista')
+
+    documento_contexto = None
+    if formato.requiere_contexto_documento:
+        if contexto_tipo != 'documento' or not contexto_id:
+            messages.error(
+                request,
+                'Este formato requiere vincularse a un documento de contexto.',
+            )
+            return redirect(
+                'documentos:registro_formato_lista', codigo=formato.codigo,
+            )
+        documento_contexto, redir = _obtener_documento_contexto(
+            request, contexto_id,
+        )
+        if redir is not None:
+            return redir
+    else:
+        if contexto_tipo == 'documento' and contexto_id:
+            documento_contexto, redir = _obtener_documento_contexto(
+                request, contexto_id,
+            )
+            if redir is not None:
+                return redir
+        else:
+            contexto_tipo = 'operativo'
+            contexto_id = formato.codigo
+
     respuestas = {}
+    via_registro = _via_inicial_registro(formato)
     if request.method == 'POST':
         form = RegistroFormatoForm(request.POST, request.FILES)
-        respuestas, errores = validar_respuestas(
-            formato, request.POST, parcial=False,
+        via_registro, respuestas, errores = _via_y_validar_registro(
+            request, formato,
         )
         if form.is_valid() and not errores:
-            from django.db import transaction
-
             from .services.versiones import registrar_version
 
+            cerrar_directo = (
+                not formato.requiere_aprobacion
+                and request.POST.get('cerrar_directo') == '1'
+            )
             with transaction.atomic():
                 registro = form.save(commit=False)
                 registro.formato = formato
                 registro.formato_codigo = formato.codigo
                 registro.formato_version = formato.version
                 registro.formato_edicion = formato.edicion
-                registro.contexto_tipo = contexto_tipo or 'documento'
+                registro.contexto_tipo = contexto_tipo
                 registro.contexto_id = contexto_id
                 registro.responsable = request.user
                 registro.respuestas = respuestas
@@ -6668,7 +6948,17 @@ def registro_crear(request):
                 registrar_version(
                     registro, request.user, resumen='Alta de registro',
                 )
-            messages.success(request, 'Registro guardado correctamente.')
+            if cerrar_directo:
+                try:
+                    svc.enviar_a_revision(registro, request.user)
+                    messages.success(
+                        request,
+                        'Registro guardado y cerrado (sin aprobación requerida).',
+                    )
+                except (ValueError, PermissionError) as exc:
+                    messages.warning(request, str(exc))
+            else:
+                messages.success(request, 'Registro guardado correctamente.')
             return redirect(
                 'documentos:registro_detalle', registro_uuid=registro.uuid,
             )
@@ -6681,6 +6971,7 @@ def registro_crear(request):
         'form': form,
         'formato': formato,
         'respuestas': respuestas,
+        'via_registro': via_registro,
         'contexto_tipo': contexto_tipo,
         'contexto_id': contexto_id,
         'documento_contexto': documento_contexto,
@@ -6691,12 +6982,18 @@ def registro_crear(request):
 
 @login_required(login_url='/login/')
 def registro_editar(request, registro_uuid):
+    from .services import acceso_formato as svc_acceso
     from .services import registros as svc
 
     registro = get_object_or_404(
-        RegistroFormato.objects.select_related('formato'), uuid=registro_uuid,
+        RegistroFormato.objects.select_related('formato', 'formato__departamento'),
+        uuid=registro_uuid,
     )
-    if not svc.puede_editar_registro(request.user, registro):
+    if (
+        registro.contexto_tipo in svc.CONTEXTOS_VISTA_EXCLUSIVA
+        or registro.formato.codigo in svc_acceso.CODIGOS_VISTA_EXCLUSIVA
+        or not svc.puede_editar_registro(request.user, registro)
+    ):
         messages.error(request, 'Este registro no se puede editar.')
         return redirect(
             'documentos:registro_detalle', registro_uuid=registro.uuid,
@@ -6704,16 +7001,22 @@ def registro_editar(request, registro_uuid):
 
     formato = registro.formato
     respuestas = dict(registro.respuestas or {})
+    via_registro = _via_inicial_registro(formato, registro)
     if request.method == 'POST':
         form = RegistroFormatoForm(
             request.POST, request.FILES, instance=registro,
         )
-        nuevas, errores = validar_respuestas(formato, request.POST, parcial=False)
+        via_registro, nuevas, errores = _via_y_validar_registro(
+            request, formato, previo=registro,
+        )
         if form.is_valid() and not errores:
-            from django.db import transaction
-
             from .services.versiones import registrar_version
 
+            cerrar_directo = (
+                not formato.requiere_aprobacion
+                and request.POST.get('cerrar_directo') == '1'
+            )
+            archivos_por_borrar = []
             with transaction.atomic():
                 previo = RegistroFormato.objects.select_for_update().get(
                     pk=registro.pk,
@@ -6722,27 +7025,41 @@ def registro_editar(request, registro_uuid):
                 cambio_respuestas = (
                     dict(previo.respuestas or {}) != dict(nuevas or {})
                 )
-                hubo_cambios = cambio_respuestas or (
-                    previo.titulo != actualizado.titulo
+                subio_archivo = bool(request.FILES.get('archivo'))
+                cambio_a_web = (
+                    via_registro == 'web'
+                    and not subio_archivo
+                    and not previo.respuestas
+                    and bool(previo.archivo)
+                )
+                hubo_cambios = (
+                    cambio_respuestas
+                    or subio_archivo
+                    or cambio_a_web
+                    or previo.titulo != actualizado.titulo
                     or previo.fecha != actualizado.fecha
                 )
                 actualizado.respuestas = nuevas
                 actualizado.estado = 'borrador'
-                subio_archivo = bool(request.FILES.get('archivo'))
                 if subio_archivo:
-                    # El archivo recién subido reemplaza al anterior: se borra
-                    # el previo para no dejarlo huérfano en el almacenamiento.
-                    if previo.archivo:
-                        previo.archivo.delete(save=False)
-                elif cambio_respuestas and str(
-                    previo.archivo.name if previo.archivo else '',
-                ).lower().endswith('.xlsx'):
-                    # El XLSX generado ya no representa las respuestas.
-                    previo.archivo.delete(save=False)
+                    if previo.archivo and previo.archivo.name:
+                        archivos_por_borrar.append(
+                            (previo.archivo.storage, previo.archivo.name),
+                        )
+                elif cambio_a_web or (
+                    cambio_respuestas
+                    and str(previo.archivo.name if previo.archivo else '').lower().endswith('.xlsx')
+                ):
+                    if previo.archivo and previo.archivo.name:
+                        archivos_por_borrar.append(
+                            (previo.archivo.storage, previo.archivo.name),
+                        )
                     actualizado.archivo = ''
-                if (cambio_respuestas or subio_archivo) and previo.archivo_pdf:
-                    # El PDF previo tampoco representa el registro.
-                    previo.archivo_pdf.delete(save=False)
+                if (cambio_respuestas or subio_archivo or cambio_a_web) and previo.archivo_pdf:
+                    if previo.archivo_pdf.name:
+                        archivos_por_borrar.append(
+                            (previo.archivo_pdf.storage, previo.archivo_pdf.name),
+                        )
                     actualizado.archivo_pdf = ''
                 actualizado.save()
                 if hubo_cambios:
@@ -6750,10 +7067,28 @@ def registro_editar(request, registro_uuid):
                         actualizado, request.user,
                         resumen='Edición de registro',
                     )
-            messages.success(request, 'Registro actualizado.')
+            for storage_ant, nombre_ant in archivos_por_borrar:
+                try:
+                    if nombre_ant and storage_ant.exists(nombre_ant):
+                        storage_ant.delete(nombre_ant)
+                except OSError:
+                    pass
+            if cerrar_directo:
+                try:
+                    svc.enviar_a_revision(actualizado, request.user)
+                    messages.success(
+                        request,
+                        'Registro actualizado y cerrado (sin aprobación requerida).',
+                    )
+                except (ValueError, PermissionError) as exc:
+                    messages.warning(request, str(exc))
+            else:
+                messages.success(request, 'Registro actualizado.')
             return redirect(
                 'documentos:registro_detalle', registro_uuid=registro.uuid,
             )
+        if via_registro == 'web':
+            respuestas = nuevas
         for error in errores:
             messages.error(request, error)
     else:
@@ -6763,6 +7098,7 @@ def registro_editar(request, registro_uuid):
         'form': form,
         'formato': formato,
         'respuestas': respuestas,
+        'via_registro': via_registro,
         'contexto_tipo': registro.contexto_tipo,
         'contexto_id': registro.contexto_id,
         'documento_contexto': svc.documento_de_contexto(registro),
@@ -6802,6 +7138,9 @@ def registro_detalle(request, registro_uuid):
     )
     from .services.versiones import versiones as versiones_registro
 
+    puede_exportar_xlsx = svc.puede_exportar_xlsx_registro(registro)
+    puede_ver_pdf = svc.puede_ver_pdf_registro(registro)
+
     return render(request, 'documentos/registro_detalle.html', {
         'registro': registro,
         'formato': registro.formato,
@@ -6809,6 +7148,8 @@ def registro_detalle(request, registro_uuid):
         'documento_contexto': svc.documento_de_contexto(registro),
         'puede_editar': svc.puede_editar_registro(request.user, registro),
         'puede_aprobar': svc.puede_aprobar_registro(request.user, registro),
+        'puede_exportar_xlsx': puede_exportar_xlsx,
+        'puede_ver_pdf': puede_ver_pdf,
         'credencial': svc_firmas.obtener_credencial(request.user),
         'firmas': FirmaElectronica.para(registro).order_by('-creado'),
         'distribuciones': registro.distribuciones.select_related(
@@ -6828,7 +7169,13 @@ def registro_enviar(request, registro_uuid):
     registro = get_object_or_404(RegistroFormato, uuid=registro_uuid)
     try:
         svc.enviar_a_revision(registro, request.user)
-        messages.success(request, 'Registro enviado a revisión.')
+        if registro.estado == 'aprobado':
+            messages.success(
+                request,
+                'Registro cerrado y completado (sin aprobación requerida).',
+            )
+        else:
+            messages.success(request, 'Registro enviado a revisión.')
     except (ValueError, PermissionError) as exc:
         messages.error(request, str(exc))
     return redirect('documentos:registro_detalle', registro_uuid=registro.uuid)
@@ -6894,9 +7241,12 @@ def registro_xlsx(request, registro_uuid):
             'documentos:registro_detalle', registro_uuid=registro.uuid,
         )
     nombre = f'{registro.formato_codigo}_{registro.uuid.hex[:8]}.xlsx'
-    return FileResponse(
+    respuesta = FileResponse(
         io.BytesIO(contenido), as_attachment=True, filename=nombre,
     )
+    respuesta['X-Content-Type-Options'] = 'nosniff'
+    respuesta['Cache-Control'] = 'no-store'
+    return respuesta
 
 
 @login_required(login_url='/login/')
@@ -6907,13 +7257,23 @@ def registro_pdf(request, registro_uuid):
     if not svc.puede_ver_registro(request.user, registro):
         raise Http404
     ruta = svc.exportar_registro_pdf(registro)
-    if not ruta:
+    if not ruta or not os.path.exists(ruta):
         messages.error(request, 'No se pudo generar el PDF del registro.')
         return redirect(
             'documentos:registro_detalle', registro_uuid=registro.uuid,
         )
     nombre = f'{registro.formato_codigo}_{registro.uuid.hex[:8]}.pdf'
-    return FileResponse(open(ruta, 'rb'), as_attachment=True, filename=nombre)
+    try:
+        fh = open(ruta, 'rb')
+    except OSError:
+        messages.error(request, 'El archivo PDF no está disponible en disco.')
+        return redirect(
+            'documentos:registro_detalle', registro_uuid=registro.uuid,
+        )
+    respuesta = FileResponse(fh, as_attachment=True, filename=nombre)
+    respuesta['X-Content-Type-Options'] = 'nosniff'
+    respuesta['Cache-Control'] = 'no-store'
+    return respuesta
 
 
 # =============================================================================

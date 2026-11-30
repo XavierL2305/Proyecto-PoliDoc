@@ -9,17 +9,65 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 2rem;
+    margin-bottom: 1.5rem;
     flex-wrap: wrap;
     gap: 1rem;
   }
   .page-header h1 { font-size: 1.5rem; font-weight: 700; color: var(--color-text); margin: 0; }
+  .filtros-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: 1rem;
+    margin-bottom: 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+  }
+  .filtros-card .form-group { margin: 0; flex: 1 1 160px; }
+  .filtros-card .form-label { display: block; font-size: 0.78rem; font-weight: 500; margin-bottom: 0.3rem; color: var(--color-muted); }
+  .fmt-grupo-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    margin-bottom: 1.25rem;
+    overflow: hidden;
+  }
+  .fmt-grupo-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.9rem 1.25rem;
+    background: var(--color-bg-alt);
+    border-bottom: 1px solid var(--color-border);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+  }
+  .fmt-grupo-summary::-webkit-details-marker { display: none; }
+  .fmt-grupo-title {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-text);
+  }
+  .fmt-grupo-chevron { transition: transform 0.15s ease; color: var(--color-muted); }
+  details[open] .fmt-grupo-chevron { transform: rotate(90deg); }
 </style>
 {% endblock %}
 
 {% block app_content %}
 <div class="page-header">
-  <h1>Formatos / Formularios</h1>
+  <div>
+    <h1>Formatos / Formularios</h1>
+    <p style="font-size:0.875rem;color:var(--color-muted);margin:0.25rem 0 0;">
+      Catálogo administrativo agrupado por departamento, modalidad y visibilidad.
+    </p>
+  </div>
   {% if user.perfil.es_administrador %}
   <a href="{% url 'documentos:formato_crear' %}" class="btn btn--primary btn--sm">
     <i class="fa-solid fa-plus"></i> Nuevo Formato
@@ -27,86 +75,100 @@
   {% endif %}
 </div>
 
-<div class="table-container">
-  <table class="table table--hover">
-    <thead>
-      <tr>
-        <th>Código</th>
-        <th>Nombre</th>
-        <th>Versión</th>
-        <th>Edición</th>
-        <th>Vigencia</th>
-        <th>Operaciones</th>
-        <th>Estado</th>
-        <th>Visibilidad</th>
-        {% if user.perfil.es_administrador %}
-        <th>Acciones</th>
-        {% endif %}
-      </tr>
-    </thead>
-    <tbody>
-      {% for formato in formatos %}
-      <tr>
-        <td><strong>{{ formato.codigo }}</strong></td>
-        <td>{{ formato.nombre }}</td>
-        <td>{{ formato.version }}</td>
-        <td>{{ formato.edicion }}</td>
-        <td>{{ formato.fecha_vigencia|date:"d/m/Y"|default:"-" }}</td>
-        <td>
-          {% if formato.aplica_creacion %}<span class="badge badge--success" style="font-size:0.65rem;">Creación</span>{% endif %}
-          {% if formato.aplica_modificacion %}<span class="badge badge--success" style="font-size:0.65rem;">Modificación</span>{% endif %}
-          {% if formato.aplica_eliminacion %}<span class="badge badge--success" style="font-size:0.65rem;">Eliminación</span>{% endif %}
-          {% if not formato.aplica_creacion and not formato.aplica_modificacion and not formato.aplica_eliminacion %}
-          <span class="badge" style="font-size:0.65rem;background:var(--color-info-light);color:var(--color-info);" data-tooltip="Se llena y exporta desde su propio flujo (no desde Crear/Editar documento).">Planilla automática</span>
-          {% endif %}
-        </td>
-        <td>
-          {% if formato.activo %}
-          <span class="badge badge--success">Activo</span>
-          {% else %}
-          <span class="badge badge--danger">Inactivo</span>
-          {% endif %}
-        </td>
-        <td>{{ formato.get_visibilidad_display }}</td>
-        {% if user.perfil.es_administrador %}
-        <td>
-          <div class="actions">
-            <a href="{% url 'documentos:formato_constructor' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Constructor" data-tooltip-position="top">
-              <i class="fa-solid fa-wand-magic-sparkles"></i>
-            </a>
-            <a href="{% url 'documentos:formato_preview' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Preview" data-tooltip-position="top">
-              <i class="fa-solid fa-eye"></i>
-            </a>
-            <a href="{% url 'documentos:formato_editar' formato_id=formato.id %}" class="btn btn--ghost btn--sm" data-tooltip="Editar" data-tooltip-position="top">
-              <i class="fa-solid fa-pen"></i>
-            </a>
-            {% if formato.activo %}
-            <form method="post" action="{% url 'documentos:formato_eliminar' formato_id=formato.id %}" style="display: inline;">
-              {% csrf_token %}
-              <button type="submit" class="btn btn--ghost btn--sm" onclick="return confirm('¿Desactivar este formato?')">
-                <i class="fa-solid fa-trash"></i>
-              </button>
-            </form>
-            {% else %}
-            <form method="post" action="{% url 'documentos:formato_reactivar' formato_id=formato.id %}" style="display: inline;">
-              {% csrf_token %}
-              <button type="submit" class="btn btn--ghost btn--sm" data-tooltip="Reactivar" data-tooltip-position="top">
-                <i class="fa-solid fa-rotate-right"></i>
-              </button>
-            </form>
-            {% endif %}
-          </div>
-        </td>
-        {% endif %}
-      </tr>
-      {% empty %}
-      <tr>
-        <td colspan="9" style="text-align: center; padding: 2rem; color: var(--color-muted);">
-          No hay formatos registrados.
-        </td>
-      </tr>
+<form method="get" class="filtros-card">
+  <div class="form-group">
+    <label class="form-label" for="id_f_depto">Departamento</label>
+    <select name="departamento" id="id_f_depto" class="form-input form-select">
+      <option value="">Todos</option>
+      <option value="sgc" {% if filtro_departamento == 'sgc' %}selected{% endif %}>SGC — Transversales</option>
+      {% for d in departamentos %}
+      <option value="{{ d.id }}" {% if filtro_departamento == d.id|stringformat:'s' %}selected{% endif %}>
+        {{ d.codigo }} — {{ d.nombre }}
+      </option>
       {% endfor %}
-    </tbody>
-  </table>
+    </select>
+  </div>
+  <div class="form-group" style="flex:0 1 170px;">
+    <label class="form-label" for="id_f_modo">Modo</label>
+    <select name="modo_registro" id="id_f_modo" class="form-input form-select">
+      <option value="">Todos</option>
+      {% for val, lbl in modos %}
+      <option value="{{ val }}" {% if filtro_modo == val %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="flex:0 1 190px;">
+    <label class="form-label" for="id_f_vis">Visibilidad</label>
+    <select name="visibilidad" id="id_f_vis" class="form-input form-select">
+      <option value="">Todas</option>
+      {% for val, lbl in visibilidades %}
+      <option value="{{ val }}" {% if filtro_visibilidad == val %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="flex:0 1 130px;">
+    <label class="form-label" for="id_f_est">Estado</label>
+    <select name="estado" id="id_f_est" class="form-input form-select">
+      <option value="">Todos</option>
+      <option value="activo" {% if filtro_estado == 'activo' %}selected{% endif %}>Activos</option>
+      <option value="inactivo" {% if filtro_estado == 'inactivo' %}selected{% endif %}>Inactivos</option>
+    </select>
+  </div>
+  <div class="form-group" style="flex:1 1 200px;">
+    <label class="form-label" for="id_f_q">Buscar</label>
+    <input type="text" name="q" id="id_f_q" value="{{ q }}" class="form-input" placeholder="Código, nombre o área...">
+  </div>
+  <div style="display:flex;gap:0.5rem;">
+    <button type="submit" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-filter"></i> Filtrar
+    </button>
+    {% if filtro_departamento or filtro_modo or filtro_visibilidad or filtro_estado or q %}
+    <a href="{% url 'documentos:formatos_lista' %}" class="btn btn--ghost btn--sm">Limpiar</a>
+    {% endif %}
+  </div>
+</form>
+
+{% if grupo_sgc %}
+<details open class="fmt-grupo-card">
+  <summary class="fmt-grupo-summary">
+    <span class="fmt-grupo-title">
+      <i class="fa-solid fa-chevron-right fmt-grupo-chevron"></i>
+      <i class="fa-solid fa-globe" style="color:var(--color-primary);"></i>
+      SGC — Sistema / Transversales
+      <span class="badge badge--info">{{ grupo_sgc|length }}</span>
+    </span>
+    {% if user.perfil.es_administrador %}
+    <a href="{% url 'documentos:formato_crear' %}" class="btn btn--ghost btn--sm" onclick="event.stopPropagation();">
+      <i class="fa-solid fa-plus"></i> Nuevo
+    </a>
+    {% endif %}
+  </summary>
+  {% include 'documentos/configuracion/_formatos_tabla_admin.html' with items=grupo_sgc %}
+</details>
+{% endif %}
+
+{% for g in grupos_departamento %}
+<details open class="fmt-grupo-card">
+  <summary class="fmt-grupo-summary">
+    <span class="fmt-grupo-title">
+      <i class="fa-solid fa-chevron-right fmt-grupo-chevron"></i>
+      <i class="fa-solid fa-building" style="color:var(--color-primary);"></i>
+      {{ g.departamento.codigo }} — {{ g.departamento.nombre }}
+      <span class="badge badge--info">{{ g.formatos|length }}</span>
+    </span>
+    {% if user.perfil.es_administrador %}
+    <a href="{% url 'documentos:formato_crear' %}?departamento={{ g.departamento.id }}" class="btn btn--ghost btn--sm" onclick="event.stopPropagation();">
+      <i class="fa-solid fa-plus"></i> Nuevo en {{ g.departamento.codigo }}
+    </a>
+    {% endif %}
+  </summary>
+  {% include 'documentos/configuracion/_formatos_tabla_admin.html' with items=g.formatos %}
+</details>
+{% endfor %}
+
+{% if not grupo_sgc and not grupos_departamento %}
+<div class="fmt-grupo-card" style="padding:2.5rem;text-align:center;color:var(--color-muted);">
+  No hay formatos registrados{% if filtro_departamento or filtro_modo or filtro_visibilidad or filtro_estado or q %} con los filtros aplicados{% endif %}.
 </div>
+{% endif %}
 {% endblock %}

@@ -10,9 +10,10 @@ y no repartida en condicionales de plantilla (SOLID: una sola fuente).
 URLS_DOCUMENTACION = frozenset({
     'catalogo',
     'mis_documentos',
-    'registros_lista', 'registro_crear', 'registro_editar',
+    'registros_lista', 'registro_formato_lista', 'registro_crear', 'registro_editar',
     'registro_detalle', 'registro_enviar', 'registro_aprobar',
     'registro_rechazar', 'registro_xlsx', 'registro_pdf',
+    'registro_descargar_archivo', 'formato_descargar_plantilla',
     'registro_distribuir', 'registro_subir_acuse',
     'registro_revocar_distribucion', 'registro_constancia',
     'bandeja_aprobaciones',
@@ -34,6 +35,8 @@ URLS_DOCUMENTACION = frozenset({
     'minutas_lista', 'minuta_crear', 'minuta_editar', 'minuta_detalle',
     'minuta_descargar', 'minuta_acceso', 'minuta_revocar',
     'organigrama_index', 'organigrama_constructor', 'organigrama_visor',
+    'contexto_lista', 'contexto_iniciar', 'contexto_workspace',
+    'contexto_cambiar_estado', 'contexto_descargar',
 })
 
 #: ``url_name`` de páginas que pertenecen al grupo "Configuración".
@@ -54,6 +57,7 @@ URLS_CONFIGURACION = frozenset({
     'formatos_lista', 'formato_crear', 'formato_editar', 'formato_eliminar',
     'formato_reactivar', 'formato_constructor', 'formato_publicar',
     'formato_preview', 'formato_regenerar_preview',
+    'formato_accesos', 'formato_acceso_revocar',
     'seccion_crear', 'seccion_editar', 'seccion_eliminar',
     'campo_crear', 'campo_editar', 'campo_eliminar',
     'gestionar_usuarios', 'ver_usuario',
@@ -109,6 +113,11 @@ def navegacion(request):
             )
         except Exception:  # noqa: BLE001
             contexto['nav_minutas'] = False
+        try:
+            from documentos.views_contexto import puede_acceder_contexto
+            contexto['nav_contexto_anual'] = puede_acceder_contexto(usuario)
+        except Exception:  # noqa: BLE001
+            contexto['nav_contexto_anual'] = False
         try:
             from documentos.services import organigrama as org_svc
             puede_editar_org = org_svc.puede_construir_organigrama(

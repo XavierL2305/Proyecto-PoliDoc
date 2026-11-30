@@ -216,6 +216,8 @@ class FirmaRegistroFormato(Firmable):
         return info
 
     def puede_firmar(self, obj, usuario):
+        from ..jefatura import aprobadores_que_repr
+
         actual = type(obj)._default_manager.filter(pk=obj.pk).values(
             'estado', 'aprobador_id',
         ).first()
@@ -225,7 +227,7 @@ class FirmaRegistroFormato(Firmable):
         es_admin = bool(
             getattr(getattr(usuario, 'perfil', None), 'es_administrador', False)
         )
-        if aprobador_id and aprobador_id != usuario.id and not es_admin:
+        if not es_admin and (not aprobador_id or aprobador_id not in aprobadores_que_repr(usuario)):
             raise ErrorFirma('No eres el aprobador de este registro.')
 
     def contenido(self, obj):

@@ -550,6 +550,63 @@
           </div>
 
 
+          {% if es_dpr_digital and dpr_datos %}
+          <div class="detail-card" style="margin-bottom: 1.5rem;">
+            <div class="detail-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
+              <h3><i class="fa-solid fa-diagram-next" style="color:var(--color-primary); margin-right:.35rem;"></i> Estructura del Proceso (SGC-FOR-017)</h3>
+              <span class="badge badge--info">{{ dpr_datos.tipo_proceso|upper }}</span>
+            </div>
+            <div class="detail-body">
+              <div class="detail-row">
+                <span class="detail-label">Dueño del proceso</span>
+                <span class="detail-value">{{ dpr_datos.dueno_proceso|default:"—" }}</span>
+              </div>
+              <div class="detail-row">
+                <span class="detail-label">Cliente del proceso</span>
+                <span class="detail-value">{{ dpr_datos.cliente|default:"—" }}</span>
+              </div>
+              <div class="detail-row">
+                <span class="detail-label">Salidas / Receptores</span>
+                <span class="detail-value">{{ dpr_datos.salidas_proceso|default:"—" }}{% if dpr_datos.receptores_proceso %} → {{ dpr_datos.receptores_proceso }}{% endif %}</span>
+              </div>
+              {% if dpr_datos.objetivo_general %}
+              <div style="margin-top:0.75rem;">
+                <span class="detail-label">Objetivo General</span>
+                <p style="margin:0.25rem 0 0; font-size:0.875rem;">{{ dpr_datos.objetivo_general }}</p>
+              </div>
+              {% endif %}
+              {% if dpr_datos.alcance %}
+              <div style="margin-top:0.75rem;">
+                <span class="detail-label">Alcance</span>
+                <p style="margin:0.25rem 0 0; font-size:0.875rem;">{{ dpr_datos.alcance }}</p>
+              </div>
+              {% endif %}
+              {% if indicadores_dpr %}
+              <div style="margin-top:1rem;">
+                <span class="detail-label">Indicadores de Gestión Vinculados ({{ indicadores_dpr|length }})</span>
+                <div style="display:flex; flex-direction:column; gap:.45rem; margin-top:.45rem;">
+                  {% for vinc in indicadores_dpr %}
+                  <div style="padding:.5rem .7rem; border:1px solid var(--color-border); border-radius:var(--radius); display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;">
+                    <div>
+                      {% if puede_ver_indicadores_catalogo %}
+                      <a href="{% url 'documentos:indicador_detalle' indicador_uuid=vinc.indicador.uuid %}" style="font-weight:600;">
+                        {{ vinc.indicador.nombre }}
+                      </a>
+                      {% else %}
+                      <span style="font-weight:600;">{{ vinc.indicador.nombre }}</span>
+                      {% endif %}
+                      <div style="font-size:.78rem; color:var(--color-muted);">{{ vinc.indicador.formula_legible }}</div>
+                    </div>
+                    <span class="badge badge--secondary">{{ vinc.frecuencia_efectiva_display }}{% if vinc.responsable_efectivo %} · {{ vinc.responsable_efectivo }}{% endif %}</span>
+                  </div>
+                  {% endfor %}
+                </div>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+          {% endif %}
+
           {% if documento.afecta_todos or departamentos_afectados %}
           <div class="detail-card" style="margin-bottom: 1.5rem;">
             <div class="detail-header"><h3>Departamentos Afectados</h3></div>
@@ -1226,6 +1283,75 @@
               <button type="submit" class="btn btn--danger">Revocar</button>
             </div>
           </form>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if formatos_asociados_detalle %}
+      <!-- Formularios asociados a este procedimiento / DPR -->
+      <div class="detail-card" style="margin-top:1.5rem;">
+        <div class="detail-header" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+          <h3 style="margin:0;"><i class="fa-solid fa-table-list"></i> Formularios asociados a este procedimiento</h3>
+          <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registros_lista' %}">Abrir Hub</a>
+        </div>
+        <div class="detail-body">
+          <div class="table-container" style="border:none;border-radius:0;">
+            <table class="table table--hover">
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Formulario</th>
+                  <th>Modalidad / Frecuencia</th>
+                  <th style="text-align:right;">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in formatos_asociados_detalle %}
+                {% with f=item.formato %}
+                <tr>
+                  <td style="white-space:nowrap;"><strong>{{ f.codigo }}</strong></td>
+                  <td style="white-space:normal;overflow-wrap:anywhere;">{{ f.nombre }}</td>
+                  <td>
+                    <span class="badge {% if f.modo_registro == 'archivo' %}badge--secondary{% elif f.modo_registro == 'hibrido' %}badge--warning{% else %}badge--info{% endif %}" style="font-size:0.7rem;">
+                      {{ f.get_modo_registro_display }}
+                    </span>
+                    <span style="font-size:0.78rem;color:var(--color-muted);margin-left:0.35rem;">{{ f.get_frecuencia_display }}</span>
+                  </td>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <div class="actions" style="justify-content:flex-end;">
+                      {% if f.plantilla_xlsx %}
+                      <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=f.id tipo='xlsx' %}" class="btn btn--ghost btn--sm">
+                        <i class="fa-solid fa-file-excel"></i> Plantilla
+                      </a>
+                      {% endif %}
+                      {% if item.es_contexto_anual %}
+                      <a href="{% url 'documentos:contexto_lista' %}" class="btn btn--primary btn--sm">
+                        <i class="fa-solid fa-compass"></i> Ir a Contexto Anual
+                      </a>
+                      {% else %}
+                      <a href="{% url 'documentos:registro_formato_lista' codigo=f.codigo %}" class="btn btn--ghost btn--sm">
+                        Historial
+                      </a>
+                      {% endif %}
+                      {% if item.puede_crear %}
+                      {% if f.requiere_contexto_documento %}
+                      <a href="{% url 'documentos:registro_crear' %}?formato={{ f.id }}&contexto_tipo=documento&contexto_id={{ documento.uuid }}" class="btn btn--primary btn--sm">
+                        <i class="fa-solid fa-plus"></i> Nuevo registro
+                      </a>
+                      {% else %}
+                      <a href="{% url 'documentos:registro_crear' %}?formato={{ f.id }}" class="btn btn--primary btn--sm">
+                        <i class="fa-solid fa-plus"></i> Nuevo registro
+                      </a>
+                      {% endif %}
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+                {% endwith %}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
       {% endif %}
