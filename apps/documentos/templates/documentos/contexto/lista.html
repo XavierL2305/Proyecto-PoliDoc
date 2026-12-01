@@ -46,7 +46,7 @@
   </form>
 </div>
 
-{% if es_admin %}
+{% if ve_todos_deptos %}
 <div class="ctx-kpis">
   <div class="ctx-kpi">
     <div class="ctx-kpi__val">{{ totales.total_deptos }}</div>
@@ -165,9 +165,15 @@
           <td style="text-align:right;">
             {% if fila.analisis %}
             <div style="display:inline-flex; gap:.35rem; flex-wrap:wrap; justify-content:flex-end;">
+              {% if fila.puede_editar or es_admin %}
               <a href="{% url 'documentos:contexto_workspace' analisis_uuid=fila.analisis.uuid %}" class="btn btn--primary btn--sm">
                 <i class="fa-solid fa-pen-to-square"></i> Abrir
               </a>
+              {% else %}
+              <a href="{% url 'documentos:contexto_workspace' analisis_uuid=fila.analisis.uuid %}" class="btn btn--ghost btn--sm">
+                <i class="fa-solid fa-eye"></i> Ver
+              </a>
+              {% endif %}
               <a href="{% url 'documentos:contexto_descargar' analisis_uuid=fila.analisis.uuid formato='pdf' %}" class="btn btn--ghost btn--sm" title="Descargar PDF">
                 <i class="fa-solid fa-file-pdf"></i>
               </a>
@@ -175,7 +181,7 @@
                 <i class="fa-solid fa-file-excel"></i>
               </a>
             </div>
-            {% else %}
+            {% elif fila.puede_iniciar %}
             <div style="display:inline-flex; gap:.35rem; flex-wrap:wrap; justify-content:flex-end;">
               <form method="post" action="{% url 'documentos:contexto_iniciar' %}" style="display:inline;">
                 {% csrf_token %}
@@ -197,6 +203,8 @@
               </form>
               {% endif %}
             </div>
+            {% else %}
+            <span style="font-size:.8rem; color:var(--color-muted);">Pendiente por el departamento</span>
             {% endif %}
           </td>
         </tr>

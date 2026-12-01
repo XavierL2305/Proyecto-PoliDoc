@@ -6,6 +6,12 @@
   var urlsEl = document.getElementById('ctx-urls-data');
   if (!initialEl || !catEl || !urlsEl) return;
 
+  var prevEl = document.getElementById('ctx-prev-summary-data');
+  var prevSummary = null;
+  if (prevEl && prevEl.textContent) {
+    try { prevSummary = JSON.parse(prevEl.textContent); } catch (e) { prevSummary = null; }
+  }
+
   var state = JSON.parse(initialEl.textContent);
   var cat = JSON.parse(catEl.textContent);
   var urls = JSON.parse(urlsEl.textContent);
@@ -15,6 +21,26 @@
   var savingInProgress = false;
   var openGuides = {};
   var refTablasAbiertas = false;
+  var DASH_STORAGE_KEY = 'polidoc_ctx_dash_open';
+  var filtroSeveridadRiesgos = '';
+  var dashTimer = null;
+
+  function leerPreferenciaDash() {
+    try {
+      var stored = window.localStorage.getItem(DASH_STORAGE_KEY);
+      if (stored === '1') return true;
+      if (stored === '0') return false;
+    } catch (e) { /* almacenamiento no disponible */ }
+    return !puedeEditar;
+  }
+
+  function guardarPreferenciaDash(abierto) {
+    try {
+      window.localStorage.setItem(DASH_STORAGE_KEY, abierto ? '1' : '0');
+    } catch (e) { /* almacenamiento no disponible */ }
+  }
+
+  var dashDetailOpen = leerPreferenciaDash();
 
   function hasUnsavedChanges() {
     return Boolean(dirty.factores || dirty.riesgos || dirty.planes);
@@ -111,6 +137,409 @@
     document.getElementById('cnt-foda').textContent = cntFoda;
     document.getElementById('cnt-riesgos').textContent = cntRiesgos;
     document.getElementById('cnt-planes').textContent = cntPlanes;
+  }
+
+  function avgPlanes(lista) {
+    if (!lista.length) return 0;
+    var suma = lista.reduce(function (s, p) { return s + (Number(p.avance_promedio) || 0); }, 0);
+    return Math.round(suma / lista.length);
+  }
+
+  function calcularMetricasDashboard() {
+    var foda = { F: 0, D: 0, O: 0, A: 0 };
+    var sinClasificar = 0;
+    var vaciosDesc = 0;
+    var porDimPorter = {};
+    var porDimPestel = {};
+    var sinClasifPorter = false;
+    var sinClasifPestel = false;
+    var vacioDescPorter = false;
+    var vacioDescPestel = false;
+
+    state.factores.forEach(function (f) {
+      var dimMap = f.herramienta === 'porter' ? porDimPorter : porDimPestel;
+      dimMap[f.dimension] = (dimMap[f.dimension] || 0) + 1;
+      var cl = (f.clasificacion || '').toUpperCase();
+      if (Object.prototype.hasOwnProperty.call(foda, cl)) {
+        foda[cl] += 1;
+      } else {
+        sinClasificar += 1;
+        if (f.herramienta === 'porter') sinClasifPorter = true;
+        else sinClasifPestel = true;
+      }
+      if (!String(f.descripcion || '').trim()) {
+        vaciosDesc += 1;
+        if (f.herramienta === 'porter') vacioDescPorter = true;
+        else vacioDescPestel = true;
+      }
+    });
+
+    var porterDims = cat.dimensiones_porter.map(function (d) {
+      return { clave: d.clave, nombre: d.nombre, count: porDimPorter[d.clave] || 0 };
+    });
+    var pestelDims = cat.dimensiones_pestel.map(function (d) {
+      return { clave: d.clave, nombre: d.nombre, count: porDimPestel[d.clave] || 0 };
+    });
+    var porterCubiertas = porterDims.filter(function (d) { return d.count > 0; }).length;
+    var pestelCubiertas = pestelDims.filter(function (d) { return d.count > 0; }).length;
+
+    var totalCausas = state.factores.length;
+    var clasificados = foda.F + foda.D + foda.O + foda.A;
+
+    var severidades = { EXTREMO: 0, ALTO: 0, MODERADO: 0, BAJO: 0, sinEvaluar: 0 };
+    var matriz = {};
+    [1, 2, 3, 4, 5].forEach(function (p) {
+      matriz[p] = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    });
+    var internos = 0;
+    var externos = 0;
+    var riesgosIncompletos = 0;
+
+    state.riesgos.forEach(function (r) {
+      if (r.origen === 'interno') internos += 1;
+      else externos += 1;
+      var sev = r.severidad || '';
+      if (Object.prototype.hasOwnProperty.call(severidades, sev)) severidades[sev] += 1;
+      else severidades.sinEvaluar += 1;
+
+      var p = parseInt(r.probabilidad, 10);
+      var i = parseInt(r.impacto, 10);
+      if (p >= 1 && p <= 5 && i >= 1 && i <= 5) {
+        matriz[p][i] += 1;
+      }
+      if (!r.tipo_riesgo || !sev || !r.opcion_tratamiento) {
+        riesgosIncompletos += 1;
+      }
+    });
+
+    var riesgosTotal = state.riesgos.length;
+    var riesgosCriticos = severidades.EXTREMO + severidades.ALTO;
+
+    var ptrTotal = state.ptr.length;
+    var paoTotal = state.pao.length;
+    var allPlanes = state.ptr.concat(state.pao);
+    var planesTotal = allPlanes.length;
+    var avancePtr = avgPlanes(state.ptr);
+    var avancePao = avgPlanes(state.pao);
+    var avanceGlobal = avgPlanes(allPlanes);
+
+    var accionesTotal = 0;
+    var accionesCompletadas = 0;
+    var accionesEnCurso = 0;
+    var accionesSinIniciar = 0;
+    var planesIncompletos = 0;
+    var cruces = { DO: 0, FA: 0, DA: 0, FO: 0 };
+    var recursos = {};
+    cat.recursos_plan.forEach(function (rec) { recursos[rec] = 0; });
+
+    allPlanes.forEach(function (pl) {
+      var cruce = pl.tipo === 'PAO' ? 'FO' : (pl.tipo_cruce || '');
+      if (Object.prototype.hasOwnProperty.call(cruces, cruce)) cruces[cruce] += 1;
+      (pl.recursos || []).forEach(function (rec) {
+        if (Object.prototype.hasOwnProperty.call(recursos, rec)) recursos[rec] += 1;
+      });
+      var accs = pl.acciones || [];
+      var accionesValidas = 0;
+      accs.forEach(function (a) {
+        if (String(a.descripcion || '').trim()) accionesValidas += 1;
+        accionesTotal += 1;
+        var av = Number(a.avance) || 0;
+        if (av >= 100) accionesCompletadas += 1;
+        else if (av > 0) accionesEnCurso += 1;
+        else accionesSinIniciar += 1;
+      });
+      if (!String(pl.estrategia || '').trim() || !String(pl.responsables || '').trim() || accionesValidas === 0) {
+        planesIncompletos += 1;
+      }
+    });
+
+    var e1 = (porterCubiertas > 0 && pestelCubiertas > 0) ? 100 : (totalCausas > 0 ? 50 : 0);
+    var e2 = (clasificados > 0 && sinClasificar === 0 && vaciosDesc === 0) ? 100 : (clasificados > 0 ? 50 : 0);
+    var e3 = 0;
+    if (riesgosTotal > 0) {
+      e3 = Math.round(((riesgosTotal - riesgosIncompletos) / riesgosTotal) * 100);
+    } else if (clasificados > 0 && (foda.D + foda.A) === 0 && !dirty.factores) {
+      e3 = 100;
+    }
+    var e4 = 0;
+    if (planesTotal > 0) {
+      e4 = Math.round(((planesTotal - planesIncompletos) / planesTotal) * 100);
+    } else if (e3 === 100 && riesgosCriticos === 0 && foda.O === 0 && !dirty.factores && !dirty.riesgos) {
+      e4 = 100;
+    }
+
+    var etapas = [e1, e2, e3, e4];
+    var completitudPct = Math.round((e1 + e2 + e3 + e4) / 4);
+    var etapasListas = etapas.filter(function (v) { return v === 100; }).length;
+
+    var pendientes = [];
+    if (vaciosDesc > 0) {
+      pendientes.push({
+        label: vaciosDesc + ' causa(s) sin descripción',
+        tab: vacioDescPorter || !vacioDescPestel ? 'porter' : 'pestel',
+        tono: 'warn',
+      });
+    }
+    if (sinClasificar > 0) {
+      pendientes.push({
+        label: sinClasificar + ' causa(s) sin clasificar FODA',
+        tab: sinClasifPorter || !sinClasifPestel ? 'porter' : 'pestel',
+        tono: 'warn',
+      });
+    }
+    if (severidades.sinEvaluar > 0) {
+      pendientes.push({
+        label: severidades.sinEvaluar + ' riesgo(s) sin severidad',
+        tab: 'riesgos',
+        filtroSev: 'PENDIENTE',
+        tono: 'danger',
+      });
+    }
+    var otrosRiesgosInc = Math.max(0, riesgosIncompletos - severidades.sinEvaluar);
+    if (otrosRiesgosInc > 0) {
+      pendientes.push({
+        label: otrosRiesgosInc + ' riesgo(s) sin tipo o tratamiento',
+        tab: 'riesgos',
+        filtroSev: '',
+        tono: 'warn',
+      });
+    }
+    if (planesIncompletos > 0) {
+      pendientes.push({
+        label: planesIncompletos + ' plan(es) PTR/PAO por completar',
+        tab: 'planes',
+        tono: 'info',
+      });
+    }
+
+    var deltas = null;
+    if (prevSummary) {
+      deltas = {
+        anio: prevSummary.anio,
+        factores: totalCausas - (prevSummary.factores_total || 0),
+        criticos: riesgosCriticos - (prevSummary.riesgos_criticos || 0),
+        avance: avanceGlobal - (prevSummary.avance_global || 0),
+      };
+    }
+
+    return {
+      totalCausas: totalCausas,
+      clasificados: clasificados,
+      sinClasificar: sinClasificar,
+      foda: foda,
+      porterDims: porterDims,
+      pestelDims: pestelDims,
+      porterCubiertas: porterCubiertas,
+      pestelCubiertas: pestelCubiertas,
+      riesgosTotal: riesgosTotal,
+      internos: internos,
+      externos: externos,
+      severidades: severidades,
+      riesgosCriticos: riesgosCriticos,
+      riesgosIncompletos: riesgosIncompletos,
+      matriz: matriz,
+      ptrTotal: ptrTotal,
+      paoTotal: paoTotal,
+      planesTotal: planesTotal,
+      avancePtr: avancePtr,
+      avancePao: avancePao,
+      avanceGlobal: avanceGlobal,
+      accionesTotal: accionesTotal,
+      accionesCompletadas: accionesCompletadas,
+      accionesEnCurso: accionesEnCurso,
+      accionesSinIniciar: accionesSinIniciar,
+      planesIncompletos: planesIncompletos,
+      cruces: cruces,
+      recursos: recursos,
+      completitudPct: completitudPct,
+      etapasListas: etapasListas,
+      pendientes: pendientes,
+      deltas: deltas,
+    };
+  }
+
+  function renderDeltaHtml(diff, etiqueta, positivoEsBueno, anioPrev, sufijo) {
+    if (diff === null || diff === undefined) return '';
+    var pref = diff > 0 ? '+' : '';
+    var valorTxt = diff === 0 ? '=' : (pref + diff + (sufijo || ''));
+    var txt = etiqueta + valorTxt + ' vs ' + anioPrev;
+    var cls = 'ctx-dash-delta--flat';
+    if (diff !== 0) {
+      var bueno = positivoEsBueno ? diff > 0 : diff < 0;
+      cls = bueno ? 'ctx-dash-delta--good' : 'ctx-dash-delta--warn';
+    }
+    return '<span class="ctx-dash-delta ' + cls + '">' + esc(txt) + '</span>';
+  }
+
+  function renderMiniMatrizHtml(matriz) {
+    var html = '<table class="ctx-mini-matrix"><thead><tr><th>P \\ I</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody>';
+    [5, 4, 3, 2, 1].forEach(function (p) {
+      html += '<tr><th>P' + p + '</th>';
+      [1, 2, 3, 4, 5].forEach(function (i) {
+        var sev = cat.matriz_severidad[p][i];
+        var cnt = matriz[p][i] || 0;
+        var cls = 'ctx-mini-cell ctx-mini-cell--' + sev + (cnt === 0 ? ' is-zero' : '') + (filtroSeveridadRiesgos === sev ? ' is-selected' : '');
+        html += '<td><button type="button" class="' + cls + '" data-dash-tab="riesgos" data-dash-sev="' + esc(sev) + '" title="P' + p + ' × I' + i + ': ' + esc(sev) + ' (' + cnt + ')">' + cnt + '</button></td>';
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+    return html;
+  }
+
+  function renderDashboard() {
+    var host = document.getElementById('ctx-dashboard');
+    if (!host) return;
+    var m = calcularMetricasDashboard();
+
+    var fodaTotal = m.clasificados || 1;
+    var segF = ((m.foda.F / fodaTotal) * 100).toFixed(1);
+    var segD = ((m.foda.D / fodaTotal) * 100).toFixed(1);
+    var segO = ((m.foda.O / fodaTotal) * 100).toFixed(1);
+    var segA = ((m.foda.A / fodaTotal) * 100).toFixed(1);
+
+    var proxPaso = 'Todo listo para revisión y aprobación SGC.';
+    if (state.estado === 'aprobado') proxPaso = 'Análisis oficial aprobado y vigente.';
+    else if (hasUnsavedChanges()) proxPaso = 'Hay cambios locales pendientes de guardar.';
+    else if (m.pendientes.length) proxPaso = m.pendientes[0].label + '.';
+
+    var html = '<div class="ctx-dash-grid">';
+
+    // Tarjeta 1: Diagnóstico y FODA
+    html += '<button type="button" class="ctx-dash-card" data-dash-tab="foda" title="Ir a Matriz FODA">';
+    html += '  <div class="ctx-dash-card__top"><span><i class="fa-solid fa-sitemap"></i> Diagnóstico y FODA</span><span class="ctx-dash-pill ctx-dash-pill--neutral">Porter ' + m.porterCubiertas + '/5 · PESTEL ' + m.pestelCubiertas + '/6</span></div>';
+    html += '  <div class="ctx-dash-card__val"><span>' + m.totalCausas + ' causas</span>' + (m.deltas ? renderDeltaHtml(m.deltas.factores, '', true, m.deltas.anio, '') : '') + '</div>';
+    html += '  <div class="ctx-dash-pills">';
+    html += '    <span class="ctx-dash-pill ctx-dash-pill--F">F: ' + m.foda.F + '</span>';
+    html += '    <span class="ctx-dash-pill ctx-dash-pill--D">D: ' + m.foda.D + '</span>';
+    html += '    <span class="ctx-dash-pill ctx-dash-pill--O">O: ' + m.foda.O + '</span>';
+    html += '    <span class="ctx-dash-pill ctx-dash-pill--A">A: ' + m.foda.A + '</span>';
+    if (m.sinClasificar > 0) {
+      html += '  <span class="ctx-dash-pill ctx-dash-pill--neutral">' + m.sinClasificar + ' sin clasif.</span>';
+    }
+    html += '  </div>';
+    html += '</button>';
+
+    // Tarjeta 2: Riesgos SGC-IDL-002
+    html += '<button type="button" class="ctx-dash-card" data-dash-tab="riesgos" data-dash-sev="" title="Ir a Análisis de Riesgos">';
+    html += '  <div class="ctx-dash-card__top"><span><i class="fa-solid fa-shield-halved"></i> Mapa de Riesgos</span><span class="ctx-dash-pill ctx-dash-pill--neutral">Int ' + m.internos + ' · Ext ' + m.externos + '</span></div>';
+    html += '  <div class="ctx-dash-card__val"><span>' + m.riesgosTotal + ' activos</span>' + (m.deltas ? renderDeltaHtml(m.deltas.criticos, 'Críticos ', false, m.deltas.anio, '') : '') + '</div>';
+    html += '  <div class="ctx-dash-pills">';
+    html += '    <span class="ctx-sev ctx-sev--EXTREMO">Ext: ' + m.severidades.EXTREMO + '</span>';
+    html += '    <span class="ctx-sev ctx-sev--ALTO">Alt: ' + m.severidades.ALTO + '</span>';
+    html += '    <span class="ctx-sev ctx-sev--MODERADO">Mod: ' + m.severidades.MODERADO + '</span>';
+    html += '    <span class="ctx-sev ctx-sev--BAJO">Baj: ' + m.severidades.BAJO + '</span>';
+    if (m.severidades.sinEvaluar > 0) {
+      html += '  <span class="ctx-dash-pill ctx-dash-pill--neutral">' + m.severidades.sinEvaluar + ' pend.</span>';
+    }
+    html += '  </div>';
+    html += '</button>';
+
+    // Tarjeta 3: Planes PTR y PAO
+    html += '<button type="button" class="ctx-dash-card" data-dash-tab="planes" title="Ir a Planes PTR y PAO">';
+    html += '  <div class="ctx-dash-card__top"><span><i class="fa-solid fa-list-check"></i> Planes PTR / PAO</span><span class="ctx-dash-pill ctx-dash-pill--neutral">' + m.ptrTotal + ' PTR · ' + m.paoTotal + ' PAO</span></div>';
+    html += '  <div class="ctx-dash-card__val"><span>' + m.avanceGlobal + '%</span>' + (m.deltas ? renderDeltaHtml(m.deltas.avance, '', true, m.deltas.anio, '%') : '') + '</div>';
+    html += '  <div class="ctx-dash-progress"><div class="ctx-dash-progress__fill" style="width:' + m.avanceGlobal + '%; background:#16a34a;"></div></div>';
+    html += '  <div class="ctx-dash-card__sub">' + (m.accionesTotal ? (m.accionesCompletadas + ' de ' + m.accionesTotal + ' acciones al 100%') : 'Sin acciones de seguimiento aún') + '</div>';
+    html += '</button>';
+
+    // Tarjeta 4: Preparación y botón colapsable
+    html += '<div class="ctx-dash-card">';
+    html += '  <div class="ctx-dash-card__top"><span><i class="fa-solid fa-gauge-high"></i> Preparación</span><button type="button" class="btn btn--ghost btn--sm" data-dash-toggle aria-expanded="' + (dashDetailOpen ? 'true' : 'false') + '" aria-controls="ctx-dash-detail" style="padding:.15rem .5rem; font-size:.73rem;"><i class="fa-solid fa-' + (dashDetailOpen ? 'chevron-up' : 'chart-simple') + '"></i> ' + (dashDetailOpen ? 'Ocultar detalle' : 'Ver detalle visual') + '</button></div>';
+    html += '  <div class="ctx-dash-card__val"><span>' + m.completitudPct + '%</span><span class="ctx-dash-pill ctx-dash-pill--neutral">' + m.etapasListas + '/4 etapas</span></div>';
+    html += '  <div class="ctx-dash-progress"><div class="ctx-dash-progress__fill" style="width:' + m.completitudPct + '%;"></div></div>';
+    html += '  <div class="ctx-dash-card__sub">' + esc(proxPaso) + '</div>';
+    html += '</div>';
+
+    html += '</div>';
+
+    // Franja condicional de brechas accionables o sincronización pendiente
+    if (m.pendientes.length || dirty.factores || dirty.riesgos) {
+      html += '<div class="ctx-dash-alerts"><strong style="color:var(--color-muted);"><i class="fa-solid fa-bolt"></i> Pendientes:</strong>';
+      m.pendientes.forEach(function (p) {
+        var extra = p.filtroSev !== undefined ? (' data-dash-sev="' + esc(p.filtroSev) + '"') : '';
+        html += '<button type="button" class="ctx-dash-chip ctx-dash-chip--' + esc(p.tono) + '" data-dash-tab="' + esc(p.tab) + '"' + extra + '>' + esc(p.label) + '</button>';
+      });
+      if (dirty.factores || dirty.riesgos) {
+        html += '<button type="button" class="ctx-dash-chip ctx-dash-chip--warn" data-dash-save="1"><i class="fa-solid fa-floppy-disk"></i> Guardar para sincronizar Riesgos y PTR/PAO</button>';
+      }
+      html += '</div>';
+    }
+
+    // Panel visual colapsable (Propuesta B)
+    html += '<div id="ctx-dash-detail" class="ctx-dash-detail"' + (dashDetailOpen ? '' : ' hidden') + '>';
+
+    // Micro-panel 1: Balance FODA y cobertura de dimensiones
+    var intCount = m.foda.F + m.foda.D;
+    var extCount = m.foda.O + m.foda.A;
+    html += '<div class="ctx-dash-panel">';
+    html += '  <h3><span>Balance FODA y Cobertura</span><span style="font-size:.75rem; font-weight:500; color:var(--color-muted);">Int ' + intCount + ' · Ext ' + extCount + '</span></h3>';
+    html += '  <div class="ctx-foda-bar" title="F ' + m.foda.F + ' · D ' + m.foda.D + ' · O ' + m.foda.O + ' · A ' + m.foda.A + '">';
+    if (m.clasificados > 0) {
+      html += '    <div class="ctx-foda-seg ctx-foda-seg--F" style="width:' + segF + '%;"></div>';
+      html += '    <div class="ctx-foda-seg ctx-foda-seg--D" style="width:' + segD + '%;"></div>';
+      html += '    <div class="ctx-foda-seg ctx-foda-seg--O" style="width:' + segO + '%;"></div>';
+      html += '    <div class="ctx-foda-seg ctx-foda-seg--A" style="width:' + segA + '%;"></div>';
+    }
+    html += '  </div>';
+    html += '  <div style="font-size:.74rem; font-weight:700; color:var(--color-muted); margin-top:.45rem;">5 Fuerzas de Porter (' + m.porterCubiertas + '/5)</div>';
+    html += '  <div class="ctx-dim-chips">';
+    m.porterDims.forEach(function (d) {
+      html += '<button type="button" class="ctx-dim-chip ' + (d.count ? 'is-covered' : 'is-empty') + '" data-dash-tab="porter">' + esc(d.nombre) + ' (' + d.count + ')</button>';
+    });
+    html += '  </div>';
+    html += '  <div style="font-size:.74rem; font-weight:700; color:var(--color-muted); margin-top:.55rem;">PESTEL (' + m.pestelCubiertas + '/6)</div>';
+    html += '  <div class="ctx-dim-chips">';
+    m.pestelDims.forEach(function (d) {
+      html += '<button type="button" class="ctx-dim-chip ' + (d.count ? 'is-covered' : 'is-empty') + '" data-dash-tab="pestel">' + esc(d.nombre) + ' (' + d.count + ')</button>';
+    });
+    html += '  </div>';
+    html += '</div>';
+
+    // Micro-panel 2: Mini Matriz 5x5 interactiva
+    html += '<div class="ctx-dash-panel">';
+    html += '  <h3><span>Matriz de Riesgos 5×5 (Tabla N°4)</span><span style="font-size:.74rem; font-weight:500; color:var(--color-muted);">Clic filtra riesgos</span></h3>';
+    html += renderMiniMatrizHtml(m.matriz);
+    html += '  <div class="ctx-dash-pills" style="margin-top:.55rem;">';
+    ['EXTREMO', 'ALTO', 'MODERADO', 'BAJO'].forEach(function (sev) {
+      html += '<button type="button" class="ctx-dash-chip" data-dash-tab="riesgos" data-dash-sev="' + sev + '" style="padding:.12rem .45rem; font-size:.71rem;' + (filtroSeveridadRiesgos === sev ? ' border-color:var(--color-primary);' : '') + '">' + sev + ': ' + m.severidades[sev] + '</button>';
+    });
+    if (m.severidades.sinEvaluar > 0) {
+      html += '<button type="button" class="ctx-dash-chip ctx-dash-chip--warn" data-dash-tab="riesgos" data-dash-sev="PENDIENTE" style="padding:.12rem .45rem; font-size:.71rem;">Pend.: ' + m.severidades.sinEvaluar + '</button>';
+    }
+    html += '  </div>';
+    html += '</div>';
+
+    // Micro-panel 3: Ejecución PTR vs PAO y Recursos
+    html += '<div class="ctx-dash-panel">';
+    html += '  <h3><span>Ejecución PTR / PAO y Recursos</span><span style="font-size:.75rem; font-weight:500; color:var(--color-muted);">' + m.planesTotal + ' planes</span></h3>';
+    html += '  <div style="font-size:.77rem; display:flex; justify-content:space-between; margin-bottom:.2rem;"><span>PTR — Riesgos (' + m.ptrTotal + ')</span><strong>' + m.avancePtr + '%</strong></div>';
+    html += '  <div class="ctx-dash-progress" style="margin-bottom:.55rem;"><div class="ctx-dash-progress__fill" style="width:' + m.avancePtr + '%; background:#d97706;"></div></div>';
+    html += '  <div style="font-size:.77rem; display:flex; justify-content:space-between; margin-bottom:.2rem;"><span>PAO — Oportunidades (' + m.paoTotal + ')</span><strong>' + m.avancePao + '%</strong></div>';
+    html += '  <div class="ctx-dash-progress" style="margin-bottom:.6rem;"><div class="ctx-dash-progress__fill" style="width:' + m.avancePao + '%; background:#2563eb;"></div></div>';
+    html += '  <div style="font-size:.75rem; color:var(--color-muted); margin-bottom:.5rem;">Acciones: <strong>' + m.accionesCompletadas + '</strong> al 100% · <strong>' + m.accionesEnCurso + '</strong> en curso · <strong>' + m.accionesSinIniciar + '</strong> en 0%</div>';
+    html += '  <div class="ctx-dash-pills" style="margin-bottom:.45rem;">';
+    ['DO', 'FA', 'DA', 'FO'].forEach(function (cr) {
+      html += '<span class="ctx-dash-pill ctx-dash-pill--neutral">' + cr + ': ' + m.cruces[cr] + '</span>';
+    });
+    html += '  </div>';
+    html += '  <div class="ctx-dash-pills">';
+    cat.recursos_plan.forEach(function (rec) {
+      html += '<span class="ctx-dash-pill ctx-dash-pill--neutral">' + esc(rec) + ': ' + (m.recursos[rec] || 0) + '</span>';
+    });
+    html += '  </div>';
+    html += '</div>';
+
+    html += '</div>';
+    host.innerHTML = html;
+  }
+
+  function scheduleDashboardRender() {
+    if (dashTimer) window.clearTimeout(dashTimer);
+    dashTimer = window.setTimeout(function () {
+      dashTimer = null;
+      renderDashboard();
+    }, 150);
   }
 
   function previewCodigosEnVivo() {
@@ -262,11 +691,36 @@
       return;
     }
 
+    var visibles = [];
+    state.riesgos.forEach(function (r, idx) {
+      if (!filtroSeveridadRiesgos) {
+        visibles.push({ r: r, idx: idx });
+      } else if (filtroSeveridadRiesgos === 'PENDIENTE' && !r.severidad) {
+        visibles.push({ r: r, idx: idx });
+      } else if (r.severidad === filtroSeveridadRiesgos) {
+        visibles.push({ r: r, idx: idx });
+      }
+    });
+
+    if (filtroSeveridadRiesgos) {
+      var lblFiltro = filtroSeveridadRiesgos === 'PENDIENTE' ? 'Pendientes de evaluar' : filtroSeveridadRiesgos;
+      html += '<div class="ctx-filter-bar"><span>Filtrando riesgos por severidad: <strong>' + esc(lblFiltro) + '</strong> (' + visibles.length + ' de ' + state.riesgos.length + ')</span>';
+      html += '<button type="button" class="btn btn--ghost btn--sm js-clear-risk-filter"><i class="fa-solid fa-xmark"></i> Ver todos</button></div>';
+    }
+
+    if (!visibles.length) {
+      html += '<p style="margin:0; font-size:.86rem; color:var(--color-muted);">No hay riesgos que coincidan con el filtro seleccionado.</p></div>';
+      container.innerHTML = html;
+      return;
+    }
+
     html += '<div class="table-wrapper"><table class="table ctx-risk-table">';
     html += '<colgroup><col style="width:6%;"><col style="width:21%;"><col style="width:9%;"><col style="width:12%;"><col style="width:12%;"><col style="width:12%;"><col style="width:10%;"><col style="width:18%;"></colgroup>';
     html += '<thead><tr><th>FODA</th><th>Riesgo</th><th>Origen</th><th>Tipo de Riesgo</th><th>Probabilidad</th><th>Impacto</th><th>Severidad</th><th>Tratamiento y Acción</th></tr></thead><tbody>';
 
-    state.riesgos.forEach(function (r, idx) {
+    visibles.forEach(function (entry) {
+      var r = entry.r;
+      var idx = entry.idx;
       var sevHtml = r.severidad
         ? '<span class="ctx-sev ctx-sev--' + r.severidad + '">' + esc(r.severidad) + ' (' + r.nivel_severidad + ')</span>'
         : '<span style="color:var(--color-muted); font-size:.8rem;">Pendiente</span>';
@@ -389,6 +843,7 @@
   function renderAll() {
     previewCodigosEnVivo();
     actualizarContadores();
+    renderDashboard();
     renderHerramienta('porter', 'tab-porter', cat.dimensiones_porter);
     renderHerramienta('pestel', 'tab-pestel', cat.dimensiones_pestel);
     renderFoda();
@@ -487,23 +942,65 @@
       });
   }
 
+  function activarTab(tabName, opts) {
+    var opciones = opts || {};
+    activeTab = tabName;
+    document.querySelectorAll('.ctx-tab').forEach(function (b) {
+      var active = b.dataset.tab === activeTab;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('.ctx-panel').forEach(function (panel) {
+      panel.hidden = panel.id !== ('tab-' + activeTab);
+    });
+    if (activeTab === 'foda') {
+      previewCodigosEnVivo();
+      renderFoda();
+    }
+    if (activeTab === 'riesgos' && Object.prototype.hasOwnProperty.call(opciones, 'filtroSev')) {
+      filtroSeveridadRiesgos = opciones.filtroSev || '';
+      renderRiesgos();
+      renderDashboard();
+    }
+    if (opciones.scroll) {
+      var tabsBar = document.querySelector('.ctx-tabs');
+      if (tabsBar && typeof tabsBar.scrollIntoView === 'function') {
+        tabsBar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+  }
+
   document.querySelectorAll('.ctx-tab').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      activeTab = btn.dataset.tab;
-      document.querySelectorAll('.ctx-tab').forEach(function (b) {
-        var active = b === btn;
-        b.classList.toggle('is-active', active);
-        b.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-      document.querySelectorAll('.ctx-panel').forEach(function (panel) {
-        panel.hidden = panel.id !== ('tab-' + activeTab);
-      });
-      if (activeTab === 'foda') {
-        previewCodigosEnVivo();
-        renderFoda();
-      }
+      activarTab(btn.dataset.tab);
     });
   });
+
+  var dashHost = document.getElementById('ctx-dashboard');
+  if (dashHost) {
+    dashHost.addEventListener('click', function (ev) {
+      var toggleBtn = ev.target.closest('[data-dash-toggle]');
+      if (toggleBtn) {
+        dashDetailOpen = !dashDetailOpen;
+        guardarPreferenciaDash(dashDetailOpen);
+        renderDashboard();
+        return;
+      }
+      var saveChip = ev.target.closest('[data-dash-save]');
+      if (saveChip) {
+        guardarTabActual();
+        return;
+      }
+      var tabTrigger = ev.target.closest('[data-dash-tab]');
+      if (tabTrigger) {
+        var opts = { scroll: true };
+        if (Object.prototype.hasOwnProperty.call(tabTrigger.dataset, 'dashSev')) {
+          opts.filtroSev = tabTrigger.dataset.dashSev;
+        }
+        activarTab(tabTrigger.dataset.dashTab, opts);
+      }
+    });
+  }
 
   var btnSave = document.getElementById('btn-guardar-activo');
   if (btnSave) btnSave.addEventListener('click', guardarTabActual);
@@ -610,6 +1107,7 @@
           badge.textContent = f.codigo_foda || '—';
         }
         renderFoda();
+        renderDashboard();
       }
     });
     el.addEventListener('input', function (ev) {
@@ -618,6 +1116,7 @@
         var idx = parseInt(row.dataset.idx, 10);
         state.factores[idx].descripcion = ev.target.value;
         markDirty('factores');
+        scheduleDashboardRender();
       }
     });
   });
@@ -628,6 +1127,12 @@
       refTablasAbiertas = !refTablasAbiertas;
       var ref = document.getElementById('ctx-ref-tablas');
       if (ref) ref.hidden = !refTablasAbiertas;
+      return;
+    }
+    if (ev.target.closest('.js-clear-risk-filter')) {
+      filtroSeveridadRiesgos = '';
+      renderRiesgos();
+      renderDashboard();
     }
   });
   tabRiesgos.addEventListener('change', function (ev) {
@@ -655,6 +1160,7 @@
         cell.innerHTML = sevHtml;
       }
     }
+    renderDashboard();
   });
   tabRiesgos.addEventListener('input', function (ev) {
     var tr = ev.target.closest('tr[data-ridx]');
@@ -662,6 +1168,7 @@
     if (ev.target.classList.contains('js-r-accion')) {
       state.riesgos[parseInt(tr.dataset.ridx, 10)].accion_abordar = ev.target.value;
       markDirty('riesgos');
+      scheduleDashboardRender();
     }
   });
 
@@ -694,6 +1201,7 @@
       recalcAvgCard(card, plan);
       markDirty('planes');
       renderPlanes();
+      renderDashboard();
       return;
     }
     var delBtn = ev.target.closest('.js-del-accion');
@@ -703,6 +1211,7 @@
       recalcAvgCard(card, plan);
       markDirty('planes');
       renderPlanes();
+      renderDashboard();
     }
   });
   tabPlanes.addEventListener('change', function (ev) {
@@ -721,6 +1230,7 @@
       plan.acciones[parseInt(row.dataset.aidx, 10)].frecuencia = ev.target.value;
       markDirty('planes');
     }
+    renderDashboard();
   });
   tabPlanes.addEventListener('input', function (ev) {
     var card = ev.target.closest('.ctx-plan-card');
@@ -744,6 +1254,7 @@
         markDirty('planes');
       }
     }
+    scheduleDashboardRender();
   });
 
   document.querySelectorAll('.js-estado-form').forEach(function (form) {

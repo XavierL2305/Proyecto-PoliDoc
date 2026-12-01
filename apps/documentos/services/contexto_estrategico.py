@@ -1157,3 +1157,68 @@ def resumen_cumplimiento_anual(anio, departamentos):
             'avance_global': avance_global,
         })
     return filas, totales
+
+
+def resumen_comparativo_anterior(analisis):
+    """Devuelve métricas agregadas del análisis previo más reciente del mismo depto, o ``None``."""
+    from django.db.models import Avg, Count, Q
+
+    from ..models import (
+        AnalisisContextoAnual, EvaluacionRiesgo, FactorContexto,
+        PlanTratamientoContexto,
+    )
+
+    if analisis is None or not getattr(analisis, 'departamento_id', None):
+        return None
+
+    previo = (
+        AnalisisContextoAnual.objects.filter(
+            departamento_id=analisis.departamento_id,
+            anio__lt=analisis.anio,
+        )
+        .order_by('-anio')
+        .first()
+    )
+    if previo is None:
+        return None
+
+    foda = {'F': 0, 'D': 0, 'O': 0, 'A': 0}
+    factores_total = 0
+    for row in FactorContexto.objects.filter(analisis_id=previo.id).values(
+        'clasificacion',
+    ).annotate(total=Count('id')):
+        subtotal = row['total'] or 0
+        factores_total += subtotal
+        clasif = (row['clasificacion'] or '').upper()
+        if clasif in foda:
+            foda[clasif] = subtotal
+
+    riesgos_agg = EvaluacionRiesgo.objects.filter(
+        analisis_id=previo.id, activo=True,
+    ).aggregate(
+        total=Count('id'),
+        criticos=Count('id', filter=Q(severidad__in=('ALTO', 'EXTREMO'))),
+    )
+
+    planes_agg = PlanTratamientoContexto.objects.filter(
+        analisis_id=previo.id, activo=True,
+    ).aggregate(
+        total=Count('id'),
+        ptr=Count('id', filter=Q(tipo='PTR')),
+        pao=Count('id', filter=Q(tipo='PAO')),
+        avg_avance=Avg('avance_promedio'),
+    )
+
+    return {
+        'anio': previo.anio,
+        'estado': previo.estado,
+        'estado_display': previo.get_estado_display(),
+        'factores_total': factores_total,
+        'foda': foda,
+        'riesgos_total': riesgos_agg['total'] or 0,
+        'riesgos_criticos': riesgos_agg['criticos'] or 0,
+        'planes_total': planes_agg['total'] or 0,
+        'ptr_total': planes_agg['ptr'] or 0,
+        'pao_total': planes_agg['pao'] or 0,
+        'avance_global': round(planes_agg['avg_avance'] or 0),
+    }

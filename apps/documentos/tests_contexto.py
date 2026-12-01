@@ -742,3 +742,282 @@ class ExportacionContextoTest(BaseContextoTest):
         self.assertEqual(r_pdf.status_code, 200)
         self.assertEqual(r_pdf['X-Content-Type-Options'], 'nosniff')
         self.assertIn('no-store', r_pdf['Cache-Control'])
+
+
+class DashboardContextoTest(BaseContextoTest):
+    @staticmethod
+    def _extraer_json_script(response, script_id):
+        import re
+        html = response.content.decode('utf-8')
+        match = re.search(
+            rf'<script id="{re.escape(script_id)}"[^>]*>(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        return json.loads(match.group(1)) if match else '__MISSING__'
+
+    def test_resumen_comparativo_anterior_aislado_y_excluye_inactivos(self):
+        self.assertIsNone(svc.resumen_comparativo_anterior(None))
+
+        # Año previo en otro departamento no debe filtrarse a TI
+        self._poblar_analisis_ejemplo(self.depto_th, anio=2025, usuario=self.user_jefe_th)
+        a2026_ti, _ = svc.obtener_o_crear_analisis(self.depto_ti, 2026, usuario=self.user_jefe_ti)
+        self.assertIsNone(svc.resumen_comparativo_anterior(a2026_ti))
+
+        # Existen 2024 y 2025 para TI -> debe elegir 2025
+        self._poblar_analisis_ejemplo(self.depto_ti, anio=2024, usuario=self.user_jefe_ti)
+        a2025_ti, _ = svc.obtener_o_crear_analisis(self.depto_ti, 2025, usuario=self.user_jefe_ti)
+        svc.guardar_factores(a2025_ti, [
+            {'herramienta': 'porter', 'dimension': 'nuevos_competidores', 'clasificacion': 'F', 'descripcion': 'F1'},
+            {'herramienta': 'porter', 'dimension': 'rivalidad_competidores', 'clasificacion': 'D', 'descripcion': 'D1'},
+            {'herramienta': 'pestel', 'dimension': 'economico', 'clasificacion': 'A', 'descripcion': 'A1'},
+            {'herramienta': 'pestel', 'dimension': 'tecnologico', 'clasificacion': 'O', 'descripcion': 'O1'},
+            {'herramienta': 'pestel', 'dimension': 'social', 'clasificacion': '', 'descripcion': 'Sin clasif'},
+        ], usuario=self.user_jefe_ti)
+
+        riesgos_25 = list(a2025_ti.riesgos.filter(activo=True).order_by('id'))
+        self.assertEqual(len(riesgos_25), 2)
+        svc.guardar_riesgos(a2025_ti, [
+            {
+                'id': r.id, 'tipo_riesgo': 'PROCESOS',
+                'probabilidad': 5, 'impacto': 5,
+                'opcion_tratamiento': 'MODIFICAR LA PROBABILIDAD',
+                'accion_abordar': 'Mitigar',
+            }
+            for r in riesgos_25
+        ], usuario=self.user_jefe_ti)
+
+        planes_25 = list(a2025_ti.planes.filter(activo=True).order_by('tipo', 'id'))
+        self.assertEqual(len(planes_25), 3)  # 2 PTR + 1 PAO
+
+        # Reclasificamos A1 -> F para dejar su riesgo y PTR previos con activo=False
+        factores_reclasif = [
+            {
+                'id': f.id,
+                'herramienta': f.herramienta,
+                'dimension': f.dimension,
+                'clasificacion': 'F' if f.descripcion == 'A1' else f.clasificacion,
+                'descripcion': f.descripcion,
+            }
+            for f in a2025_ti.factores.all().order_by('id')
+        ]
+        svc.guardar_factores(a2025_ti, factores_reclasif, usuario=self.user_jefe_ti)
+        self.assertEqual(EvaluacionRiesgo.objects.filter(analisis=a2025_ti, activo=False).count(), 1)
+        self.assertEqual(PlanTratamientoContexto.objects.filter(analisis=a2025_ti, activo=False).count(), 1)
+
+        activos_planes = list(a2025_ti.planes.filter(activo=True).order_by('tipo'))
+        self.assertEqual(len(activos_planes), 2)  # 1 PTR + 1 PAO
+        svc.guardar_planes(a2025_ti, [
+            {
+                'id': p.id,
+                'tipo_cruce': 'DO' if p.tipo == 'PTR' else 'FO',
+                'estrategia': 'Estrategia prueba',
+                'recursos': ['HUMANOS'],
+                'responsables': 'Jefe TI',
+                'acciones': [{
+                    'descripcion': 'Acción única',
+                    'frecuencia': 'Mensual',
+                    'avance': 40 if p.tipo == 'PTR' else 80,
+                }],
+            }
+            for p in activos_planes
+        ], usuario=self.user_jefe_ti)
+
+        resumen = svc.resumen_comparativo_anterior(a2026_ti)
+        self.assertIsNotNone(resumen)
+        self.assertEqual(resumen['anio'], 2025)
+        self.assertEqual(resumen['factores_total'], 5)
+        self.assertEqual(resumen['foda'], {'F': 2, 'D': 1, 'O': 1, 'A': 0})
+        self.assertEqual(resumen['riesgos_total'], 1)
+        self.assertEqual(resumen['riesgos_criticos'], 1)
+        self.assertEqual(resumen['ptr_total'], 1)
+        self.assertEqual(resumen['pao_total'], 1)
+        self.assertEqual(resumen['planes_total'], 2)
+        self.assertEqual(resumen['avance_global'], 60)
+
+    def test_workspace_renderiza_dashboard_y_comparativo_con_aislamiento(self):
+        # Dato previo en otro departamento no debe aparecer en TI 2026
+        self._poblar_analisis_ejemplo(self.depto_th, anio=2025, usuario=self.user_jefe_th)
+        a2026_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026, usuario=self.user_jefe_ti)
+
+        self.client.force_login(self.user_jefe_ti)
+        url_ws = reverse('documentos:contexto_workspace', args=[a2026_ti.uuid])
+        resp_sin_prev = self.client.get(url_ws)
+        self.assertEqual(resp_sin_prev.status_code, 200)
+        self.assertContains(resp_sin_prev, 'id="ctx-dashboard"')
+        self.assertContains(resp_sin_prev, 'id="ctx-prev-summary-data"')
+        self.assertIsNone(self._extraer_json_script(resp_sin_prev, 'ctx-prev-summary-data'))
+
+        # Creamos año anterior 2025 en TI con 1 riesgo crítico y PTR al 50%
+        a2025_ti, _ = svc.obtener_o_crear_analisis(self.depto_ti, 2025, usuario=self.user_jefe_ti)
+        svc.guardar_factores(a2025_ti, [
+            {'herramienta': 'porter', 'dimension': 'nuevos_competidores', 'clasificacion': 'D', 'descripcion': 'Brecha'},
+        ], usuario=self.user_jefe_ti)
+        r25 = a2025_ti.riesgos.get(activo=True)
+        svc.guardar_riesgos(a2025_ti, [{
+            'id': r25.id, 'tipo_riesgo': 'PROCESOS',
+            'probabilidad': 4, 'impacto': 4,
+            'opcion_tratamiento': 'MODIFICAR LA PROBABILIDAD',
+            'accion_abordar': 'Mitigar brecha',
+        }], usuario=self.user_jefe_ti)
+        p25 = a2025_ti.planes.get(activo=True)
+        svc.guardar_planes(a2025_ti, [{
+            'id': p25.id, 'tipo_cruce': 'DO',
+            'estrategia': 'Plan', 'recursos': ['HUMANOS'], 'responsables': 'Jefe TI',
+            'acciones': [{'descripcion': 'Tarea 1', 'frecuencia': 'Mensual', 'avance': 50}],
+        }], usuario=self.user_jefe_ti)
+
+        resp_con_prev = self.client.get(url_ws)
+        self.assertEqual(resp_con_prev.status_code, 200)
+        prev_json = self._extraer_json_script(resp_con_prev, 'ctx-prev-summary-data')
+        self.assertIsInstance(prev_json, dict)
+        self.assertEqual(prev_json['anio'], 2025)
+        self.assertEqual(prev_json['riesgos_criticos'], 1)
+        self.assertEqual(prev_json['avance_global'], 50)
+
+        # Otro departamento sigue bloqueado
+        self.client.force_login(self.user_jefe_th)
+        self.assertRedirects(
+            self.client.get(url_ws),
+            reverse('documentos:contexto_lista'),
+            fetch_redirect_response=False,
+        )
+
+
+class SeguimientoGerenciaGeneralTest(BaseContextoTest):
+    def test_jefe_gg_ve_tablero_global_workspace_solo_lectura_y_descarga(self):
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+
+        self.client.force_login(self.user_jefe_gg)
+        r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertContains(r_lista, 'Departamentos / Empresas activas')
+        self.assertContains(r_lista, 'TI-FOR-022')
+        self.assertContains(r_lista, self.depto_th.nombre)
+        self.assertContains(r_lista, self.depto_gg.nombre)
+        self.assertContains(r_lista, 'Pendiente por el departamento')
+
+        # Selector superior para iniciar solo ofrece GG (no otros departamentos)
+        self.assertContains(r_lista, f'<option value="{self.depto_gg.id}">')
+        self.assertNotContains(r_lista, f'<option value="{self.depto_ti.id}">')
+        self.assertNotContains(r_lista, f'<option value="{self.depto_th.id}">')
+
+        r_ws = self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid]))
+        self.assertEqual(r_ws.status_code, 200)
+        self.assertFalse(r_ws.context['puede_editar'])
+        self.assertContains(r_ws, 'Vista de seguimiento (solo lectura)')
+        self.assertContains(r_ws, 'id="ctx-dashboard"')
+        self.assertNotContains(r_ws, 'id="btn-guardar-activo"')
+        self.assertNotContains(r_ws, 'Enviar a Revisión')
+
+        with patch('documentos.services.contexto_export.xlsx_bytes_a_pdf') as mock_pdf:
+            r_xlsx = self.client.get(
+                reverse('documentos:contexto_descargar', args=[a_ti.uuid, 'xlsx']),
+            )
+            self.assertEqual(r_xlsx.status_code, 200)
+            mock_pdf.assert_not_called()
+
+    def test_jefe_gg_no_puede_iniciar_clonar_editar_ni_cambiar_estado_ajeno(self):
+        self._poblar_analisis_ejemplo(self.depto_th, anio=2025, usuario=self.user_jefe_th)
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+
+        self.client.force_login(self.user_jefe_gg)
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_th.id,
+            'anio': 2026,
+            'copiar_anterior': '1',
+        })
+        self.assertFalse(
+            AnalisisContextoAnual.objects.filter(departamento=self.depto_th, anio=2026).exists(),
+        )
+
+        for api_name in (
+            'documentos:api_contexto_guardar_factores',
+            'documentos:api_contexto_guardar_riesgos',
+            'documentos:api_contexto_guardar_planes',
+            'documentos:api_contexto_guardar_meta',
+        ):
+            r_api = self.client.post(
+                reverse(api_name, args=[a_ti.uuid]),
+                data=json.dumps({}),
+                content_type='application/json',
+            )
+            self.assertEqual(r_api.status_code, 403)
+
+        for accion in ('enviar', 'aprobar', 'devolver'):
+            self.client.post(
+                reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+                {'accion': accion},
+            )
+            a_ti.refresh_from_db()
+            self.assertEqual(a_ti.estado, 'borrador')
+
+    def test_jefe_gg_si_puede_iniciar_editar_y_enviar_propio_depto_gg(self):
+        self.client.force_login(self.user_jefe_gg)
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_gg.id,
+            'anio': 2026,
+        })
+        a_gg = AnalisisContextoAnual.objects.get(departamento=self.depto_gg, anio=2026)
+
+        r_ws = self.client.get(reverse('documentos:contexto_workspace', args=[a_gg.uuid]))
+        self.assertEqual(r_ws.status_code, 200)
+        self.assertTrue(r_ws.context['puede_editar'])
+        self.assertContains(r_ws, 'id="btn-guardar-activo"')
+        self.assertContains(r_ws, 'Enviar a Revisión')
+
+        r_fac = self.client.post(
+            reverse('documentos:api_contexto_guardar_factores', args=[a_gg.uuid]),
+            data=json.dumps({'factores': [{
+                'herramienta': 'porter',
+                'dimension': 'nuevos_competidores',
+                'clasificacion': 'F',
+                'descripcion': 'Gobernanza consolidada en GG',
+            }]}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_fac.status_code, 200)
+        self.assertTrue(r_fac.json()['ok'])
+
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_gg.uuid]),
+            {'accion': 'enviar'},
+        )
+        a_gg.refresh_from_db()
+        self.assertEqual(a_gg.estado, 'en_revision')
+
+    def test_delegado_de_gg_no_hereda_visibilidad_global(self):
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        a_gg = self._poblar_analisis_ejemplo(self.depto_gg, anio=2026, usuario=self.user_jefe_gg)
+
+        hoy = date.today()
+        DelegacionJefatura.objects.create(
+            departamento=self.depto_gg,
+            jefe=self.user_jefe_gg,
+            delegado=self.user_coordinador,
+            fecha_inicio=hoy - timedelta(days=1),
+            fecha_fin=hoy + timedelta(days=5),
+            motivo='Vacaciones GG',
+            activa=True,
+        )
+
+        self.client.force_login(self.user_coordinador)
+        r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertContains(r_lista, 'GG-FOR-022')
+        self.assertNotContains(r_lista, 'TI-FOR-022')
+        self.assertNotContains(r_lista, 'Departamentos / Empresas activas')
+
+        r_ws_gg = self.client.get(reverse('documentos:contexto_workspace', args=[a_gg.uuid]))
+        self.assertEqual(r_ws_gg.status_code, 200)
+        self.assertTrue(r_ws_gg.context['puede_editar'])
+
+        self.assertRedirects(
+            self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid])),
+            reverse('documentos:contexto_lista'),
+            fetch_redirect_response=False,
+        )
+        self.assertEqual(
+            self.client.get(reverse('documentos:contexto_descargar', args=[a_ti.uuid, 'xlsx'])).status_code,
+            404,
+        )

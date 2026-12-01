@@ -18,6 +18,7 @@ from .jefatura import departamentos_jefados
 from .models import AnalisisContextoAnual, Departamento
 from .services import contexto_estrategico as svc
 from .services import contexto_export as export_svc
+from .services.cambios_estado import es_jefe_gg
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +28,22 @@ def _es_admin(usuario):
     return bool(perfil and perfil.es_administrador)
 
 
-def departamentos_permitidos_contexto(usuario):
-    """``None`` para administradores (acceso total); set de IDs para jefes efectivos."""
+def _es_jefe_gg(usuario):
+    """Solo el jefe natural de Gerencia General (no se propaga a delegados)."""
+    return bool(usuario and getattr(usuario, 'is_authenticated', False) and es_jefe_gg(usuario))
+
+
+def departamentos_visibles_contexto(usuario):
+    """``None`` para administradores y jefe de ``GG`` (seguimiento global); set de IDs para el resto."""
+    if not usuario or not getattr(usuario, 'is_authenticated', False):
+        return set()
+    if _es_admin(usuario) or _es_jefe_gg(usuario):
+        return None
+    return departamentos_jefados(usuario)
+
+
+def departamentos_editables_contexto(usuario):
+    """``None`` solo para administradores; set de IDs jefados (incl. ``GG`` solo para su depto)."""
     if not usuario or not getattr(usuario, 'is_authenticated', False):
         return set()
     if _es_admin(usuario):
@@ -36,13 +51,18 @@ def departamentos_permitidos_contexto(usuario):
     return departamentos_jefados(usuario)
 
 
+def departamentos_permitidos_contexto(usuario):
+    """Alias de compatibilidad: departamentos visibles para ``usuario``."""
+    return departamentos_visibles_contexto(usuario)
+
+
 def puede_acceder_contexto(usuario):
-    permitidos = departamentos_permitidos_contexto(usuario)
+    permitidos = departamentos_visibles_contexto(usuario)
     return permitidos is None or bool(permitidos)
 
 
-def _departamentos_usuario(usuario):
-    permitidos = departamentos_permitidos_contexto(usuario)
+def _resolver_departamentos(usuario, scope_fn):
+    permitidos = scope_fn(usuario)
     if permitidos is None:
         return list(departamentos_activos())
     if not permitidos:
@@ -52,23 +72,32 @@ def _departamentos_usuario(usuario):
     )
 
 
+def _departamentos_usuario(usuario):
+    return _resolver_departamentos(usuario, departamentos_visibles_contexto)
+
+
+def _departamentos_editables_usuario(usuario):
+    return _resolver_departamentos(usuario, departamentos_editables_contexto)
+
+
 def puede_ver_analisis(usuario, analisis):
     if analisis is None:
         return False
-    permitidos = departamentos_permitidos_contexto(usuario)
+    permitidos = departamentos_visibles_contexto(usuario)
     if permitidos is None:
         return True
     return analisis.departamento_id in permitidos
 
 
 def puede_editar_analisis(usuario, analisis):
-    """En estado ``aprobado`` nadie edita directamente (requiere devolver a borrador)."""
-    if not puede_ver_analisis(usuario, analisis):
-        return False
-    if analisis.estado == 'aprobado':
+    """En ``aprobado`` nadie edita; ``jefe_gg`` solo edita ``GG`` (seguimiento en el resto)."""
+    if analisis is None or analisis.estado == 'aprobado':
         return False
     if _es_admin(usuario):
         return True
+    editables = departamentos_editables_contexto(usuario)
+    if editables is not None and analisis.departamento_id not in editables:
+        return False
     return analisis.estado == 'borrador'
 
 
@@ -115,12 +144,16 @@ def contexto_lista(request):
         return redirect('documentos:mis_documentos')
 
     es_admin = _es_admin(request.user)
+    es_jefe_gg_u = _es_jefe_gg(request.user)
     anio_actual = timezone.localdate().year
     anio_sel = _resolver_anio(request.GET.get('anio'))
 
-    deptos = _departamentos_usuario(request.user)
+    deptos_visibles = _departamentos_usuario(request.user)
+    deptos_editables = _departamentos_editables_usuario(request.user)
+    editables_ids = {d.id for d in deptos_editables}
+
     anios_existentes = set(
-        AnalisisContextoAnual.objects.filter(departamento__in=deptos)
+        AnalisisContextoAnual.objects.filter(departamento__in=deptos_visibles)
         .values_list('anio', flat=True)
         .distinct()
     )
@@ -129,29 +162,35 @@ def contexto_lista(request):
         reverse=True,
     )
 
-    filas, totales = svc.resumen_cumplimiento_anual(anio_sel, deptos)
+    filas, totales = svc.resumen_cumplimiento_anual(anio_sel, deptos_visibles)
 
     # Orden ascendente: en caso de múltiples años previos, prevalece el más reciente.
     previos_disponibles = {
         a.departamento_id: a.anio
         for a in AnalisisContextoAnual.objects.filter(
-            departamento__in=deptos, anio__lt=anio_sel,
+            departamento__in=deptos_editables, anio__lt=anio_sel,
         ).order_by('anio')
         if a.departamento_id
     }
     deptos_iniciados = []
     for fila in filas:
         fila['anio_anterior_disponible'] = previos_disponibles.get(fila['departamento'].id)
+        fila['puede_iniciar'] = fila['departamento'].id in editables_ids
+        fila['puede_editar'] = (
+            puede_editar_analisis(request.user, fila['analisis'])
+            if fila['analisis'] is not None else False
+        )
         if fila['analisis'] is not None:
             deptos_iniciados.append(fila['departamento'].id)
 
     return render(request, 'documentos/contexto/lista.html', {
         'es_admin': es_admin,
+        've_todos_deptos': es_admin or es_jefe_gg_u,
         'anio_sel': anio_sel,
         'anios_opciones': anios_opciones,
         'filas': filas,
         'totales': totales,
-        'departamentos': deptos,
+        'departamentos': deptos_editables,
         'previos_disponibles': previos_disponibles,
         'deptos_iniciados': deptos_iniciados,
     })
@@ -160,7 +199,7 @@ def contexto_lista(request):
 @login_required(login_url='/login/')
 @require_POST
 def contexto_iniciar(request):
-    """Crea (o abre si ya existe) el análisis anual para un departamento permitido."""
+    """Crea (o abre si ya existe) el análisis anual para un departamento editable."""
     if not puede_acceder_contexto(request.user):
         messages.error(request, 'No tienes permisos para iniciar un análisis de contexto.')
         return redirect('documentos:mis_documentos')
@@ -178,22 +217,22 @@ def contexto_iniciar(request):
         messages.error(request, str(exc))
         return redirect(lista_url)
 
-    permitidos = departamentos_permitidos_contexto(request.user)
+    editables = departamentos_editables_contexto(request.user)
     depto = None
     if raw_depto and str(raw_depto).isdigit():
         depto = Departamento.objects.filter(pk=int(raw_depto), activo=True).first()
-    elif permitidos is not None and len(permitidos) == 1:
-        depto = Departamento.objects.filter(pk=next(iter(permitidos)), activo=True).first()
+    elif editables is not None and len(editables) == 1:
+        depto = Departamento.objects.filter(pk=next(iter(editables)), activo=True).first()
 
     if depto is None:
         messages.error(
             request,
             'Selecciona un departamento válido.'
-            if permitidos is None else 'No tienes un departamento válido asignado.',
+            if editables is None else 'No tienes un departamento válido asignado.',
         )
         return redirect(lista_url)
 
-    if permitidos is not None and depto.id not in permitidos:
+    if editables is not None and depto.id not in editables:
         messages.error(request, 'No tienes permisos sobre el departamento seleccionado.')
         return redirect(lista_url)
 
@@ -249,6 +288,7 @@ def contexto_workspace(request, analisis_uuid):
         'es_admin': es_admin,
         'puede_editar': puede_editar,
         'datos_iniciales': svc.serializar_analisis(analisis),
+        'resumen_anterior': svc.resumen_comparativo_anterior(analisis),
         'catalogos': svc.serializar_catalogos(),
         'urls_api': {
             'guardar_factores': reverse(
@@ -394,6 +434,18 @@ def contexto_cambiar_estado(request, analisis_uuid):
     accion = request.POST.get('accion') or ''
     observaciones = request.POST.get('observaciones') or ''
     destino = reverse('documentos:contexto_workspace', kwargs={'analisis_uuid': analisis.uuid})
+
+    editables = departamentos_editables_contexto(request.user)
+    if (
+        accion.strip().lower() == 'enviar'
+        and editables is not None
+        and analisis.departamento_id not in editables
+    ):
+        messages.error(
+            request,
+            'No tienes permisos para enviar a revisión el análisis de otro departamento.',
+        )
+        return redirect(destino)
 
     try:
         analisis = svc.cambiar_estado(analisis, accion, request.user, observaciones=observaciones)
