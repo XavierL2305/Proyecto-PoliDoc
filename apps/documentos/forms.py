@@ -1149,6 +1149,66 @@ def _es_valor_vacio(valor):
     return False
 
 
+_FS_FOR_006_CATS_5 = {
+    'fruver',
+    'carnicos',
+    'lacteos y embutidos',
+    'panaderia y pasteleria',
+    'viveres',
+    'desechable',
+    'confiteria y bebidas',
+}
+_FS_FOR_006_CATS_4 = {
+    'papeleria',
+    'provision de ambiente para las operaciones',
+    'servicio de compras de pth',
+}
+_FS_FOR_006_CAT_2 = 'provision de infraestructura'
+
+
+def _validar_reglas_cruzadas_formato(formato, respuestas, *, parcial=False):
+    """Reglas de consistencia cruzada por formato que un campo aislado no ve."""
+    if getattr(formato, 'codigo', '') != 'FS-FOR-006':
+        return []
+    cat = str(respuestas.get('categoria') or '').strip().lower()
+    if cat == _FS_FOR_006_CAT_2:
+        requeridos = ('criterio_1', 'criterio_2')
+        no_aplica = ('criterio_3', 'criterio_4', 'criterio_5')
+        desc_cat = 'Provisión de Infraestructura (2 criterios)'
+    elif cat in _FS_FOR_006_CATS_4:
+        requeridos = ('criterio_1', 'criterio_2', 'criterio_3', 'criterio_4')
+        no_aplica = ('criterio_5',)
+        desc_cat = 'esa categoría (4 criterios)'
+    elif cat in _FS_FOR_006_CATS_5:
+        requeridos = (
+            'criterio_1', 'criterio_2', 'criterio_3', 'criterio_4', 'criterio_5',
+        )
+        no_aplica = ()
+        desc_cat = 'esa categoría (5 criterios)'
+    else:
+        return []
+
+    errores = []
+    for clave_na in no_aplica:
+        val = str(respuestas.get(clave_na) or '').strip()
+        if val and val != '-':
+            num = clave_na.split('_')[-1]
+            errores.append(
+                f'El Criterio {num} no aplica para {desc_cat}: '
+                f"déjalo vacío o selecciona '-'."
+            )
+    if not parcial:
+        for clave_req in requeridos:
+            val = str(respuestas.get(clave_req) or '').strip()
+            num = clave_req.split('_')[-1]
+            if not val or val == '-':
+                errores.append(
+                    f'El Criterio {num} es obligatorio y requiere puntaje numérico '
+                    f'(2, 1 o 0) para {desc_cat}.'
+                )
+    return errores
+
+
 def validar_respuestas(formato, data, parcial=False):
     """Valida las respuestas del formulario dinámico contra el formato.
 
@@ -1222,6 +1282,7 @@ def validar_respuestas(formato, data, parcial=False):
         if not _es_valor_vacio(valor):
             respuestas[campo.clave] = valor
 
+    errores.extend(_validar_reglas_cruzadas_formato(formato, respuestas, parcial=parcial))
     return respuestas, errores
 
 
@@ -1271,6 +1332,7 @@ def validar_respuestas_guardadas(formato, respuestas):
             _, errores_tabla = _validar_tabla(campo, valor)
             errores.extend(errores_tabla)
 
+    errores.extend(_validar_reglas_cruzadas_formato(formato, respuestas, parcial=False))
     return errores
 
 

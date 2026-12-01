@@ -209,6 +209,51 @@ def _cols_meses(col_inicio_idx, *, tipo, opciones=None):
     return cols
 
 
+_OPCIONES_PUNTAJE_BASICO_FS_FOR_006 = [
+    {'valor': '2', 'etiqueta': '2 — Cumple totalmente', 'valor_numerico': 2},
+    {'valor': '1', 'etiqueta': '1 — Cumple parcialmente', 'valor_numerico': 1},
+    {'valor': '0', 'etiqueta': '0 — No cumple', 'valor_numerico': 0},
+]
+
+_OPCIONES_PUNTAJE_OPCIONAL_FS_FOR_006 = [
+    *_OPCIONES_PUNTAJE_BASICO_FS_FOR_006,
+    {'valor': '-', 'etiqueta': '- — No aplica'},
+]
+
+_CATEGORIAS_FS_FOR_006 = [
+    'Fruver',
+    'Carnicos',
+    'Lacteos y embutidos',
+    'Panaderia y Pasteleria',
+    'Viveres',
+    'Desechable',
+    'Confiteria y Bebidas',
+    'Papeleria',
+    'Provision de ambiente para las operaciones',
+    'Servicio de compras de PTH',
+    'Provision de Infraestructura',
+]
+
+
+def _campo_puntaje_fs_for_006(clave, etiqueta, celda, *, requerido=False, ayuda=''):
+    """Define un criterio de evaluación reutilizable para ``FS-FOR-006``."""
+    base = (
+        _OPCIONES_PUNTAJE_BASICO_FS_FOR_006
+        if requerido
+        else _OPCIONES_PUNTAJE_OPCIONAL_FS_FOR_006
+    )
+    return {
+        'clave': clave,
+        'etiqueta': etiqueta,
+        'tipo': 'select',
+        'requerido': requerido,
+        'ancho': 'half',
+        'celda_excel': celda,
+        'ayuda': ayuda,
+        'opciones': copy.deepcopy(base),
+    }
+
+
 DEFINICIONES_DIGITALES = {
     'SNd-FOR-001': {
         'lote': 2,
@@ -1322,6 +1367,611 @@ DEFINICIONES_DIGITALES = {
                                 *_cols_meses(17, tipo='numero'),
                             ],
                         },
+                    },
+                ],
+            },
+        ],
+    },
+    # -----------------------------------------------------------------
+    # LOTE 5: 6 formatos con fórmulas
+    # -----------------------------------------------------------------
+    'FS-FOR-003': {
+        'lote': 5,
+        'secciones': [
+            {
+                'titulo': 'Tabulación Mensual de Consulta de Coincidencia',
+                'campos': [
+                    {
+                        'clave': 'consulta_coincidencia',
+                        'etiqueta': 'Respuestas y clientes atendidos por mes',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 10,
+                            'fila_fin': 21,
+                            'max_filas': 12,
+                            'limpiar_filas': False,
+                            'columna_fija': 'mes',
+                            'filas_fijas': [m.upper() for m in MESES_ES],
+                            'columnas': [
+                                {
+                                    'clave': 'mes',
+                                    'etiqueta': 'Mes',
+                                    'celda': 'B',
+                                    'solo_lectura': True,
+                                },
+                                {
+                                    'clave': 'si',
+                                    'etiqueta': 'Respuestas SÍ',
+                                    'celda': 'C',
+                                    'tipo': 'entero',
+                                },
+                                {
+                                    'clave': 'no',
+                                    'etiqueta': 'Respuestas NO',
+                                    'celda': 'D',
+                                    'tipo': 'entero',
+                                },
+                                {
+                                    'clave': 'clientes_atendidos',
+                                    'etiqueta': 'Clientes atendidos según sistema (N)',
+                                    'celda': 'E',
+                                    'tipo': 'entero',
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-031': {
+        'lote': 5,
+        'secciones': [
+            {
+                'titulo': 'Identificación',
+                'campos': [
+                    {
+                        'clave': 'anio',
+                        'etiqueta': 'Año',
+                        'tipo': 'entero',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A31',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Medición Mensual de Muestra',
+                'campos': [
+                    {
+                        'clave': 'muestra_mensual',
+                        'etiqueta': 'Clientes atendidos del mismo mes del año anterior',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 32,
+                            'fila_fin': 43,
+                            'max_filas': 12,
+                            'limpiar_filas': False,
+                            'columna_fija': 'mes',
+                            'filas_fijas': [m.upper() for m in (MESES_ES[9:] + MESES_ES[:9])],
+                            'columnas': [
+                                {
+                                    'clave': 'mes',
+                                    'etiqueta': 'Mes',
+                                    'celda': 'A',
+                                    'solo_lectura': True,
+                                },
+                                {
+                                    'clave': 'clientes_atendidos',
+                                    'etiqueta': 'Clientes atendidos año anterior (N)',
+                                    'celda': 'B',
+                                    'merge': 'B:C',
+                                    'tipo': 'entero',
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-006': {
+        'lote': 5,
+        'secciones': [
+            {
+                'titulo': 'Datos del Proveedor',
+                'campos': [
+                    {
+                        'clave': 'razon_social',
+                        'etiqueta': 'Razón social del proveedor',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'celda_excel': 'A9',
+                    },
+                    {
+                        'clave': 'rif',
+                        'etiqueta': 'Nº de R.I.F.',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'G9',
+                    },
+                    {
+                        'clave': 'categoria',
+                        'etiqueta': 'Categoría que provee',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'D10',
+                        'opciones': list(_CATEGORIAS_FS_FOR_006),
+                    },
+                ],
+            },
+            {
+                'titulo': 'Criterios de Evaluación',
+                'campos': [
+                    _campo_puntaje_fs_for_006(
+                        'criterio_1',
+                        'Criterio 1 (Cantidades solicitadas / Plazos de entrega)',
+                        'H12',
+                        requerido=True,
+                    ),
+                    _campo_puntaje_fs_for_006(
+                        'criterio_2',
+                        'Criterio 2 (Plazos de entrega / Calidad de servicio)',
+                        'H13',
+                        requerido=True,
+                    ),
+                    _campo_puntaje_fs_for_006(
+                        'criterio_3',
+                        'Criterio 3 (Condiciones de entrega)',
+                        'H14',
+                        ayuda="Dejar vacío o '-' para Provisión de Infraestructura.",
+                    ),
+                    _campo_puntaje_fs_for_006(
+                        'criterio_4',
+                        'Criterio 4 (Calidad de servicio)',
+                        'H15',
+                        ayuda="Dejar vacío o '-' para Provisión de Infraestructura.",
+                    ),
+                    _campo_puntaje_fs_for_006(
+                        'criterio_5',
+                        'Criterio 5 (Garantía de servicio)',
+                        'H16',
+                        ayuda=(
+                            "Solo aplica para Fruver, Carnicos, Lacteos y embutidos, "
+                            "Panaderia y Pasteleria, Viveres, Desechable y Confiteria y "
+                            "Bebidas; dejar vacío o '-' para las demás categorías."
+                        ),
+                    ),
+                ],
+            },
+            {
+                'titulo': 'Observaciones y Evaluador',
+                'campos': [
+                    {
+                        'clave': 'observaciones',
+                        'etiqueta': 'Observaciones / Seguimiento a acciones',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A23:H28',
+                    },
+                    {
+                        'clave': 'evaluador_nombre',
+                        'etiqueta': 'Nombre del evaluador',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A31',
+                    },
+                    {
+                        'clave': 'evaluador_firma',
+                        'etiqueta': 'Firma del evaluador',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E31',
+                    },
+                    {
+                        'clave': 'fecha_evaluacion',
+                        'etiqueta': 'Fecha de evaluación',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'G30',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-008': {
+        'lote': 5,
+        'secciones': [
+            {
+                'titulo': 'Datos del Presupuesto y Cliente',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'E9',
+                    },
+                    {
+                        'clave': 'num_presupuesto',
+                        'etiqueta': 'Nº de Presupuesto',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'E10',
+                    },
+                    {
+                        'clave': 'codigo_cliente',
+                        'etiqueta': 'Código del cliente',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D12',
+                    },
+                    {
+                        'clave': 'cliente',
+                        'etiqueta': 'Nombre o razón social del cliente',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'E12',
+                    },
+                    {
+                        'clave': 'rif_cliente',
+                        'etiqueta': 'R.I.F. del cliente',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E13',
+                    },
+                    {
+                        'clave': 'correo_cliente',
+                        'etiqueta': 'Correo electrónico',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E14',
+                    },
+                    {
+                        'clave': 'direccion_cliente',
+                        'etiqueta': 'Dirección del cliente',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'E15',
+                    },
+                    {
+                        'clave': 'telefono_cliente',
+                        'etiqueta': 'Teléfono',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E18',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Detalle de Artículos',
+                'campos': [
+                    {
+                        'clave': 'articulos',
+                        'etiqueta': 'Artículos cotizados',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 20,
+                            'fila_fin': 40,
+                            'max_filas': 21,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'articulo',
+                                    'etiqueta': 'Artículo / Código',
+                                    'celda': 'A',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'unidades',
+                                    'etiqueta': 'Unidades',
+                                    'celda': 'B',
+                                    'tipo': 'numero',
+                                },
+                                {
+                                    'clave': 'descripcion',
+                                    'etiqueta': 'Descripción',
+                                    'celda': 'C',
+                                    'merge': 'C:F',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'precio',
+                                    'etiqueta': 'Precio unitario',
+                                    'celda': 'G',
+                                    'tipo': 'numero',
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Observaciones',
+                'campos': [
+                    {
+                        'clave': 'observaciones',
+                        'etiqueta': 'Observaciones',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A48:H53',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-009': {
+        'lote': 5,
+        'secciones': [
+            {
+                'titulo': 'Datos de la Orden y Proveedor',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'F10',
+                    },
+                    {
+                        'clave': 'num_orden',
+                        'etiqueta': 'Orden de Compra Nº',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'F12',
+                    },
+                    {
+                        'clave': 'codigo_empresa',
+                        'etiqueta': 'Código de la empresa',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'C14',
+                    },
+                    {
+                        'clave': 'empresa_proveedora',
+                        'etiqueta': 'Empresa proveedora',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'C16',
+                    },
+                    {
+                        'clave': 'direccion_proveedor',
+                        'etiqueta': 'Dirección del proveedor',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'C18',
+                    },
+                    {
+                        'clave': 'condiciones_compra',
+                        'etiqueta': 'Condiciones de compra',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'C20',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Productos Solicitados',
+                'campos': [
+                    {
+                        'clave': 'productos',
+                        'etiqueta': 'Detalle de productos',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 23,
+                            'fila_fin': 30,
+                            'max_filas': 8,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'item',
+                                    'etiqueta': 'Ítem',
+                                    'celda': 'A',
+                                    'tipo': 'entero',
+                                },
+                                {
+                                    'clave': 'codigo',
+                                    'etiqueta': 'Código del producto',
+                                    'celda': 'B',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'descripcion',
+                                    'etiqueta': 'Descripción del producto',
+                                    'celda': 'C',
+                                    'merge': 'C:D',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'cantidad',
+                                    'etiqueta': 'Cantidad',
+                                    'celda': 'E',
+                                    'tipo': 'numero',
+                                },
+                                {
+                                    'clave': 'costo_unitario',
+                                    'etiqueta': 'Costo unitario',
+                                    'celda': 'F',
+                                    'tipo': 'numero',
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Observaciones y Firmas',
+                'campos': [
+                    {
+                        'clave': 'observaciones',
+                        'etiqueta': 'Observaciones',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A38:G45',
+                    },
+                    {
+                        'clave': 'realizado_por',
+                        'etiqueta': 'Realizado por',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B47',
+                    },
+                    {
+                        'clave': 'revisado_por',
+                        'etiqueta': 'Revisado por',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'E47',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-019': {
+        'lote': 5,
+        'secciones': [
+            {
+                'titulo': 'Datos de la Requisición',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'F10',
+                    },
+                    {
+                        'clave': 'num_requisicion',
+                        'etiqueta': 'Requisición Nº',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'F12',
+                    },
+                    {
+                        'clave': 'unidad_solicitante',
+                        'etiqueta': 'Unidad solicitante',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'celda_excel': 'C14',
+                    },
+                    {
+                        'clave': 'persona_entrega',
+                        'etiqueta': 'Persona que entrega en Dto. de Servicios Generales',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'celda_excel': 'C16',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Insumos Solicitados',
+                'campos': [
+                    {
+                        'clave': 'insumos',
+                        'etiqueta': 'Detalle de insumos',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 21,
+                            'fila_fin': 24,
+                            'max_filas': 4,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {
+                                    'clave': 'item',
+                                    'etiqueta': 'Ítem',
+                                    'celda': 'A',
+                                    'tipo': 'entero',
+                                },
+                                {
+                                    'clave': 'codigo',
+                                    'etiqueta': 'Código del producto',
+                                    'celda': 'B',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'descripcion',
+                                    'etiqueta': 'Descripción del producto',
+                                    'celda': 'C',
+                                    'merge': 'C:D',
+                                    'wrap': True,
+                                },
+                                {
+                                    'clave': 'cantidad',
+                                    'etiqueta': 'Cantidad',
+                                    'celda': 'E',
+                                    'tipo': 'numero',
+                                },
+                                {
+                                    'clave': 'entregado',
+                                    'etiqueta': 'Entregado',
+                                    'celda': 'F',
+                                    'tipo': 'si_no',
+                                    'celda_si': 'F',
+                                    'celda_no': 'G',
+                                    'marca': 'X',
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Fechas de Autorización y Entrega',
+                'campos': [
+                    {
+                        'clave': 'fecha_autorizado',
+                        'etiqueta': 'Fecha de autorización',
+                        'tipo': 'fecha',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A29',
+                    },
+                    {
+                        'clave': 'fecha_entregado',
+                        'etiqueta': 'Fecha de entrega',
+                        'tipo': 'fecha',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'D29',
                     },
                 ],
             },

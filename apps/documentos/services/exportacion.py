@@ -41,6 +41,10 @@ NS = {
 #: * ``limpiar_celdas``: lista de celdas/rangos a vaciar antes de escribir.
 #: * ``reemplazos_formulas``: mapa ``{celda_ref: (viejo, nuevo)}`` para
 #:   corregir subcadenas puntuales en fórmulas no compartidas ni matriciales.
+#: * ``merges_extra``: lista de rangos (p. ej. ``'B47:C47'``) a combinar en
+#:   la hoja de datos antes de escribir celdas.
+#: * ``celdas_ajuste_wrap``: lista de pares ``(ref, altura_min)`` para activar
+#:   ``wrapText`` y asegurar altura mínima en rótulos estrechos (p. ej. ``A47``).
 AJUSTES_FORMATO = {
     'SGC-FOR-017': {
         'rotulo_en_celda': True,
@@ -77,6 +81,45 @@ AJUSTES_FORMATO = {
     },
     'FS-FOR-007': {
         'pdf_area_fija': 'A1:AD14',
+    },
+    # Lote 5: formatos con fórmulas
+    'FS-FOR-003': {},
+    'FS-FOR-031': {
+        'rotulo_en_celda': True,
+    },
+    'FS-FOR-006': {
+        'fecha_dma': True,
+        'rotulo_en_celda': True,
+        'pdf_area_fija': 'A1:H32',
+        'pdf_fit_height': 1,
+        'limpiar_celdas': ['D10', 'H12:H16'],
+        'merges_extra': ['A31:C31', 'E31:F31'],
+        'reemplazos_formulas': {
+            'A12': (
+                'VLOOKUP($D$10,anexo!A1:B7,2,TRUE)',
+                'VLOOKUP($D$10,anexo!A3:B12,2,FALSE)',
+            ),
+        },
+    },
+    'FS-FOR-008': {
+        'fecha_dma': True,
+        'rotulo_en_celda': True,
+        'pdf_fit_height': 1,
+    },
+    'FS-FOR-009': {
+        'hoja_datos': 'FS-FOR-009',
+        'fecha_dma': True,
+        'pdf_area_fija': 'A1:G47',
+        'pdf_fit_height': 1,
+        'limpiar_celdas': ['B31:F31'],
+        'merges_extra': ['B47:C47', 'E47:G47'],
+        'celdas_ajuste_wrap': [('A47', 30), ('D47', 30)],
+    },
+    'FS-FOR-019': {
+        'fecha_dma': True,
+        'rotulo_en_celda': True,
+        'pdf_area_fija': 'A1:G29',
+        'merges_extra': ['A29:C29', 'D29:G29'],
     },
 }
 
@@ -409,6 +452,7 @@ def exportar_xlsx_formato(formato, respuestas, para_pdf=False):
             if anexos:
                 reemplazos, nuevos = _preparar_anexo(
                     zf_in, formato, anexos, reemplazos,
+                    estilo_wrap=estilos.con_wrap('0'),
                 )
             rango_impresion = None
             if para_pdf and sheet1 and not _ajuste(formato, 'pdf_sin_ajuste'):
@@ -662,6 +706,32 @@ def _aplicar_reemplazos_formulas(root, reemplazos, estado=None):
                 estado['recalcular'] = True
 
 
+def _aplicar_merges_y_wraps_extra(root, formato, estilos):
+    """Aplica merges y ajustes de wrap/altura definidos en ``AJUSTES_FORMATO``."""
+    for rango in (_ajuste_valor(formato, 'merges_extra') or []):
+        _agregar_merge(root, rango)
+    wraps = _ajuste_valor(formato, 'celdas_ajuste_wrap') or []
+    if not wraps:
+        return
+    ns_s = NS['s']
+    por_ref = {
+        (c.get('r') or '').strip().upper(): c
+        for c in root.iter(f'{{{ns_s}}}c')
+        if c.get('r')
+    }
+    for item in wraps:
+        if not isinstance(item, (tuple, list)) or len(item) != 2:
+            continue
+        ref, altura_min = item
+        ref_norm = str(ref or '').strip().upper()
+        celda = por_ref.get(ref_norm)
+        if celda is not None:
+            celda.set('s', estilos.con_wrap(celda.get('s', '0')))
+        partes = _split_ref(ref_norm)
+        if partes and altura_min:
+            _set_row_height_max(root, partes[1], altura_min)
+
+
 def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
                   estilos=None, anexos=None, estado=None):
     """Patch sheet1.xml: celdas, tablas y bloques de texto multilínea.
@@ -678,6 +748,7 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
     for item in (_ajuste_valor(formato, 'limpiar_celdas') or []):
         _limpiar_rango_o_celda(root, item)
     _aplicar_reemplazos_formulas(root, _ajuste_valor(formato, 'reemplazos_formulas'), estado)
+    _aplicar_merges_y_wraps_extra(root, formato, estilos)
 
     fecha_dma = _ajuste(formato, 'fecha_dma')
     rotulo_en_celda = _ajuste(formato, 'rotulo_en_celda')
@@ -1333,13 +1404,24 @@ def _escribir_bloque(root, rango, texto, etiqueta, estilos, anexos, rotulo=''):
                 f'{_col_letter(col_ini)}{fila}:{_col_letter(col_fin)}{fila}',
             )
 
+    es_merge_vertical = len(destinos) == 1 and fila_fin > fila_ini
+    altura_bloque = (
+        sum((_get_row_height(root, r) or 15.0) for r in range(fila_ini, fila_fin + 1))
+        if es_merge_vertical
+        else None
+    )
     if len(lineas) <= len(destinos):
         por_fila = 1
         altura = None
     else:
+        tope_por_fila = (
+            min(27, max(fila_fin - fila_ini + 1, int(altura_bloque // 15)))
+            if es_merge_vertical
+            else 27
+        )
         por_fila = math.ceil(len(lineas) / len(destinos))
-        if por_fila > 27:  # 27 líneas * 15pt = 405 (tope práctico 409)
-            por_fila = 27
+        if por_fila > tope_por_fila:  # Evita colapsar bloques mergeados o superar 409pt
+            por_fila = tope_por_fila
             anexos.append((etiqueta, str(texto)))
         altura = por_fila * 15 + 2
 
@@ -1362,7 +1444,13 @@ def _escribir_bloque(root, rango, texto, etiqueta, estilos, anexos, rotulo=''):
         cell = _build_inline_cell(ref, '\n'.join(bloque), style)
         _replace_or_add_cell(root, cell, ref)
         if por_fila > 1:
-            _set_row_height_max(root, fila, altura)
+            if es_merge_vertical and altura_bloque is not None:
+                exceso = altura - altura_bloque
+                if exceso > 0:
+                    ht_fila = _get_row_height(root, fila) or 15.0
+                    _set_row_height_max(root, fila, ht_fila + exceso)
+            else:
+                _set_row_height_max(root, fila, altura)
 
     if pos < len(lineas) and (etiqueta, str(texto)) not in anexos:
         anexos.append((etiqueta, str(texto)))
@@ -1571,7 +1659,7 @@ def _serializar(root):
     )
 
 
-def _hoja_anexo_xml(anexos):
+def _hoja_anexo_xml(anexos, *, estilo_wrap=None):
     """Hoja simple con etiqueta + texto completo de los bloques desbordados."""
     ns = NS['s']
     root = etree.Element(f'{{{ns}}}worksheet')
@@ -1585,6 +1673,9 @@ def _hoja_anexo_xml(anexos):
                 linea = linea[30000:]
             lineas.append(linea)
         filas.extend(lineas + [''])
+    sheet_pr = etree.SubElement(root, f'{{{ns}}}sheetPr')
+    page_pr = etree.SubElement(sheet_pr, f'{{{ns}}}pageSetUpPr')
+    page_pr.set('fitToPage', '1')
     dimension = etree.SubElement(root, f'{{{ns}}}dimension')
     dimension.set('ref', f'A1:A{max(len(filas), 1)}')
     vistas = etree.SubElement(root, f'{{{ns}}}sheetViews')
@@ -1604,8 +1695,15 @@ def _hoja_anexo_xml(anexos):
         row.set('r', str(numero))
         if not linea:
             continue
+        if len(linea) > 90:
+            num_l = len(textwrap.wrap(linea, width=90)) or 1
+            if num_l > 1:
+                row.set('ht', f'{min(num_l * 15 + 4, 409):.1f}')
+                row.set('customHeight', '1')
         cell = etree.SubElement(row, f'{{{ns}}}c')
         cell.set('r', f'A{numero}')
+        if estilo_wrap is not None:
+            cell.set('s', str(estilo_wrap))
         cell.set('t', 'inlineStr')
         inline = etree.SubElement(cell, f'{{{ns}}}is')
         texto = etree.SubElement(inline, f'{{{ns}}}t')
@@ -1619,10 +1717,13 @@ def _hoja_anexo_xml(anexos):
         ('bottom', '0.75'), ('header', '0.3'), ('footer', '0.3'),
     ):
         margenes.set(clave, valor)
+    page_setup = etree.SubElement(root, f'{{{ns}}}pageSetup')
+    page_setup.set('fitToWidth', '1')
+    page_setup.set('fitToHeight', '0')
     return _serializar(root)
 
 
-def _preparar_anexo(zf, formato, anexos, previos=None):
+def _preparar_anexo(zf, formato, anexos, previos=None, *, estilo_wrap=None):
     """Añade la hoja ``<código> (Anexo)`` al paquete.
 
     Args:
@@ -1714,7 +1815,7 @@ def _preparar_anexo(zf, formato, anexos, previos=None):
     reemplazos['xl/workbook.xml'] = _serializar(wb)
     reemplazos['xl/_rels/workbook.xml.rels'] = _serializar(rels)
     reemplazos['[Content_Types].xml'] = _serializar(tipos)
-    nuevos = {ruta: _hoja_anexo_xml(anexos)}
+    nuevos = {ruta: _hoja_anexo_xml(anexos, estilo_wrap=estilo_wrap)}
     return reemplazos, nuevos
 
 
