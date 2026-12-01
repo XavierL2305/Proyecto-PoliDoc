@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.core import mail
 from django.core.management import call_command
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from polidoc.mail_backends import GmailApiBackend
 
@@ -121,6 +121,7 @@ class GmailApiBackendTest(SimpleTestCase):
         self.assertEqual(enviados, 1)
         self.assertEqual(send_auths, ['Bearer tok-expirado', 'Bearer tok-nuevo'])
 
+    @override_settings(GMAIL_CLIENT_ID='', GMAIL_CLIENT_SECRET='', GMAIL_REFRESH_TOKEN='')
     def test_sin_credenciales_respeta_fail_silently(self):
         msg = mail.EmailMessage('Asunto', 'Cuerpo', 'a@test.local', ['b@test.local'])
         backend_strict = GmailApiBackend(

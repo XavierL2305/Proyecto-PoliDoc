@@ -36,6 +36,9 @@ EXIGIR_CEDULA_PERFIL = False
 
 # Correo en memoria durante tests (nunca dispara SMTP externo ni Gmail API real).
 EMAIL_PROVIDER = 'smtp'
+GMAIL_CLIENT_ID = ''
+GMAIL_CLIENT_SECRET = ''
+GMAIL_REFRESH_TOKEN = ''
 MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.locmem.EmailBackend',
