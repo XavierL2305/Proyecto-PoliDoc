@@ -254,6 +254,79 @@ def _campo_puntaje_fs_for_006(clave, etiqueta, celda, *, requerido=False, ayuda=
     }
 
 
+def _campo_matriz_puntos(
+    clave, etiqueta, bandas, fila_inicio, *,
+    requerido=True, etiqueta_banda='Temperatura',
+):
+    """Define una tabla tipo ``matriz_puntos`` (días 1..31 x banda)."""
+    return {
+        'clave': clave,
+        'etiqueta': etiqueta,
+        'tipo': 'tabla',
+        'requerido': requerido,
+        'ancho': 'full',
+        'config_tabla': {
+            'max_filas': 31,
+            'matriz_puntos': {
+                'col_inicio': 'B',
+                'dias_max': 31,
+                'marca': '•',
+                'clave_dia': 'dia',
+                'clave_banda': 'banda',
+                'mapa_filas': {
+                    banda: fila_inicio + idx for idx, banda in enumerate(bandas)
+                },
+            },
+            'columnas': [
+                {
+                    'clave': 'dia',
+                    'etiqueta': 'Día (1-31)',
+                    'tipo': 'entero',
+                },
+                {
+                    'clave': 'banda',
+                    'etiqueta': etiqueta_banda,
+                    'tipo': 'select',
+                    'opciones': list(bandas),
+                },
+            ],
+        },
+    }
+
+
+def _cols_turnos_fs_for_017():
+    """Genera las 9 columnas numéricas (Mañana/Tarde/Cierre) de ``FS-FOR-017``."""
+    turnos = (
+        ('manana', 'Mañana', 'C', 'D', 'E'),
+        ('tarde', 'Tarde', 'F', 'G', 'H'),
+        ('cierre', 'Cierre', 'I', 'J', 'K'),
+    )
+    cols = []
+    for pref, titulo, c_cnt, c_sis, c_dif in turnos:
+        cols.extend([
+            {'clave': f'{pref}_conteo', 'etiqueta': f'{titulo} Conteo', 'celda': c_cnt, 'tipo': 'numero'},
+            {'clave': f'{pref}_sistema', 'etiqueta': f'{titulo} Sistema', 'celda': c_sis, 'tipo': 'numero'},
+            {
+                'clave': f'{pref}_diferencia',
+                'etiqueta': f'{titulo} Diferencia',
+                'celda': c_dif,
+                'tipo': 'numero',
+                'permitir_negativos': True,
+            },
+        ])
+    return cols
+
+
+def _cols_req_fs_for_015(c_cod, c_desc, c_stk, c_cant):
+    """Genera las 4 columnas de requisición de insumos para un bloque de ``FS-FOR-015``."""
+    return [
+        {'clave': 'codigo', 'etiqueta': 'Código', 'celda': c_cod, 'wrap': True},
+        {'clave': 'descripcion', 'etiqueta': 'Descripción', 'celda': c_desc, 'wrap': True},
+        {'clave': 'stock', 'etiqueta': 'Stock', 'celda': c_stk, 'wrap': True},
+        {'clave': 'cantidad', 'etiqueta': 'Cantidad', 'celda': c_cant, 'tipo': 'numero'},
+    ]
+
+
 DEFINICIONES_DIGITALES = {
     'SNd-FOR-001': {
         'lote': 2,
@@ -1973,6 +2046,429 @@ DEFINICIONES_DIGITALES = {
                         'ancho': 'half',
                         'celda_excel': 'D29',
                     },
+                ],
+            },
+        ],
+    },
+    # -----------------------------------------------------------------
+    # LOTE 6: 6 formatos operativos
+    # -----------------------------------------------------------------
+    'FS-FOR-011': {
+        'lote': 6,
+        'secciones': [
+            {
+                'titulo': 'Control de Temperatura Ambiental',
+                'campos': [
+                    {
+                        'clave': 'area',
+                        'etiqueta': 'Área',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                        'opciones': ['Deposito Principal', 'Despensa'],
+                    },
+                    {
+                        'clave': 'turno',
+                        'etiqueta': 'Turno',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A9',
+                    },
+                    {
+                        'clave': 'mes_temp',
+                        'etiqueta': 'Mes (Temperatura)',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'Q10',
+                        'opciones': list(MESES_ES),
+                    },
+                    _campo_matriz_puntos(
+                        'temp_registros',
+                        'Registro diario de temperatura (°C)',
+                        ['40', '35', '30', '25', '20', '15', '10', '5'],
+                        12,
+                        requerido=True,
+                        etiqueta_banda='Temperatura (°C)',
+                    ),
+                ],
+            },
+            {
+                'titulo': 'Control de Humedad Relativa',
+                'campos': [
+                    {
+                        'clave': 'mes_hum',
+                        'etiqueta': 'Mes (Humedad)',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'Q23',
+                        'opciones': list(MESES_ES),
+                    },
+                    _campo_matriz_puntos(
+                        'hum_registros',
+                        'Registro diario de humedad relativa (%)',
+                        ['80', '75', '70', '65', '60', '55', '50', '45', '40', '35'],
+                        25,
+                        requerido=True,
+                        etiqueta_banda='Humedad relativa (%)',
+                    ),
+                ],
+            },
+        ],
+    },
+    'FS-FOR-012': {
+        'lote': 6,
+        'secciones': [
+            {
+                'titulo': 'Equipo y Turno 1',
+                'campos': [
+                    {
+                        'clave': 'refrigerador',
+                        'etiqueta': 'Refrigerador',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                        'opciones': ['Refrigerador 1', 'Refrigerador 2', 'Refrigerador 3'],
+                    },
+                    {
+                        'clave': 'turno_1',
+                        'etiqueta': 'Turno 1',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A9',
+                    },
+                    {
+                        'clave': 'mes_1',
+                        'etiqueta': 'Mes (Turno 1)',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'Q10',
+                        'opciones': list(MESES_ES),
+                    },
+                    _campo_matriz_puntos(
+                        'registros_1',
+                        'Temperaturas diarias Turno 1 (°C)',
+                        ['12°', '10°', '8°', '6°', '4°', '2°', '0°', '(-2°)'],
+                        12,
+                        requerido=True,
+                    ),
+                ],
+            },
+            {
+                'titulo': 'Turno 2 (Opcional)',
+                'campos': [
+                    {
+                        'clave': 'turno_2',
+                        'etiqueta': 'Turno 2',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A22',
+                    },
+                    {
+                        'clave': 'mes_2',
+                        'etiqueta': 'Mes (Turno 2)',
+                        'tipo': 'select',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'Q24',
+                        'opciones': list(MESES_ES),
+                    },
+                    _campo_matriz_puntos(
+                        'registros_2',
+                        'Temperaturas diarias Turno 2 (°C)',
+                        ['12°', '10°', '8°', '6°', '4°', '2°', '0°', '(-2°)'],
+                        26,
+                        requerido=False,
+                    ),
+                ],
+            },
+        ],
+    },
+    'FS-FOR-013': {
+        'lote': 6,
+        'secciones': [
+            {
+                'titulo': 'Equipo y Turno 1',
+                'campos': [
+                    {
+                        'clave': 'congelador',
+                        'etiqueta': 'Congelador',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                        'opciones': ['Congelador 1', 'Congelador 2', 'Congelador 3'],
+                    },
+                    {
+                        'clave': 'turno_1',
+                        'etiqueta': 'Turno 1',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A9',
+                    },
+                    {
+                        'clave': 'mes_1',
+                        'etiqueta': 'Mes (Turno 1)',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'Q10',
+                        'opciones': list(MESES_ES),
+                    },
+                    _campo_matriz_puntos(
+                        'registros_1',
+                        'Temperaturas diarias Turno 1 (°C)',
+                        ['5°C', '0°C', '(-5°C)', '(-10°C)', '(-15°C)', '(-20°C)', '(-25°C)', '(-30°C)'],
+                        12,
+                        requerido=True,
+                    ),
+                ],
+            },
+            {
+                'titulo': 'Turno 2 (Opcional)',
+                'campos': [
+                    {
+                        'clave': 'turno_2',
+                        'etiqueta': 'Turno 2',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'A23',
+                    },
+                    {
+                        'clave': 'mes_2',
+                        'etiqueta': 'Mes (Turno 2)',
+                        'tipo': 'select',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'Q24',
+                        'opciones': list(MESES_ES),
+                    },
+                    _campo_matriz_puntos(
+                        'registros_2',
+                        'Temperaturas diarias Turno 2 (°C)',
+                        ['5°C', '0°C', '(-5°C)', '(-10°C)', '(-15°C)', '(-20°C)', '(-25°C)', '(-30°C)'],
+                        26,
+                        requerido=False,
+                    ),
+                ],
+            },
+        ],
+    },
+    'FS-FOR-015': {
+        'lote': 6,
+        'secciones': [
+            {
+                'titulo': 'Fecha de la Requisición',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Insumos Requeridos',
+                'campos': [
+                    {
+                        'clave': 'items',
+                        'etiqueta': 'Detalle de insumos solicitados',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'max_filas': 96,
+                            'columnas': _cols_req_fs_for_015('A', 'B', 'C', 'D'),
+                            'bloques_columnas': [
+                                {
+                                    'fila_inicio': 11,
+                                    'fila_fin': 58,
+                                    'max_filas': 48,
+                                    'limpiar_filas': True,
+                                    'columnas': _cols_req_fs_for_015('A', 'B', 'C', 'D'),
+                                },
+                                {
+                                    'fila_inicio': 11,
+                                    'fila_fin': 58,
+                                    'max_filas': 48,
+                                    'limpiar_filas': True,
+                                    'columnas': _cols_req_fs_for_015('F', 'G', 'H', 'I'),
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Responsables',
+                'campos': [
+                    {
+                        'clave': 'solicitado_por',
+                        'etiqueta': 'Persona que realiza la requisición',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'A65',
+                    },
+                    {
+                        'clave': 'recibido_por',
+                        'etiqueta': 'Persona que confirma la recepción',
+                        'tipo': 'texto',
+                        'requerido': False,
+                        'ancho': 'half',
+                        'celda_excel': 'F65',
+                    },
+                ],
+            },
+        ],
+    },
+    'FS-FOR-017': {
+        'lote': 6,
+        'secciones': [
+            {
+                'titulo': 'Encabezado de Entrega de Guardia',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                    },
+                    {
+                        'clave': 'area',
+                        'etiqueta': 'Área del piso de venta',
+                        'tipo': 'texto',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'I8',
+                    },
+                ],
+            },
+            {
+                'titulo': 'Conteo por Turno',
+                'campos': [
+                    {
+                        'clave': 'conteo',
+                        'etiqueta': 'Conteo diario de piso de venta',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 12,
+                            'fila_fin': 33,
+                            'max_filas': 22,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'codigo', 'etiqueta': 'Código', 'celda': 'A', 'wrap': True},
+                                {'clave': 'descripcion', 'etiqueta': 'Descripción', 'celda': 'B', 'wrap': True},
+                                *_cols_turnos_fs_for_017(),
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Observaciones y Responsables',
+                'campos': [
+                    {
+                        'clave': 'observaciones',
+                        'etiqueta': 'Observaciones',
+                        'tipo': 'textarea',
+                        'requerido': False,
+                        'ancho': 'full',
+                        'celda_excel': 'A35:K37',
+                    },
+                    {'clave': 'cargo_manana', 'etiqueta': 'Cargo (Mañana)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'D40'},
+                    {'clave': 'firma_manana', 'etiqueta': 'Firma (Mañana)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'D41'},
+                    {'clave': 'cargo_tarde', 'etiqueta': 'Cargo (Tarde)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'G40'},
+                    {'clave': 'firma_tarde', 'etiqueta': 'Firma (Tarde)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'G41'},
+                    {'clave': 'cargo_cierre', 'etiqueta': 'Cargo (Cierre)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'J40'},
+                    {'clave': 'firma_cierre', 'etiqueta': 'Firma (Cierre)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'J41'},
+                    {'clave': 'cargo_verificador', 'etiqueta': 'Cargo (Verificador al Cierre)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'J45'},
+                    {'clave': 'firma_verificador', 'etiqueta': 'Firma (Verificador al Cierre)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'J46'},
+                ],
+            },
+        ],
+    },
+    'FS-FOR-018': {
+        'lote': 6,
+        'secciones': [
+            {
+                'titulo': 'Encabezado de Reposición',
+                'campos': [
+                    {
+                        'clave': 'fecha',
+                        'etiqueta': 'Fecha',
+                        'tipo': 'fecha',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'B8',
+                    },
+                    {
+                        'clave': 'area',
+                        'etiqueta': 'Área del piso de venta',
+                        'tipo': 'select',
+                        'requerido': True,
+                        'ancho': 'half',
+                        'celda_excel': 'I8',
+                        'opciones': ['CAJA', 'LONCHERIA', 'SELF SERVICE'],
+                    },
+                ],
+            },
+            {
+                'titulo': 'Control de Existencias',
+                'campos': [
+                    {
+                        'clave': 'existencias',
+                        'etiqueta': 'Existencias en piso de venta (Mañana y Tarde)',
+                        'tipo': 'tabla',
+                        'requerido': True,
+                        'ancho': 'full',
+                        'config_tabla': {
+                            'fila_inicio': 12,
+                            'fila_fin': 48,
+                            'max_filas': 37,
+                            'limpiar_filas': True,
+                            'columnas': [
+                                {'clave': 'codigo', 'etiqueta': 'Código', 'celda': 'A', 'wrap': True},
+                                {'clave': 'descripcion', 'etiqueta': 'Descripción', 'celda': 'B', 'wrap': True},
+                                {'clave': 'stock', 'etiqueta': 'Stock', 'celda': 'C', 'wrap': True},
+                                {'clave': 'manana_inicial', 'etiqueta': 'Mañana Inv. Inicial', 'celda': 'D', 'tipo': 'numero'},
+                                {'clave': 'manana_reposicion', 'etiqueta': 'Mañana Reposición', 'celda': 'E', 'tipo': 'numero'},
+                                {'clave': 'manana_final', 'etiqueta': 'Mañana Inv. Final', 'celda': 'F', 'tipo': 'numero'},
+                                {'clave': 'tarde_inicial', 'etiqueta': 'Tarde Inv. Inicial', 'celda': 'H', 'tipo': 'numero'},
+                                {'clave': 'tarde_reposicion', 'etiqueta': 'Tarde Reposición', 'celda': 'I', 'tipo': 'numero'},
+                                {'clave': 'tarde_final', 'etiqueta': 'Tarde Inv. Final', 'celda': 'J', 'tipo': 'numero'},
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                'titulo': 'Traslados, Consumos y Firmas',
+                'campos': [
+                    {'clave': 'traslado_manana', 'etiqueta': 'N° de Traslado (Mañana)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'E52'},
+                    {'clave': 'consumo_manana', 'etiqueta': 'N° de Consumo (Mañana)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'E53'},
+                    {'clave': 'cargo_manana', 'etiqueta': 'Cargo (Mañana)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'E56'},
+                    {'clave': 'firma_manana', 'etiqueta': 'Firma (Mañana)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'E57'},
+                    {'clave': 'traslado_tarde', 'etiqueta': 'N° de Traslado (Tarde)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'I52'},
+                    {'clave': 'consumo_tarde', 'etiqueta': 'N° de Consumo (Tarde)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'I53'},
+                    {'clave': 'cargo_tarde', 'etiqueta': 'Cargo (Tarde)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'I56'},
+                    {'clave': 'firma_tarde', 'etiqueta': 'Firma (Tarde)', 'tipo': 'texto', 'requerido': False, 'ancho': 'half', 'celda_excel': 'I57'},
                 ],
             },
         ],

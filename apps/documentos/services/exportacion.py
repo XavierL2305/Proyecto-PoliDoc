@@ -121,6 +121,56 @@ AJUSTES_FORMATO = {
         'pdf_area_fija': 'A1:G29',
         'merges_extra': ['A29:C29', 'D29:G29'],
     },
+    # Lote 6: formatos operativos
+    'FS-FOR-011': {
+        'rotulo_en_celda': True,
+        'limpiar_celdas': ['Q10', 'Q23'],
+        'pdf_fit_height': 1,
+        'merges_extra': ['A9:E9'],
+    },
+    'FS-FOR-012': {
+        'rotulo_en_celda': True,
+        'limpiar_celdas': ['Q10', 'Q24'],
+        'pdf_fit_height': 1,
+        'merges_extra': ['B8:F8', 'A9:E9', 'A22:E22'],
+    },
+    'FS-FOR-013': {
+        'rotulo_en_celda': True,
+        'limpiar_celdas': ['Q10', 'Q24'],
+        'pdf_fit_height': 1,
+        'merges_extra': ['B8:F8', 'A9:E9', 'A23:E23'],
+    },
+    'FS-FOR-015': {
+        'fecha_dma': True,
+        'pdf_fit_height': 1,
+        'merges_extra': ['A65:D65', 'F65:I65'],
+    },
+    'FS-FOR-017': {
+        'hoja_datos': 'FS-FOR-017',
+        'fecha_dma': True,
+        'rotulo_en_celda': True,
+        'pdf_fit_height': 1,
+        'merges_extra': [
+            'D40:E40', 'D41:E41', 'G40:H40', 'G41:H41',
+            'J40:K40', 'J41:K41', 'J45:K45', 'J46:K46',
+        ],
+    },
+    'FS-FOR-018': {
+        'hoja_datos': 'FS-FOR-018',
+        'fecha_dma': True,
+        'pdf_area_fija': 'A1:J57',
+        'pdf_fit_height': 1,
+        'limpiar_celdas': ['I8'],
+        'merges_extra': [
+            'E52:F52', 'E53:F53', 'E56:F56', 'E57:F57',
+            'I52:J52', 'I53:J53', 'I56:J56', 'I57:J57',
+        ],
+        'celdas_ajuste_wrap': [
+            ('D52', 30), ('D53', 30), ('H52', 30), ('H53', 30),
+            ('E52', 30), ('E53', 30), ('E56', 30), ('E57', 30),
+            ('I52', 30), ('I53', 30), ('I56', 30), ('I57', 30),
+        ],
+    },
 }
 
 

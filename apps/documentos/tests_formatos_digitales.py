@@ -2331,3 +2331,370 @@ class Lote5DigitalizacionYRoundTripTest(_BaseLoteDigitalMixin):
             self.assertIn('Fuente de Soda', txt19)
             self.assertIn('Desinfectante 5L', txt19)
             self.assertIn('Fecha: 28/11/2026', txt19)
+
+
+@unittest.skipUnless(_REAL_DOC_DIR, 'Carpeta documentacion/ no disponible')
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class Lote6DigitalizacionYRoundTripTest(_BaseLoteDigitalMixin):
+    CODIGOS_LOTE6 = (
+        'FS-FOR-011', 'FS-FOR-012', 'FS-FOR-013',
+        'FS-FOR-015', 'FS-FOR-017', 'FS-FOR-018',
+    )
+
+    def test_digitalizar_lote6_idempotente_y_catalogo_final_26(self):
+        self.assertEqual(len(DEFINICIONES_DIGITALES), 26)
+        self.assertEqual(
+            sum(1 for d in DEFINICIONES_DIGITALES.values() if d.get('lote') == 6),
+            6,
+        )
+        self._cargar_reales(self.CODIGOS_LOTE6)
+        call_command('digitalizar_formatos_oficiales', lote=6, verbosity=0)
+        self.assertEqual(
+            Formato.objects.filter(codigo__in=self.CODIGOS_LOTE6, modo_registro='hibrido').count(),
+            6,
+        )
+        from io import StringIO
+        out = StringIO()
+        call_command('digitalizar_formatos_oficiales', lote=6, stdout=out)
+        self.assertIn('0 digitalizados, 0 conservados (solo modo), 6 omitidos', out.getvalue())
+
+    def test_validaciones_negativas_lote6(self):
+        self._cargar_reales(self.CODIGOS_LOTE6)
+        call_command('digitalizar_formatos_oficiales', lote=6, verbosity=0)
+
+        fmt11 = Formato.objects.get(codigo='FS-FOR-011')
+        _, err11 = validar_respuestas(fmt11, {
+            'campo_area': 'Despensa',
+            'campo_turno': 'Mañana',
+            'campo_mes_temp': 'Marzo',
+            'campo_temp_registros': json.dumps([
+                {'dia': '5', 'banda': '20'},
+                {'dia': '5', 'banda': '25'},
+                {'dia': '32', 'banda': '99'},
+                {'dia': '0', 'banda': '25'},
+                {'dia': '-1', 'banda': '20'},
+                {'dia': '7', 'banda': ''},
+            ]),
+            'campo_mes_hum': 'Marzo',
+            'campo_hum_registros': json.dumps([{'dia': '1', 'banda': '60'}]),
+        })
+        self.assertTrue(any('repetido' in e.lower() for e in err11), err11)
+        self.assertTrue(any('fila 3' in e and '1 y 31' in e for e in err11), err11)
+        self.assertTrue(any('fila 3' in e and '99' in e for e in err11), err11)
+        self.assertTrue(any('fila 4' in e and '1 y 31' in e for e in err11), err11)
+        self.assertTrue(any('fila 5' in e and '1 y 31' in e for e in err11), err11)
+        self.assertTrue(any('fila 6' in e and 'día y valor' in e for e in err11), err11)
+
+        fmt15 = Formato.objects.get(codigo='FS-FOR-015')
+        _, err15 = validar_respuestas(fmt15, {
+            'campo_fecha': '2026-11-28',
+            'campo_items': json.dumps([{'codigo': f'C{i}'} for i in range(97)]),
+            'campo_solicitado_por': 'Ana',
+        })
+        self.assertTrue(any('96' in e for e in err15), err15)
+
+        fmt17 = Formato.objects.get(codigo='FS-FOR-017')
+        _, err17 = validar_respuestas(fmt17, {
+            'campo_fecha': '2026-11-28',
+            'campo_area': 'LONCHERIA',
+            'campo_conteo': json.dumps([
+                {'codigo': 'A1', 'descripcion': 'Arepa', 'manana_conteo': '-2'},
+            ]),
+        })
+        self.assertTrue(any('Mañana Conteo' in e for e in err17), err17)
+
+        # Diferencias en FS-FOR-017 SÍ aceptan números negativos
+        _, ok17 = validar_respuestas(fmt17, {
+            'campo_fecha': '2026-11-28',
+            'campo_area': 'LONCHERIA',
+            'campo_conteo': json.dumps([
+                {'codigo': 'A1', 'descripcion': 'Arepa', 'manana_diferencia': '-2.5', 'cierre_diferencia': '-1'},
+            ]),
+        })
+        self.assertEqual(ok17, [], ok17)
+
+        fmt18 = Formato.objects.get(codigo='FS-FOR-018')
+        _, err18 = validar_respuestas(fmt18, {
+            'campo_fecha': '2026-11-28',
+            'campo_area': 'COCINA_INVALIDA',
+            'campo_existencias': json.dumps([{'codigo': 'C1', 'descripcion': 'Croqueta'}]),
+        })
+        self.assertTrue(any('Área' in e for e in err18), err18)
+
+    def test_roundtrip_xlsx_y_pdf_reales_lote6(self):
+        import zipfile
+        self._cargar_reales(self.CODIGOS_LOTE6)
+        call_command('digitalizar_formatos_oficiales', lote=6, verbosity=0)
+
+        # 1) FS-FOR-011: matriz temperatura + humedad, Q10/Q23 limpios (sin 'Enero ') y TURNO
+        _, x11, p11 = self._crear_y_exportar_lote('FS-FOR-011', {
+            'area': 'Despensa',
+            'turno': 'Mañana',
+            'mes_temp': 'Marzo',
+            'temp_registros': json.dumps([
+                {'dia': '1', 'banda': '25'},
+                {'dia': '15', 'banda': '20'},
+            ]),
+            'mes_hum': 'Marzo',
+            'hum_registros': json.dumps([
+                {'dia': '1', 'banda': '60'},
+                {'dia': '15', 'banda': '55'},
+            ]),
+        })
+        wb11 = openpyxl.load_workbook(BytesIO(x11), data_only=False)
+        ws11 = wb11['FS-FOR-011']
+        self.assertEqual(ws11['B8'].value, 'Despensa')
+        self.assertEqual(ws11['A9'].value, 'TURNO: Mañana')
+        self.assertEqual(ws11['Q10'].value, 'Marzo')
+        self.assertEqual(ws11['Q23'].value, 'Marzo')
+        self.assertEqual(ws11['B15'].value, '•')   # dia 1 (col B), 25 (fila 15)
+        self.assertEqual(ws11['P16'].value, '•')   # dia 15 (col P), 20 (fila 16)
+        self.assertEqual(ws11['B29'].value, '•')   # dia 1 (col B), 60 (fila 29)
+        self.assertEqual(ws11['P30'].value, '•')   # dia 15 (col P), 55 (fila 30)
+        wb11.close()
+        pdf11 = self._libreoffice_pdf_texto(p11)
+        if pdf11 is not None:
+            self.assertEqual(len(pdf11), 1)
+            txt11 = ' '.join(pdf11)
+            self._assert_sin_errores_formula(txt11, 'FS-FOR-011')
+            self.assertIn('Despensa', txt11)
+            self.assertIn('TURNO: Mañana', txt11)
+            self.assertNotIn('Enero Marzo', txt11)
+
+        # 2) FS-FOR-012: Refrigerador B8:F8, Turno 1 + Turno 2 (filas 12..19 y 26..33)
+        _, x12, p12 = self._crear_y_exportar_lote('FS-FOR-012', {
+            'refrigerador': 'Refrigerador 2',
+            'turno_1': 'Mañana',
+            'mes_1': 'Abril',
+            'registros_1': json.dumps([{'dia': '2', 'banda': '4°'}]),
+            'turno_2': 'Tarde',
+            'mes_2': 'Abril',
+            'registros_2': json.dumps([{'dia': '2', 'banda': '2°'}]),
+        })
+        wb12 = openpyxl.load_workbook(BytesIO(x12), data_only=False)
+        ws12 = wb12['FS-FOR-012']
+        self.assertEqual(ws12['B8'].value, 'Refrigerador 2')
+        self.assertEqual(ws12['A9'].value, 'TURNO: Mañana')
+        self.assertEqual(ws12['A22'].value, 'TURNO: Tarde')
+        self.assertEqual(ws12['Q10'].value, 'Abril')
+        self.assertEqual(ws12['Q24'].value, 'Abril')
+        self.assertEqual(ws12['C16'].value, '•')   # dia 2 (C), 4° (fila 16)
+        self.assertEqual(ws12['C31'].value, '•')   # dia 2 (C), 2° (fila 31)
+        wb12.close()
+        pdf12 = self._libreoffice_pdf_texto(p12)
+        if pdf12 is not None:
+            self.assertEqual(len(pdf12), 1)
+            txt12 = ' '.join(pdf12)
+            self._assert_sin_errores_formula(txt12, 'FS-FOR-012')
+            self.assertIn('Refrigerador 2', txt12)
+            self.assertNotIn('Enero Abril', txt12)
+
+        # Turno 2 vacío en FS-FOR-012 debe limpiar Q24 ('Enero')
+        _, x12_sin_t2, _ = self._crear_y_exportar_lote('FS-FOR-012', {
+            'refrigerador': 'Refrigerador 1',
+            'turno_1': 'Mañana',
+            'mes_1': 'Junio',
+            'registros_1': json.dumps([{'dia': '1', 'banda': '4°'}]),
+        })
+        wb12_sin_t2 = openpyxl.load_workbook(BytesIO(x12_sin_t2), data_only=False)
+        self.assertEqual(wb12_sin_t2['FS-FOR-012']['Q10'].value, 'Junio')
+        self.assertIsNone(wb12_sin_t2['FS-FOR-012']['Q24'].value)
+        wb12_sin_t2.close()
+
+        # 3) FS-FOR-013: Congelador B8:F8, (-15°C) y (-20°C) en Turno 1/Turno 2
+        _, x13, p13 = self._crear_y_exportar_lote('FS-FOR-013', {
+            'congelador': 'Congelador 1',
+            'turno_1': 'Mañana',
+            'mes_1': 'Mayo',
+            'registros_1': json.dumps([{'dia': '3', 'banda': '(-15°C)'}]),
+            'turno_2': 'Tarde',
+            'mes_2': 'Mayo',
+            'registros_2': json.dumps([{'dia': '3', 'banda': '(-20°C)'}]),
+        })
+        wb13 = openpyxl.load_workbook(BytesIO(x13), data_only=False)
+        ws13 = wb13['FS-FOR-013']
+        self.assertEqual(ws13['B8'].value, 'Congelador 1')
+        self.assertEqual(ws13['A9'].value, 'TURNO: Mañana')
+        self.assertEqual(ws13['A23'].value, 'TURNO: Tarde')
+        self.assertEqual(ws13['Q10'].value, 'Mayo')
+        self.assertEqual(ws13['Q24'].value, 'Mayo')
+        self.assertEqual(ws13['D16'].value, '•')   # dia 3 (D), (-15°C) (fila 16)
+        self.assertEqual(ws13['D31'].value, '•')   # dia 3 (D), (-20°C) (fila 31)
+        wb13.close()
+        pdf13 = self._libreoffice_pdf_texto(p13)
+        if pdf13 is not None:
+            self.assertEqual(len(pdf13), 1)
+            txt13 = ' '.join(pdf13)
+            self._assert_sin_errores_formula(txt13, 'FS-FOR-013')
+            self.assertIn('Congelador 1', txt13)
+
+        # 4) FS-FOR-015: 50 filas en bloques_columnas (A11:D58 y F11:I12), limpia VLOOKUP
+        items_50 = [
+            {
+                'codigo': f'INS-{i:03d}',
+                'descripcion': f'Insumo {i}',
+                'stock': '10 und',
+                'cantidad': str(i),
+            }
+            for i in range(1, 51)
+        ]
+        _, x15, p15 = self._crear_y_exportar_lote('FS-FOR-015', {
+            'fecha': '2026-11-28',
+            'items': json.dumps(items_50),
+            'solicitado_por': 'Ana Ruiz',
+            'recibido_por': 'Pedro Gómez',
+        })
+        wb15 = openpyxl.load_workbook(BytesIO(x15), data_only=False)
+        ws15 = wb15['FS-FOR-015']
+        self.assertEqual(ws15['B8'].value, '28/11/2026')
+        self.assertEqual(ws15['A11'].value, 'INS-001')
+        self.assertEqual(ws15['B11'].value, 'Insumo 1')
+        self.assertEqual(ws15['A58'].value, 'INS-048')
+        self.assertEqual(ws15['B58'].value, 'Insumo 48')
+        self.assertEqual(ws15['F11'].value, 'INS-049')
+        self.assertEqual(ws15['G11'].value, 'Insumo 49')
+        self.assertEqual(ws15['F12'].value, 'INS-050')
+        self.assertEqual(ws15['I12'].value, 50)
+        self.assertIsNone(ws15['G13'].value)
+        self.assertEqual(ws15['A65'].value, 'Ana Ruiz')
+        self.assertEqual(ws15['F65'].value, 'Pedro Gómez')
+        wb15.close()
+        with zipfile.ZipFile(BytesIO(x15)) as z15:
+            self.assertNotIn('xl/calcChain.xml', set(z15.namelist()))
+        pdf15 = self._libreoffice_pdf_texto(p15)
+        if pdf15 is not None:
+            self.assertEqual(len(pdf15), 1)
+            txt15 = ' '.join(pdf15)
+            self._assert_sin_errores_formula(txt15, 'FS-FOR-015')
+            self.assertIn('INS-050', txt15)
+            self.assertIn('Ana Ruiz', txt15)
+
+        # FS-FOR-015 al tope de 96 ítems con texto envuelto cabe en 1 página PDF
+        items_96 = [
+            {
+                'codigo': f'INS-{i:03d}',
+                'descripcion': (
+                    'Descripción extensa con wrap ' if i in (1, 96) else 'Insumo '
+                ) + str(i),
+                'stock': '10 und',
+                'cantidad': str(i),
+            }
+            for i in range(1, 97)
+        ]
+        _, x15_96, p15_96 = self._crear_y_exportar_lote('FS-FOR-015', {
+            'fecha': '2026-11-28',
+            'items': json.dumps(items_96),
+            'solicitado_por': 'Ana Ruiz',
+            'recibido_por': 'Pedro Gómez',
+        })
+        wb15_96 = openpyxl.load_workbook(BytesIO(x15_96), data_only=False)
+        ws15_96 = wb15_96['FS-FOR-015']
+        self.assertEqual(ws15_96['F58'].value, 'INS-096')
+        self.assertEqual(ws15_96['I58'].value, 96)
+        wb15_96.close()
+        pdf15_96 = self._libreoffice_pdf_texto(p15_96)
+        if pdf15_96 is not None:
+            self.assertEqual(len(pdf15_96), 1)
+            txt15_96 = ' '.join(pdf15_96)
+            self._assert_sin_errores_formula(txt15_96, 'FS-FOR-015 (96)')
+            self.assertIn('INS-096', txt15_96)
+            self.assertIn('Ana Ruiz', txt15_96)
+
+        # 5) FS-FOR-017: hoja secundaria 'FS-FOR-017', negativos E/H/K y OBSERVACIONES A35:K37
+        _, x17, p17 = self._crear_y_exportar_lote('FS-FOR-017', {
+            'fecha': '2026-11-28',
+            'area': 'LONCHERIA',
+            'conteo': json.dumps([
+                {
+                    'codigo': 'P-01',
+                    'descripcion': 'Arepa Integral',
+                    'manana_conteo': '10',
+                    'manana_sistema': '13',
+                    'manana_diferencia': '-3',
+                    'cierre_conteo': '8.5',
+                    'cierre_sistema': '10',
+                    'cierre_diferencia': '-1.5',
+                },
+            ]),
+            'observaciones': 'Merma línea 1.\nReposición verificada.\nCierre conforme.',
+            'cargo_manana': 'Cajero',
+            'firma_manana': 'JP',
+            'cargo_verificador': 'Supervisor',
+            'firma_verificador': 'KT',
+        })
+        wb17 = openpyxl.load_workbook(BytesIO(x17), data_only=False)
+        ws17 = wb17['FS-FOR-017']
+        self.assertEqual(ws17['B8'].value, '28/11/2026')
+        self.assertEqual(ws17['I8'].value, 'LONCHERIA')
+        self.assertEqual(ws17['E12'].value, -3)
+        self.assertEqual(ws17['K12'].value, -1.5)
+        self.assertEqual(ws17['A35'].value, 'OBSERVACIONES: Merma línea 1.')
+        self.assertEqual(ws17['A36'].value, 'Reposición verificada.')
+        self.assertEqual(ws17['A37'].value, 'Cierre conforme.')
+        self.assertEqual(ws17['D40'].value, 'Cajero')
+        self.assertEqual(ws17['J45'].value, 'Supervisor')
+        wb17.close()
+        wb17p = openpyxl.load_workbook(BytesIO(p17), data_only=False)
+        self.assertEqual(wb17p.active.title, 'FS-FOR-017')
+        self.assertEqual(wb17p['FS-IDL-017'].sheet_state, 'hidden')
+        wb17p.close()
+        pdf17 = self._libreoffice_pdf_texto(p17)
+        if pdf17 is not None:
+            self.assertEqual(len(pdf17), 1)
+            txt17 = ' '.join(pdf17)
+            self._assert_sin_errores_formula(txt17, 'FS-FOR-017')
+            self.assertIn('Arepa Integral', txt17)
+            self.assertIn('Cierre conforme.', txt17)
+            self.assertIn('-3', txt17)
+
+        # 6) FS-FOR-018: I8='CAJA' sobrescribe LONCHERIA, salta col G, wrap en firmas/rótulos y Print_Area A1:J57
+        _, x18, p18 = self._crear_y_exportar_lote('FS-FOR-018', {
+            'fecha': '2026-11-28',
+            'area': 'CAJA',
+            'existencias': json.dumps([
+                {
+                    'codigo': 'PR-10',
+                    'descripcion': 'Croqueta 100 gr',
+                    'stock': '5 und',
+                    'manana_inicial': '5',
+                    'manana_reposicion': '10',
+                    'manana_final': '3',
+                    'tarde_inicial': '3',
+                    'tarde_reposicion': '4',
+                    'tarde_final': '2',
+                },
+            ]),
+            'traslado_manana': 'TR-001',
+            'consumo_manana': 'CS-002',
+            'cargo_tarde': 'Coordinador General de Operaciones',
+            'firma_tarde': 'María Alejandra Torrealba Gómez',
+        })
+        wb18 = openpyxl.load_workbook(BytesIO(x18), data_only=False)
+        ws18 = wb18['FS-FOR-018']
+        self.assertEqual(ws18['B8'].value, '28/11/2026')
+        self.assertEqual(ws18['I8'].value, 'CAJA')
+        self.assertEqual(ws18['D12'].value, 5)
+        self.assertIsNone(ws18['G12'].value)
+        self.assertEqual(ws18['H12'].value, 3)
+        self.assertEqual(ws18['J12'].value, 2)
+        self.assertEqual(ws18['E52'].value, 'TR-001')
+        self.assertEqual(ws18['I56'].value, 'Coordinador General de Operaciones')
+        self.assertEqual(ws18['I57'].value, 'María Alejandra Torrealba Gómez')
+        wb18.close()
+        wb18p = openpyxl.load_workbook(BytesIO(p18), data_only=False)
+        self.assertEqual(str(wb18p['FS-FOR-018'].print_area), "'FS-FOR-018'!$A$1:$J$57")
+        self.assertEqual(wb18p['FS-IDL-018'].sheet_state, 'hidden')
+        wb18p.close()
+        pdf18 = self._libreoffice_pdf_texto(p18)
+        if pdf18 is not None:
+            self.assertEqual(len(pdf18), 1)
+            txt18 = ' '.join(pdf18)
+            self._assert_sin_errores_formula(txt18, 'FS-FOR-018')
+            self.assertIn('CAJA', txt18)
+            self.assertIn('Croqueta 100 gr', txt18)
+            self.assertIn('N° de Traslado:', txt18)
+            self.assertIn('N° de Consumo:', txt18)
+            self.assertIn('TR-001', txt18)
+            self.assertIn('CS-002', txt18)
+            self.assertIn('Coordinador General de Operaciones', txt18)
+            self.assertIn('María Alejandra Torrealba Gómez', txt18)
