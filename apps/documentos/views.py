@@ -40,8 +40,8 @@ from .services.aprobaciones import (
 )
 from .services.firmas import ErrorFirma, VIGENCIA_INVITACION_DIAS, firmar
 from .services.planillas import invalidar_planillas_documento
-from .services.vigencia import calcular_conteos_vigencia
-from .cache_utils import tipos_activos, periodos_activos, departamentos_activos
+from .services.vigencia import aplicar_filtros_departamento, calcular_conteos_vigencia
+from .cache_utils import tipos_activos, periodos_activos, departamentos_activos, empresas_activas
 from . import ai
 
 logger = logging.getLogger(__name__)
@@ -594,7 +594,9 @@ def bandeja_aprobaciones(request):
         solicitudes_qs |= Q(estado='esperando', aprobador__isnull=True)
     solicitudes = SolicitudAprobacionDocumento.objects.filter(
         solicitudes_qs
-    ).select_related('solicitante', 'departamento_origen', 'propietario', 'documento').distinct()
+    ).select_related(
+        'solicitante', 'departamento_origen', 'propietario', 'documento',
+    ).order_by('-fecha_solicitud', '-id').distinct()
     estados_pendientes = ('pendiente', 'esperando')
     if filtro_estado == 'pendiente':
         solicitudes = solicitudes.filter(estado__in=estados_pendientes)
@@ -606,20 +608,34 @@ def bandeja_aprobaciones(request):
     paginator = Paginator(solicitudes, 20)
     page = request.GET.get('page', 1)
     solicitudes_page = paginator.get_page(page)
-    total_pendientes = SolicitudAprobacionDocumento.objects.filter(
-        solicitudes_qs,
-    ).filter(estado__in=estados_pendientes).distinct().count()
+    if filtro_estado == 'pendiente' and not filtro_tipo:
+        total_pendientes = paginator.count
+    else:
+        total_pendientes = SolicitudAprobacionDocumento.objects.filter(
+            solicitudes_qs,
+        ).filter(estado__in=estados_pendientes).distinct().count()
+
     descargas = AprobacionDescarga.objects.filter(
         aprobador_id__in=aprobadores, solicitud__estado='pendiente',
-    ).select_related('solicitud', 'solicitud__documento', 'solicitud__solicitado_por')
+    ).select_related(
+        'solicitud', 'solicitud__documento', 'solicitud__solicitado_por',
+    ).order_by('-solicitud__fecha_solicitud', '-id')
     if filtro_estado == 'pendiente':
         descargas = descargas.filter(estado__in=estados_pendientes)
     elif filtro_estado:
         descargas = descargas.filter(estado=filtro_estado)
-    total_pendientes_descarga = AprobacionDescarga.objects.filter(
-        aprobador_id__in=aprobadores, estado__in=estados_pendientes,
-        solicitud__estado='pendiente',
-    ).count()
+    descargas_paginator = Paginator(descargas, 20)
+    descargas_page = descargas_paginator.get_page(
+        request.GET.get('page_descargas', 1),
+    )
+    if filtro_estado == 'pendiente':
+        total_pendientes_descarga = descargas_paginator.count
+    else:
+        total_pendientes_descarga = AprobacionDescarga.objects.filter(
+            aprobador_id__in=aprobadores, estado__in=estados_pendientes,
+            solicitud__estado='pendiente',
+        ).count()
+
     planillas_qs = Q(aprobador_id__in=aprobadores)
     pendientes_qs = Q(
         aprobador_id__in=aprobadores, estado__in=estados_pendientes,
@@ -630,22 +646,31 @@ def bandeja_aprobaciones(request):
         pendientes_qs |= Q(estado='esperando', aprobador__isnull=True)
     planillas = AprobacionPlanilla.objects.filter(
         planillas_qs,
-    ).select_related('planilla', 'planilla__documento', 'planilla__responsable')
+    ).select_related(
+        'planilla', 'planilla__documento', 'planilla__responsable',
+    ).order_by('-planilla__fecha_creacion', '-id')
     if filtro_estado == 'pendiente':
         planillas = planillas.filter(estado__in=estados_pendientes)
     elif filtro_estado:
         planillas = planillas.filter(estado=filtro_estado)
-    total_pendientes_planilla = AprobacionPlanilla.objects.filter(
-        pendientes_qs,
-    ).count()
+    planillas_paginator = Paginator(planillas, 20)
+    planillas_page = planillas_paginator.get_page(
+        request.GET.get('page_planillas', 1),
+    )
+    if filtro_estado == 'pendiente':
+        total_pendientes_planilla = planillas_paginator.count
+    else:
+        total_pendientes_planilla = AprobacionPlanilla.objects.filter(
+            pendientes_qs,
+        ).count()
     return render(request, 'documentos/bandeja_aprobaciones.html', {
         'solicitudes': solicitudes_page,
         'filtro_estado': filtro_estado,
         'filtro_tipo': filtro_tipo,
         'total_pendientes': total_pendientes,
-        'descargas': descargas,
+        'descargas': descargas_page,
         'total_pendientes_descarga': total_pendientes_descarga,
-        'planillas': planillas,
+        'planillas': planillas_page,
         'total_pendientes_planilla': total_pendientes_planilla,
     })
 
@@ -684,7 +709,8 @@ def mis_solicitudes(request):
 
 
 def _grupos_documentos(departamentos, clasificacion='', vigencia='', usuario=None,
-                       solo_departamento=False, registro=''):
+                       solo_departamento=False, registro='',
+                       tipo_filter='', q='', incluir_generales=None):
     """Agrupa documentos por departamento (propio | afectado) y por tipo, con
     consultas fijas (sin N+1). Reutilizado por jefe y admin.
 
@@ -697,26 +723,36 @@ def _grupos_documentos(departamentos, clasificacion='', vigencia='', usuario=Non
       públicos ajenos, sin afectados de otros departamentos y sin la sección
       "Todos los departamentos"). El admin no lo usa (vista de supervisión).
     `registro`: filtro opcional 'documentos'|'plantillas' (vacío = todos).
+    `tipo_filter`: key opcional de TipoDocumento.
+    `q`: búsqueda por código, título o propietario.
+    `incluir_generales`: controla la sección ``Todos los departamentos`` en supervisión.
     """
     from .permissions import q_documentos_visibles
 
     tipos = tipos_activos()
+    dep_ids = [d.id for d in departamentos]
     agrupado = {d.id: {} for d in departamentos}
     generales_por_tipo = {}
+    mostrar_generales = (
+        not solo_departamento if incluir_generales is None else bool(incluir_generales)
+    )
 
     docs = Documento.objects.filter(tipo__activo=True).exclude(tipo__isnull=True)
     if usuario is not None:
         docs = docs.filter(q_documentos_visibles(usuario))
     if solo_departamento:
-        docs = docs.filter(
-            departamento_id__in=[d.id for d in departamentos],
-        )
-    if clasificacion:
-        docs = docs.filter(clasificacion=clasificacion)
-    if registro == 'documentos':
-        docs = docs.filter(es_plantilla=False)
-    elif registro == 'plantillas':
-        docs = docs.filter(es_plantilla=True)
+        docs = docs.filter(departamento_id__in=dep_ids)
+    elif not mostrar_generales:
+        docs = docs.filter(afecta_todos=False).filter(
+            Q(departamento_id__in=dep_ids) | Q(departamentos_afectados__id__in=dep_ids)
+        ).distinct()
+    docs = aplicar_filtros_departamento(
+        docs,
+        clasificacion=clasificacion,
+        registro=registro,
+        tipo=tipo_filter,
+        q=q,
+    )
     if vigencia:
         hoy = date.today()
         if vigencia == 'vencido':
@@ -754,7 +790,8 @@ def _grupos_documentos(departamentos, clasificacion='', vigencia='', usuario=Non
                 es_admin_u or es_jefe_depto or doc.propietario_id == usuario.id
             )
         if doc.afecta_todos and not solo_departamento:
-            generales_por_tipo.setdefault(doc.tipo_id, []).append(doc)
+            if mostrar_generales:
+                generales_por_tipo.setdefault(doc.tipo_id, []).append(doc)
             continue
         afecta = set()
         if doc.departamento_id in agrupado:
@@ -778,13 +815,17 @@ def _grupos_documentos(departamentos, clasificacion='', vigencia='', usuario=Non
             for tipo in tipos if tipo.key in por_tipo
         ]
 
-    generales = _tipos_de(generales_por_tipo)
+    generales = _tipos_de(generales_por_tipo) if mostrar_generales else []
 
     grupos = []
     for dep in departamentos:
         tipos_documento = _tipos_de(agrupado[dep.id])
         if tipos_documento:
-            grupos.append({'departamento': dep, 'tipos_documento': tipos_documento})
+            grupos.append({
+                'departamento': dep,
+                'tipos_documento': tipos_documento,
+                'total_documentos': sum(len(t['documentos']) for t in tipos_documento),
+            })
     return generales, grupos
 
 
@@ -799,42 +840,121 @@ def documentos_departamento(request):
         return redirect('documentos:mis_documentos')
 
     departamento = perfil.departamento
-    clasificacion_filter = request.GET.get('clasificacion', '')
-    vigencia_filter = request.GET.get('vigencia', '')
-    registro_filter = request.GET.get('registro', 'todos')  # todos|documentos|plantillas
+    q = (request.GET.get('q') or '').strip()
+    clasificacion_filter = (request.GET.get('clasificacion') or '').strip()
+    vigencia_filter = (request.GET.get('vigencia') or '').strip()
+    registro_filter = (request.GET.get('registro') or 'todos').strip()
+    if registro_filter not in ('todos', 'documentos', 'plantillas'):
+        registro_filter = 'todos'
+
+    tipos_disponibles = list(tipos_activos())
+    tipos_validos = {t.key for t in tipos_disponibles}
+    tipo_filter = (request.GET.get('tipo') or '').strip()
+    if tipo_filter not in tipos_validos:
+        tipo_filter = ''
+
     if es_admin:
-        departamentos = departamentos_activos()
+        departamentos_filtro = list(departamentos_activos())
+        empresas_disponibles = list(empresas_activas())
+        empresas_validas = {str(e.id) for e in empresas_disponibles}
+        empresa_filter = (request.GET.get('empresa') or '').strip()
+        if (
+            empresa_filter
+            and empresa_filter != 'sin_empresa'
+            and empresa_filter not in empresas_validas
+        ):
+            empresa_filter = ''
+
+        deptos_validos = {str(d.id) for d in departamentos_filtro}
+        depto_filter = (request.GET.get('departamento') or '').strip()
+        if depto_filter and depto_filter not in deptos_validos:
+            depto_filter = ''
+
+        departamentos = departamentos_filtro
+        if empresa_filter == 'sin_empresa':
+            departamentos = [d for d in departamentos if not d.empresa_id]
+        elif empresa_filter:
+            departamentos = [d for d in departamentos if str(d.empresa_id) == empresa_filter]
+
+        if depto_filter:
+            departamentos = [d for d in departamentos if str(d.id) == depto_filter]
+
+        incluir_generales = not (empresa_filter or depto_filter)
         solicitudes_pendientes = SolicitudDescarga.objects.filter(estado='pendiente')
     else:
         if not departamento:
             messages.error(request, 'No tienes un departamento asignado.')
             return redirect('documentos:mis_documentos')
         departamentos = [departamento]
+        departamentos_filtro = []
+        empresas_disponibles = []
+        empresa_filter = ''
+        depto_filter = ''
+        incluir_generales = False
         solicitudes_pendientes = SolicitudDescarga.objects.filter(
             estado='pendiente',
             documento__departamento=departamento,
         )
 
+    registro_arg = '' if registro_filter == 'todos' else registro_filter
     generales, grupos = _grupos_documentos(
-        departamentos, clasificacion_filter, vigencia_filter, usuario=request.user,
+        departamentos,
+        clasificacion_filter,
+        vigencia_filter,
+        usuario=request.user,
         solo_departamento=not es_admin,
-        registro='' if registro_filter == 'todos' else registro_filter,
+        registro=registro_arg,
+        tipo_filter=tipo_filter,
+        q=q,
+        incluir_generales=incluir_generales,
     )
     conteos_vigencia = calcular_conteos_vigencia(
-        departamentos, clasificacion_filter, request.user,
+        departamentos,
+        clasificacion_filter,
+        request.user,
         solo_departamento=not es_admin,
-        registro='' if registro_filter == 'todos' else registro_filter,
+        registro=registro_arg,
+        tipo=tipo_filter,
+        q=q,
+        incluir_generales=incluir_generales,
     )
+    total_generales = sum(len(t['documentos']) for t in generales)
+    total_documentos = total_generales + sum(g['total_documentos'] for g in grupos)
+    hay_filtros = bool(
+        q
+        or tipo_filter
+        or clasificacion_filter
+        or vigencia_filter
+        or (registro_filter and registro_filter != 'todos')
+        or empresa_filter
+        or depto_filter
+    )
+    total_bloques = (1 if generales else 0) + len(grupos)
+    auto_expandir_deptos = bool(not es_admin or hay_filtros or total_bloques <= 1)
+    auto_expandir_tipos = bool(hay_filtros)
+
     return render(request, 'documentos/documentos_departamento.html', {
         'generales': generales,
         'grupos': grupos,
         'departamento': departamento,
         'es_admin': es_admin,
+        'q': q,
+        'tipo_filter': tipo_filter,
+        'tipos_disponibles': tipos_disponibles,
+        'empresa_filter': empresa_filter,
+        'depto_filter': depto_filter,
+        'empresas_disponibles': empresas_disponibles,
+        'departamentos_filtro': departamentos_filtro,
         'clasificacion_filter': clasificacion_filter,
         'clasificacion_choices': Documento.CLASIFICACION_CHOICES,
         'vigencia_filter': vigencia_filter,
         'registro_filter': registro_filter,
         'conteos_vigencia': conteos_vigencia,
+        'total_generales': total_generales,
+        'total_documentos': total_documentos,
+        'hay_filtros': hay_filtros,
+        'auto_expandir_deptos': auto_expandir_deptos,
+        'auto_expandir_tipos': auto_expandir_tipos,
         'solicitudes_pendientes': solicitudes_pendientes,
         'hoy': date.today(),
         'dias7': date.today() + timedelta(days=7),
@@ -4647,10 +4767,13 @@ def aprobar_planilla(request, planilla_uuid):
                 'documentos:aprobar_planilla', planilla_uuid=planilla.uuid,
             )
         from autenticacion.models import Notificacion
+        from .cache_utils import invalidar_conteo_notificaciones
+
         Notificacion.objects.filter(
             usuario=request.user, tipo='solicitud_aprobacion',
             url_accion__contains=str(planilla.uuid)
         ).update(leida=True)
+        invalidar_conteo_notificaciones(request.user.id)
         return redirect('documentos:detalle_planilla', planilla_uuid=planilla.uuid)
 
     documento = planilla.documento if planilla.documento_id else None
@@ -4771,7 +4894,11 @@ def departamentos_lista(request):
     if not request.user.perfil.es_administrador:
         messages.error(request, 'Solo los administradores pueden gestionar departamentos.')
         return redirect('documentos:configuracion')
-    departamentos = Departamento.objects.all().order_by('nombre')
+    departamentos = (
+        Departamento.objects
+        .select_related('empresa', 'jefe')
+        .order_by('empresa__orden', 'nombre')
+    )
     return render(request, 'documentos/configuracion/departamentos_lista.html', {
         'departamentos': departamentos,
     })
@@ -4783,10 +4910,22 @@ def departamento_crear(request):
         messages.error(request, 'Solo los administradores pueden crear departamentos.')
         return redirect('documentos:configuracion')
     from .forms import DepartamentoForm
+    from .views_empresas import _auditar as auditar_estructura
     if request.method == 'POST':
         form = DepartamentoForm(request.POST)
         if form.is_valid():
-            form.save()
+            depto = form.save()
+            auditar_estructura(
+                request,
+                accion='departamento_creado',
+                recurso_tipo='departamento',
+                recurso_id=depto.id,
+                recurso_codigo=depto.codigo,
+                recurso_nombre=depto.nombre,
+                detalles={
+                    'empresa': depto.empresa.codigo if depto.empresa_id and depto.empresa else None,
+                },
+            )
             messages.success(request, 'Departamento creado correctamente.')
             return redirect('documentos:departamentos_lista')
     else:
@@ -4801,12 +4940,29 @@ def departamento_editar(request, depto_id):
     if not request.user.perfil.es_administrador:
         messages.error(request, 'Solo los administradores pueden editar departamentos.')
         return redirect('documentos:configuracion')
-    depto = get_object_or_404(Departamento, id=depto_id)
+    depto = get_object_or_404(Departamento.objects.select_related('empresa'), id=depto_id)
     from .forms import DepartamentoForm
+    from .views_empresas import _auditar as auditar_estructura
     if request.method == 'POST':
+        empresa_anterior_id = depto.empresa_id
+        empresa_anterior_cod = depto.empresa.codigo if depto.empresa_id and depto.empresa else None
         form = DepartamentoForm(request.POST, instance=depto)
         if form.is_valid():
-            form.save()
+            depto = form.save()
+            if depto.empresa_id != empresa_anterior_id:
+                auditar_estructura(
+                    request,
+                    accion='departamento_empresa_actualizada',
+                    recurso_tipo='departamento',
+                    recurso_id=depto.id,
+                    recurso_codigo=depto.codigo,
+                    recurso_nombre=depto.nombre,
+                    detalles={
+                        'empresa_anterior': empresa_anterior_cod,
+                        'empresa_nueva': depto.empresa.codigo if depto.empresa_id and depto.empresa else None,
+                        'origen': 'formulario_departamento',
+                    },
+                )
             messages.success(request, 'Departamento actualizado correctamente.')
             return redirect('documentos:departamentos_lista')
     else:
@@ -5007,6 +5163,7 @@ ACCIONES_AUDITORIA = [
     ('edicion', 'Edición'),
     ('eliminacion', 'Eliminación'),
     ('descarga', 'Descarga'),
+    ('accesos', 'Accesos'),
 ]
 CATEGORIAS_AUDITORIA = [
     ('documento', 'Documento'),
@@ -5019,13 +5176,134 @@ CATEGORIAS_AUDITORIA = [
     ('inteligencia_artificial', 'IA'),
 ]
 
+_CLAVES_DETALLES_ETIQUETAS: tuple[tuple[str, str], ...] = (
+    ('usuario_nombre', 'Usuario afectado'),
+    ('username', 'Username afectado'),
+    ('nivel', 'Nivel de acceso'),
+    ('departamento', 'Alcance / Departamento'),
+    ('solicitud_id', 'ID de solicitud'),
+    ('acceso_id', 'ID de concesión'),
+    ('observaciones', 'Observaciones'),
+)
+
+
+def _entero_positivo(valor) -> int | None:
+    try:
+        num = int(valor)
+        return num if num > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _enriquecer_logs_auditoria(logs: list[dict]) -> list[dict]:
+    """Agrega etiquetas legibles y resumen de accesos para logs actuales e históricos."""
+    from auditoria.services import ACCIONES_ACCESO_AUDITORIA, ETIQUETAS_ACCION_AUDITORIA
+
+    if not logs:
+        return []
+
+    acciones_acceso = frozenset(ACCIONES_ACCESO_AUDITORIA)
+    ids_faltantes: set[int] = set()
+    for log in logs:
+        detalles = log.get('detalles') or {}
+        if not isinstance(detalles, dict):
+            continue
+        uid = _entero_positivo(detalles.get('usuario_id'))
+        if uid and not (detalles.get('username') or detalles.get('usuario_nombre')):
+            ids_faltantes.add(uid)
+
+    usuarios_map: dict[int, tuple[str, str]] = {}
+    if ids_faltantes:
+        for u in User.objects.filter(pk__in=ids_faltantes).only(
+            'id', 'username', 'first_name', 'last_name',
+        ):
+            nombre = (u.get_full_name() or '').strip() or u.username
+            usuarios_map[u.id] = (u.username, nombre)
+
+    enriquecidos: list[dict] = []
+    for raw in logs:
+        log = dict(raw)
+        accion = log.get('accion') or {}
+        tipo = str(accion.get('tipo') or '')
+        detalles_raw = log.get('detalles')
+        detalles = dict(detalles_raw) if isinstance(detalles_raw, dict) else {}
+        es_acceso = tipo in acciones_acceso
+
+        log['accion_etiqueta'] = ETIQUETAS_ACCION_AUDITORIA.get(tipo, tipo)
+        log['es_acceso'] = es_acceso
+        log['es_acceso_revocado'] = (
+            es_acceso and ('revocado' in tipo or 'rechazado' in tipo)
+        )
+
+        uid = _entero_positivo(detalles.get('usuario_id'))
+        username = str(detalles.get('username') or '').strip()
+        nombre = str(detalles.get('usuario_nombre') or '').strip()
+        if uid and uid in usuarios_map:
+            db_user, db_nombre = usuarios_map[uid]
+            username = username or db_user
+            nombre = nombre or db_nombre
+
+        if es_acceso or username or nombre or uid:
+            if nombre and username and nombre != username:
+                sujeto = f'{nombre} ({username})'
+            else:
+                sujeto = nombre or username or (f'ID {uid}' if uid else '')
+            nivel = str(detalles.get('nivel') or '').strip()
+            depto = str(detalles.get('departamento') or '').strip()
+            partes = [p for p in (sujeto, nivel, depto) if p]
+            if nombre and not detalles.get('usuario_nombre'):
+                detalles['usuario_nombre'] = nombre
+            if username and not detalles.get('username'):
+                detalles['username'] = username
+            log['detalles'] = detalles
+            log['acceso_info'] = {
+                'beneficiario_nombre': nombre or username or (f'ID {uid}' if uid else ''),
+                'beneficiario_username': username,
+                'nivel': nivel,
+                'departamento': depto,
+                'resumen': ' · '.join(partes),
+            } if partes else None
+        else:
+            log['acceso_info'] = None
+
+        enriquecidos.append(log)
+    return enriquecidos
+
+
+def _construir_detalles_items(log: dict) -> list[tuple[str, str]]:
+    """Convierte ``log['detalles']`` en pares ordenados ``(etiqueta, valor)``."""
+    detalles = log.get('detalles') or {}
+    if not isinstance(detalles, dict):
+        return []
+    tiene_sujeto = bool(detalles.get('usuario_nombre') or detalles.get('username'))
+    items: list[tuple[str, str]] = []
+    vistas: set[str] = set()
+    for clave, etiqueta in _CLAVES_DETALLES_ETIQUETAS:
+        if clave in detalles and detalles[clave] not in (None, ''):
+            items.append((etiqueta, str(detalles[clave])))
+            vistas.add(clave)
+    for clave, valor in detalles.items():
+        if clave in vistas or valor in (None, ''):
+            continue
+        if clave == 'usuario_id' and tiene_sujeto:
+            continue
+        etiqueta = (
+            'ID usuario afectado'
+            if clave == 'usuario_id'
+            else str(clave).replace('_', ' ').capitalize()
+        )
+        items.append((etiqueta, str(valor)))
+    return items
+
 
 @login_required(login_url='/login/')
 def auditoria_lista(request):
     if not (request.user.perfil.es_administrador or request.user.perfil.es_jefe):
         messages.error(request, 'No tienes permisos para acceder a auditoría.')
         return redirect('documentos:mis_documentos')
-    from auditoria.services import obtener_logs, obtener_estadisticas_auditoria, get_mongo_client
+    from auditoria.services import (
+        ACCIONES_ACCESO_AUDITORIA, obtener_logs, obtener_estadisticas_auditoria, get_mongo_client,
+    )
     from django.core.paginator import Paginator
     from datetime import timedelta
     fecha_inicio = request.GET.get('fecha_inicio')
@@ -5060,6 +5338,7 @@ def auditoria_lista(request):
     )
     paginador = Paginator(logs, 25)
     pagina_obj = paginador.get_page(pagina)
+    pagina_obj.object_list = _enriquecer_logs_auditoria(list(pagina_obj.object_list))
     estadisticas = obtener_estadisticas_auditoria(
         fecha_inicio=fecha_inicio_dt, fecha_fin=fecha_fin_dt
     )
@@ -5067,10 +5346,14 @@ def auditoria_lista(request):
     total_creaciones = sum(s['count'] for s in estadisticas if s['_id'].get('accion') == 'creacion')
     total_ediciones = sum(s['count'] for s in estadisticas if s['_id'].get('accion') == 'edicion')
     total_descargas = sum(s['count'] for s in estadisticas if s['_id'].get('accion') in ['descarga', 'solicitud_descarga'])
+    total_accesos = sum(
+        s['count'] for s in estadisticas if s['_id'].get('accion') in ACCIONES_ACCESO_AUDITORIA
+    )
     return render(request, 'documentos/configuracion/auditoria_lista.html', {
         'logs': pagina_obj, 'estadisticas': estadisticas,
         'total_logins': total_logins, 'total_creaciones': total_creaciones,
         'total_ediciones': total_ediciones, 'total_descargas': total_descargas,
+        'total_accesos': total_accesos,
         'fecha_inicio': fecha_inicio, 'fecha_fin': fecha_fin,
         'usuario_filtro': usuario or '', 'accion_tipo': accion_tipo,
         'accion_categoria': accion_categoria,
@@ -5094,7 +5377,12 @@ def auditoria_detalle(request, log_id):
     if not log:
         messages.error(request, 'Log de auditoría no encontrado.')
         return redirect('documentos:auditoria_lista')
-    return render(request, 'documentos/configuracion/auditoria_detalle.html', {'log': log})
+    log = _enriquecer_logs_auditoria([log])[0]
+    detalles_items = _construir_detalles_items(log)
+    return render(request, 'documentos/configuracion/auditoria_detalle.html', {
+        'log': log,
+        'detalles_items': detalles_items,
+    })
 
 
 @login_required(login_url='/login/')
@@ -5255,11 +5543,16 @@ def auditoria_reporte_pdf(request):
         user_depto = str(request.user.perfil.departamento)
 
     # Filtros aplicados (texto)
+    from xml.sax.saxutils import escape as xml_escape
+
+    acciones_etiquetas = dict(ACCIONES_AUDITORIA)
     filtros_texto = []
     if filtro_usuario:
         filtros_texto.append(f'Usuario: {filtro_usuario}')
     if filtro_accion:
-        filtros_texto.append('Acción: ' + ', '.join(filtro_accion))
+        filtros_texto.append(
+            'Acción: ' + ', '.join(acciones_etiquetas.get(a, a) for a in filtro_accion)
+        )
     if filtro_categoria:
         filtros_texto.append('Categoría: ' + ', '.join(filtro_categoria))
     filtros_str = ', '.join(filtros_texto) if filtros_texto else 'Todos'
@@ -5384,12 +5677,12 @@ def auditoria_reporte_pdf(request):
     # ── Bloque control documental (§7.5) ──
     ctrl_data = [
         [Paragraph('<b>Período auditado:</b>', sSmall), Paragraph(f'{fecha_inicio} — {fecha_fin}', sSmall),
-         Paragraph('<b>Filtros aplicados:</b>', sSmall), Paragraph(filtros_str, sSmall)],
-        [Paragraph('<b>Generado por:</b>', sSmall), Paragraph(f'{user_display} ({user_rol})', sSmall),
+         Paragraph('<b>Filtros aplicados:</b>', sSmall), Paragraph(xml_escape(filtros_str), sSmall)],
+        [Paragraph('<b>Generado por:</b>', sSmall), Paragraph(xml_escape(f'{user_display} ({user_rol})'), sSmall),
          Paragraph('<b>Fecha emisión:</b>', sSmall), Paragraph(now_str, sSmall)],
-        [Paragraph('<b>Departamento:</b>', sSmall), Paragraph(user_depto or 'N/A', sSmall),
+        [Paragraph('<b>Departamento:</b>', sSmall), Paragraph(xml_escape(user_depto or 'N/A'), sSmall),
          Paragraph('<b>Total registros:</b>', sSmall), Paragraph(str(total), sSmall)],
-        [Paragraph('<b>IP de origen:</b>', sSmall), Paragraph(ip_origen, sSmall),
+        [Paragraph('<b>IP de origen:</b>', sSmall), Paragraph(xml_escape(ip_origen), sSmall),
          Paragraph('<b>Huella de integridad:</b>', sSmall), Paragraph(huella_reporte, sSmall)],
     ]
     col_w = 1.7375 * inch
@@ -5450,7 +5743,7 @@ def auditoria_reporte_pdf(request):
     ]
     table_data = [header_row]
 
-    for log in logs[:200]:
+    for log in _enriquecer_logs_auditoria(logs[:200]):
         ts = log.get('timestamp')
         fecha_str = ts.strftime('%d/%m/%Y %H:%M') if hasattr(ts, 'strftime') else '' if ts is None else str(ts)[:16]
         log_id = str(log.get('log_id') or '')[:20]
@@ -5459,13 +5752,25 @@ def auditoria_reporte_pdf(request):
         nombre = usuario.get('nombre_completo') or ''
         usuario_str = nombre or username or ''
         accion = log.get('accion') or {}
-        accion_str = (accion.get('tipo') or '').replace('_', ' ').title()
+        accion_str = (
+            log.get('accion_etiqueta')
+            or (accion.get('tipo') or '').replace('_', ' ').title()
+        )
         categoria_str = (accion.get('categoria') or '').replace('_', ' ').title()
         recurso = log.get('recurso') or {}
         recurso_str = recurso.get('codigo') or recurso.get('tipo') or ''
         recurso_nombre = recurso.get('nombre') or ''
         if recurso_nombre and recurso_str:
             recurso_str = f'{recurso_str} ({recurso_nombre[:20]})'
+        elif recurso_nombre:
+            recurso_str = recurso_nombre[:35]
+        acceso_info = log.get('acceso_info')
+        if acceso_info and acceso_info.get('resumen'):
+            recurso_str = (
+                f"{recurso_str} → {acceso_info['resumen']}"
+                if recurso_str
+                else acceso_info['resumen']
+            )
         contexto = log.get('contexto') or {}
         ip = contexto.get('ip_address') or ''
         integridad = log.get('integridad') or {}
@@ -5479,14 +5784,14 @@ def auditoria_reporte_pdf(request):
         resultado_style = sCellOk if exitoso else sCellFail
 
         table_data.append([
-            Paragraph(fecha_str, sCell),
-            Paragraph(log_id, sCell),
-            Paragraph(usuario_str, sCell),
-            Paragraph(accion_str, sCell),
-            Paragraph(categoria_str, sCell),
-            Paragraph(recurso_str, sCell),
-            Paragraph(ip, sCell),
-            Paragraph(hash_short, sCell),
+            Paragraph(xml_escape(fecha_str), sCell),
+            Paragraph(xml_escape(log_id), sCell),
+            Paragraph(xml_escape(usuario_str), sCell),
+            Paragraph(xml_escape(accion_str), sCell),
+            Paragraph(xml_escape(categoria_str), sCell),
+            Paragraph(xml_escape(recurso_str), sCell),
+            Paragraph(xml_escape(ip), sCell),
+            Paragraph(xml_escape(hash_short), sCell),
             Paragraph(resultado_str, resultado_style),
         ])
 
@@ -6862,6 +7167,7 @@ def registro_crear(request):
     """Crea un registro (formulario lleno o archivo adjunto) de un formato."""
     from .services import acceso_formato as svc_acceso
     from .services import registros as svc
+    from .services.validadores_campos import sugerencias_recientes_formato
 
     formato_id = request.GET.get('formato') or request.POST.get('formato')
     if not formato_id or not str(formato_id).isdigit():
@@ -6967,10 +7273,17 @@ def registro_crear(request):
     else:
         form = RegistroFormatoForm()
 
+    sugerencias_recientes = (
+        sugerencias_recientes_formato(formato, request.user)
+        if formato.modo_registro != 'archivo'
+        else {}
+    )
+
     return render(request, 'documentos/registro_form.html', {
         'form': form,
         'formato': formato,
         'respuestas': respuestas,
+        'sugerencias_recientes': sugerencias_recientes,
         'via_registro': via_registro,
         'contexto_tipo': contexto_tipo,
         'contexto_id': contexto_id,
@@ -6984,6 +7297,8 @@ def registro_crear(request):
 def registro_editar(request, registro_uuid):
     from .services import acceso_formato as svc_acceso
     from .services import registros as svc
+    from .services.validadores_campos import sugerencias_recientes_formato
+    from .services.validadores_campos import sugerencias_recientes_formato
 
     registro = get_object_or_404(
         RegistroFormato.objects.select_related('formato', 'formato__departamento'),
@@ -7094,10 +7409,17 @@ def registro_editar(request, registro_uuid):
     else:
         form = RegistroFormatoForm(instance=registro)
 
+    sugerencias_recientes = (
+        sugerencias_recientes_formato(formato, request.user)
+        if formato.modo_registro != 'archivo'
+        else {}
+    )
+
     return render(request, 'documentos/registro_form.html', {
         'form': form,
         'formato': formato,
         'respuestas': respuestas,
+        'sugerencias_recientes': sugerencias_recientes,
         'via_registro': via_registro,
         'contexto_tipo': registro.contexto_tipo,
         'contexto_id': registro.contexto_id,
@@ -8136,14 +8458,18 @@ def lista_maestra_acceso(request):
         if usuario is None:
             messages.error(request, 'Selecciona un usuario válido.')
         else:
+            from auditoria.services import detalles_acceso_usuario
+
             nivel = request.POST.get('nivel') or 'editar'
             acceso.otorgar(
                 usuario, otorgado_por=request.user, nivel=nivel,
             )
-            _auditar_lista(request, registro, 'lista_maestra_acceso_otorgado', {
-                'usuario_id': usuario.id, 'username': usuario.username,
-                'nivel': nivel,
-            })
+            _auditar_lista(
+                request,
+                registro,
+                'lista_maestra_acceso_otorgado',
+                detalles_acceso_usuario(usuario, nivel=nivel),
+            )
             messages.success(
                 request,
                 f'Acceso otorgado a {usuario.get_full_name() or usuario.username} '
@@ -8174,10 +8500,15 @@ def lista_maestra_revocar(request, usuario_id):
         return redirect('documentos:lista_maestra')
     usuario = get_object_or_404(User, pk=usuario_id)
     if acceso.revocar(usuario):
+        from auditoria.services import detalles_acceso_usuario
+
         registro = _registro_lista()
-        _auditar_lista(request, registro, 'lista_maestra_acceso_revocado', {
-            'usuario_id': usuario.id, 'username': usuario.username,
-        })
+        _auditar_lista(
+            request,
+            registro,
+            'lista_maestra_acceso_revocado',
+            detalles_acceso_usuario(usuario),
+        )
         messages.success(
             request,
             f'Acceso revocado a {usuario.get_full_name() or usuario.username}.',
@@ -8642,13 +8973,18 @@ def programa_revision_acceso(request):
         if usuario is None:
             messages.error(request, 'Selecciona un usuario válido.')
         else:
+            from auditoria.services import detalles_acceso_usuario
+
             nivel = request.POST.get('nivel') or 'editar'
             acceso_formato.otorgar(
                 usuario, formato, nivel=nivel, otorgado_por=request.user,
             )
-            _auditar_programa(request, None, 'programa_revision_acceso', {
-                'usuario_id': usuario.id, 'nivel': nivel,
-            })
+            _auditar_programa(
+                request,
+                None,
+                'programa_revision_acceso',
+                detalles_acceso_usuario(usuario, nivel=nivel),
+            )
             messages.success(
                 request,
                 f'Acceso {nivel} otorgado a '
@@ -8680,9 +9016,14 @@ def programa_revision_revocar(request, usuario_id):
     formato = _formato_007()
     usuario = get_object_or_404(User, pk=usuario_id)
     if formato is not None and acceso_formato.revocar(usuario, formato):
-        _auditar_programa(request, None, 'programa_revision_acceso_revocado', {
-            'usuario_id': usuario.id,
-        })
+        from auditoria.services import detalles_acceso_usuario
+
+        _auditar_programa(
+            request,
+            None,
+            'programa_revision_acceso_revocado',
+            detalles_acceso_usuario(usuario),
+        )
         messages.success(
             request,
             f'Acceso revocado a {usuario.get_full_name() or usuario.username}.',
@@ -9009,13 +9350,18 @@ def minuta_acceso(request):
         if usuario is None:
             messages.error(request, 'Selecciona un usuario válido.')
         else:
+            from auditoria.services import detalles_acceso_usuario
+
             nivel = request.POST.get('nivel') or 'editar'
             acceso_formato.otorgar(
                 usuario, formato, nivel=nivel, otorgado_por=request.user,
             )
-            _auditar_minuta(request, None, 'minuta_acceso', {
-                'usuario_id': usuario.id, 'nivel': nivel,
-            })
+            _auditar_minuta(
+                request,
+                None,
+                'minuta_acceso',
+                detalles_acceso_usuario(usuario, nivel=nivel),
+            )
             messages.success(
                 request,
                 f'Acceso {nivel} otorgado a '
@@ -9046,9 +9392,14 @@ def minuta_revocar(request, usuario_id):
     formato = _formato_009()
     usuario = get_object_or_404(User, pk=usuario_id)
     if formato is not None and acceso_formato.revocar(usuario, formato):
-        _auditar_minuta(request, None, 'minuta_acceso_revocado', {
-            'usuario_id': usuario.id,
-        })
+        from auditoria.services import detalles_acceso_usuario
+
+        _auditar_minuta(
+            request,
+            None,
+            'minuta_acceso_revocado',
+            detalles_acceso_usuario(usuario),
+        )
         messages.success(
             request,
             f'Acceso revocado a {usuario.get_full_name() or usuario.username}.',

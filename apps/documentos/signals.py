@@ -7,12 +7,16 @@ from .models import (
     Documento, SolicitudDescarga, AprobacionDescarga,
     AsignacionDocumento, SolicitudAccesoDocumento,
     PlanillaCambios, AprobacionPlanilla,
-    Departamento, DistribucionDocumento,
+    Empresa, Departamento, DistribucionDocumento,
     TipoDocumento, Periodo, DocumentoSinCodigo,
+    AccesoFormato, AccesoApartado, DelegacionJefatura,
 )
 from .cache_utils import (
-    invalidar_tipos, invalidar_periodos, invalidar_departamentos,
+    invalidar_tipos, invalidar_periodos, invalidar_departamentos, invalidar_empresas,
+    invalidar_menu_usuario, invalidar_menu_global,
 )
+from .services.organigrama import TIPOS_DIAGRAMA_INTERACTIVO
+from autenticacion.models import PerfilUsuario
 from auditoria.services import (
     registrar_creacion_documento,
     registrar_edicion_documento,
@@ -427,12 +431,19 @@ def _invalidar_cache_periodos(sender, instance, **kwargs):
 
 def _invalidar_cache_departamentos(sender, instance, **kwargs):
     invalidar_departamentos()
+    invalidar_menu_global()
+
+
+def _invalidar_cache_empresas(sender, instance, **kwargs):
+    invalidar_empresas()
+    invalidar_departamentos()
 
 
 for _sender, _handler in (
     (TipoDocumento, _invalidar_cache_tipos),
     (Periodo, _invalidar_cache_periodos),
     (Departamento, _invalidar_cache_departamentos),
+    (Empresa, _invalidar_cache_empresas),
 ):
     post_save.connect(_handler, sender=_sender)
     post_delete.connect(_handler, sender=_sender)
@@ -637,3 +648,57 @@ def lista_maestra_formato_eliminado(sender, instance, **kwargs):
             logger.error('Lista Maestra (eliminar %s): %s', clave, exc)
 
     transaction.on_commit(_run)
+
+
+# =============================================================================
+# INVALIDACIÓN DE CACHÉ DE MENÚ LATERAL (Lote 1)
+# =============================================================================
+
+_CODIGOS_MENU_FORMATO = frozenset({'SGC-FOR-006', 'SGC-FOR-007', 'SGC-FOR-009'})
+_TIPOS_DIAGRAMA_MENU = TIPOS_DIAGRAMA_INTERACTIVO
+
+
+def _invalidar_menu_usuario_field(campo):
+    def _handler(sender, instance, **kwargs):
+        invalidar_menu_usuario(getattr(instance, campo, None))
+
+    return _handler
+
+
+def _invalidar_menu_delegacion(sender, instance, **kwargs):
+    invalidar_menu_usuario(getattr(instance, 'delegado_id', None))
+    invalidar_menu_usuario(getattr(instance, 'jefe_id', None))
+
+
+def _invalidar_menu_sin_codigo(sender, instance, **kwargs):
+    if getattr(instance, 'ambito', '') == 'personal':
+        invalidar_menu_usuario(getattr(instance, 'propietario_id', None))
+    else:
+        invalidar_menu_global()
+
+
+def _invalidar_menu_documento(sender, instance, **kwargs):
+    if getattr(instance, 'tipo_id', None) in _TIPOS_DIAGRAMA_MENU:
+        invalidar_menu_global()
+
+
+def _invalidar_menu_formato(sender, instance, **kwargs):
+    if getattr(instance, 'codigo', None) in _CODIGOS_MENU_FORMATO:
+        invalidar_menu_global()
+
+
+_HANDLERS_CACHE_MENU = (
+    (AccesoFormato, _invalidar_menu_usuario_field('usuario_id')),
+    (AccesoApartado, _invalidar_menu_usuario_field('usuario_id')),
+    (DelegacionJefatura, _invalidar_menu_delegacion),
+    (DocumentoSinCodigo, _invalidar_menu_sin_codigo),
+    (Documento, _invalidar_menu_documento),
+    (_FormatoLM, _invalidar_menu_formato),
+    (PerfilUsuario, _invalidar_menu_usuario_field('usuario_id')),
+    (DistribucionDocumento, _invalidar_menu_usuario_field('usuario_id')),
+    (AsignacionDocumento, _invalidar_menu_usuario_field('coordinador_id')),
+)
+
+for _sender_menu, _handler_menu in _HANDLERS_CACHE_MENU:
+    post_save.connect(_handler_menu, sender=_sender_menu, weak=False)
+    post_delete.connect(_handler_menu, sender=_sender_menu, weak=False)

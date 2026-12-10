@@ -78,6 +78,23 @@ def puede_editar_codigo(usuario, codigo):
     ).exists()
 
 
+def codigos_visibles(usuario, codigos):
+    """Códigos de formato visibles para ``usuario`` en una sola consulta."""
+    codigos_norm = tuple(c for c in codigos if c)
+    if not _autenticado(usuario) or not codigos_norm:
+        return set()
+    if es_administrador(usuario):
+        return set(codigos_norm)
+    return set(
+        AccesoFormato.objects.filter(
+            formato__codigo__in=codigos_norm,
+            formato__activo=True,
+            usuario=usuario,
+            activo=True,
+        ).values_list('formato__codigo', flat=True),
+    )
+
+
 def concesiones(formato, solo_activas=True):
     if formato is None:
         return AccesoFormato.objects.none()
@@ -128,9 +145,14 @@ def revocar(usuario, formato):
     """Revoca el acceso (deja la fila inactiva para conservar la traza)."""
     if formato is None or usuario is None:
         return 0
-    return AccesoFormato.objects.filter(
+    actualizados = AccesoFormato.objects.filter(
         formato=formato, usuario=usuario, activo=True,
     ).update(activo=False)
+    if actualizados:
+        from ..cache_utils import invalidar_menu_usuario
+
+        invalidar_menu_usuario(usuario.id)
+    return actualizados
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +204,24 @@ def puede_editar_tipo(usuario, tipo_o_key):
     ).exists()
 
 
+def tipos_editables(usuario, keys):
+    """Claves de ``TipoDocumento`` con edición concedida en una sola consulta."""
+    keys_norm = tuple(_tipo_key(k) for k in keys if _tipo_key(k))
+    if not _autenticado(usuario) or not keys_norm:
+        return set()
+    if es_administrador(usuario):
+        return set(keys_norm)
+    return set(
+        AccesoFormato.objects.filter(
+            tipo_documento__key__in=keys_norm,
+            tipo_documento__activo=True,
+            usuario=usuario,
+            activo=True,
+            nivel=NIVEL_EDITAR,
+        ).values_list('tipo_documento__key', flat=True),
+    )
+
+
 def concesiones_tipo(tipo_o_key, solo_activas=True):
     """Concesiones asociadas a un ``TipoDocumento`` (ORG / MAP)."""
     key = _tipo_key(tipo_o_key)
@@ -229,9 +269,14 @@ def revocar_tipo(usuario, tipo_o_key):
     key = _tipo_key(tipo_o_key)
     if not key or usuario is None:
         return 0
-    return AccesoFormato.objects.filter(
+    actualizados = AccesoFormato.objects.filter(
         tipo_documento__key=key, usuario=usuario, activo=True,
     ).update(activo=False)
+    if actualizados:
+        from ..cache_utils import invalidar_menu_usuario
+
+        invalidar_menu_usuario(usuario.id)
+    return actualizados
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,7 @@
   top: 0;
   background: var(--color-surface);
   border-right: 1px solid var(--color-border);
-  overflow-y: auto;
+  overflow: hidden;
   transition: all 0.3s ease;
   display: flex;
   flex-direction: column;
@@ -24,6 +24,7 @@
 
 /* === SIDEBAR LOGO === */
 .sidebar-logo {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -67,10 +68,32 @@
 /* === SIDEBAR NAV === */
 .sidebar-nav {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background-color: var(--color-border);
+  border-radius: 999px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-muted);
 }
 
 /* === SIDEBAR SECTION === */
@@ -286,6 +309,9 @@
 .sidebar.collapsed .sidebar-logo {
   padding-left: 0.5rem;
   padding-right: 0.5rem;
+}
+.sidebar.collapsed .sidebar-nav {
+  scrollbar-gutter: auto;
 }
 
 /* === SIDEBAR OVERLAY (base, fuera de media query) === */

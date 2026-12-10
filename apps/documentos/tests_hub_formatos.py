@@ -9,6 +9,7 @@ from datetime import date, timedelta
 import io
 from io import BytesIO
 import os
+import re
 import shutil
 import tempfile
 from unittest.mock import MagicMock, patch
@@ -617,3 +618,144 @@ class HubTresNivelesYListaMaestraTest(HubFormatosTestBase):
             resp_uuid, reverse('documentos:registros_lista'),
             fetch_redirect_response=False,
         )
+
+
+class HubFiltrosAreaColapsablesTest(HubFormatosTestBase):
+    """Filtros, búsqueda segura y grupos colapsables de las áreas del Hub."""
+
+    def setUp(self):
+        super().setUp()
+        self.doc_conf = Documento.objects.create(
+            tipo=self.tipo_procedimiento,
+            nombre='Procedimiento Confidencial Secreto',
+            codigo='TH-PRG-CONF',
+            estado='activo',
+            propietario=self.user_jefe_th,
+            departamento=self.depto_th,
+            clasificacion='confidencial',
+            version_actual='1.0',
+        )
+        self.fmt_a = self._crear_formato(
+            'TI-FOR-801', departamento=self.depto_ti, visibilidad='departamento',
+            modo_registro='digital', frecuencia='mensual',
+            documento_procedimiento=self.doc_activo,
+        )
+        self.fmt_b = self._crear_formato(
+            'TI-FOR-802', departamento=self.depto_ti, visibilidad='departamento',
+            modo_registro='archivo', frecuencia='diaria',
+            documento_procedimiento=self.doc_conf,
+        )
+        self.fmt_c = self._crear_formato(
+            'TI-FOR-803', departamento=self.depto_ti, visibilidad='departamento',
+            modo_registro='hibrido', frecuencia='anual',
+        )
+        self.fmt_d = self._crear_formato(
+            'TI-FOR-804', departamento=self.depto_ti, visibilidad='departamento',
+            modo_registro='digital', frecuencia='mensual',
+        )
+        Formato.objects.filter(pk=self.fmt_c.pk).update(procedimiento='Proceso Texto Libre')
+        RegistroFormato.objects.create(
+            formato=self.fmt_a, formato_codigo=self.fmt_a.codigo,
+            contexto_tipo='operativo', contexto_id=self.fmt_a.codigo,
+            titulo='Registro propio A', responsable=self.user_trabajador,
+            fecha=date(2026, 3, 1),
+        )
+        self.client = Client()
+        self.client.force_login(self.user_trabajador)
+        self.url = reverse('documentos:registros_lista')
+        self.area = f'depto:{self.depto_ti.id}'
+
+    def _get(self, **params):
+        params = {'apartado': self.area, **params}
+        return self.client.get(self.url, params)
+
+    def test_filtros_busqueda_modo_frecuencia_y_registros(self):
+        r_base = self._get()
+        self.assertEqual(r_base.status_code, 200)
+        self.assertEqual(r_base.context['total_formatos_area'], 4)
+        self.assertEqual(r_base.context['total_formatos_filtrados'], 4)
+        self.assertContains(r_base, 'id="id_hub_q"')
+        self.assertContains(r_base, 'id="btn-hub-expand-all"')
+        self.assertContains(r_base, 'id="btn-hub-collapse-all"')
+        self.assertNotContains(r_base, 'Quitar filtros')
+
+        # Búsqueda por código, nombre y procedimiento (visible o texto libre)
+        self.assertEqual(self._get(q='TI-FOR-802').context['total_formatos_filtrados'], 1)
+        self.assertEqual(self._get(q='formato ti-for-803').context['total_formatos_filtrados'], 1)
+        self.assertEqual(self._get(q='TI-PRG-001').context['total_formatos_filtrados'], 1)
+        r_txt = self._get(q='texto libre')
+        self.assertEqual(r_txt.context['total_formatos_filtrados'], 1)
+        self.assertContains(r_txt, 'TI-FOR-803')
+        self.assertContains(r_txt, 'Quitar filtros')
+
+        # Modo, frecuencia y registros
+        self.assertEqual(self._get(modo='archivo').context['total_formatos_filtrados'], 1)
+        self.assertEqual(self._get(modo='digital').context['total_formatos_filtrados'], 2)
+        self.assertEqual(self._get(frecuencia='anual').context['total_formatos_filtrados'], 1)
+        self.assertEqual(self._get(frecuencia='mensual').context['total_formatos_filtrados'], 2)
+        self.assertEqual(self._get(con_registros='si').context['total_formatos_filtrados'], 1)
+        self.assertEqual(self._get(con_registros='no').context['total_formatos_filtrados'], 3)
+
+        # Valores inválidos se ignoran sin romper la vista
+        r_bad = self._get(modo='hack', frecuencia='xx', con_registros='tal')
+        self.assertEqual(r_bad.status_code, 200)
+        self.assertEqual(r_bad.context['total_formatos_filtrados'], 4)
+
+        # Estado vacío filtrado
+        r_vacio = self._get(q='NO_EXISTE_XYZ_999')
+        self.assertEqual(r_vacio.context['total_formatos_filtrados'], 0)
+        self.assertContains(r_vacio, 'Ningún formulario coincide con los filtros seleccionados')
+        self.assertContains(r_vacio, 'Quitar filtros')
+
+    def test_busqueda_no_filtra_nombre_de_procedimiento_confidencial(self):
+        r_secreto = self._get(q='Confidencial Secreto')
+        self.assertEqual(r_secreto.status_code, 200)
+        self.assertEqual(r_secreto.context['total_formatos_filtrados'], 0)
+        self.assertNotContains(r_secreto, 'Procedimiento Confidencial Secreto')
+        self.assertNotContains(r_secreto, 'TI-FOR-802')
+
+        # Sin buscar, el grupo muestra solo el código (nunca el nombre restringido)
+        r_base = self._get()
+        self.assertContains(r_base, 'TH-PRG-CONF')
+        self.assertNotContains(r_base, 'Procedimiento Confidencial Secreto')
+
+    def test_grupos_colapsables_y_autoexpansion(self):
+        patron = r'<details\b[^>]*class="hub-grupo-card"[^>]*>'
+
+        r_base = self._get()
+        grupos_base = re.findall(patron, r_base.content.decode('utf-8'))
+        self.assertEqual(len(grupos_base), 4)
+        self.assertFalse(r_base.context['auto_expandir_grupos'])
+        self.assertFalse(any(re.search(r'\bopen\b', g) for g in grupos_base))
+
+        r_filtrado = self._get(q='TI-FOR-801')
+        grupos_filtrados = re.findall(patron, r_filtrado.content.decode('utf-8'))
+        self.assertEqual(len(grupos_filtrados), 1)
+        self.assertTrue(r_filtrado.context['auto_expandir_grupos'])
+        self.assertTrue(re.search(r'\bopen\b', grupos_filtrados[0]))
+
+    def test_compatibilidad_vista_todos_y_quitar_filtros(self):
+        r_todos = self.client.get(self.url, {'apartado': 'todos'})
+        self.assertEqual(r_todos.status_code, 200)
+        self.assertEqual(r_todos.context['apartado_activo'], 'todos')
+        self.assertNotContains(r_todos, 'Quitar filtros')
+
+        r_todos_q = self.client.get(self.url, {'apartado': 'todos', 'q': 'propio'})
+        self.assertContains(r_todos_q, 'Quitar filtros')
+        self.assertContains(r_todos_q, 'Registro propio A')
+
+        # q sin apartado conserva el comportamiento histórico (tabla global)
+        r_q = self.client.get(self.url, {'q': 'propio'})
+        self.assertEqual(r_q.context['apartado_activo'], 'todos')
+        self.assertContains(r_q, 'Registro propio A')
+
+    def test_area_omite_paginacion_global_y_todos_si_pagina(self):
+        r_area = self._get()
+        self.assertEqual(r_area.status_code, 200)
+        self.assertNotEqual(r_area.context['apartado_activo'], 'todos')
+        self.assertIsNone(r_area.context['page_obj'])
+        self.assertEqual(r_area.context['formatos'].count(), 0)
+
+        r_todos = self.client.get(self.url, {'apartado': 'todos'})
+        self.assertEqual(r_todos.status_code, 200)
+        self.assertIsNotNone(r_todos.context['page_obj'])

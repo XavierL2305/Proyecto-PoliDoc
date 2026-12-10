@@ -10,6 +10,7 @@ import copy
 from django.db import transaction
 
 from documentos.models import CampoFormato, SeccionFormato
+from documentos.services.validadores_campos import rango_numerico_de_bandas
 
 MESES_ES = [
     'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -256,15 +257,44 @@ def _campo_puntaje_fs_for_006(clave, etiqueta, celda, *, requerido=False, ayuda=
 
 def _campo_matriz_puntos(
     clave, etiqueta, bandas, fila_inicio, *,
-    requerido=True, etiqueta_banda='Temperatura',
+    requerido=True, etiqueta_banda='Temperatura', ayuda=None,
 ):
     """Define una tabla tipo ``matriz_puntos`` (días 1..31 x banda)."""
+    min_val, max_val, permitir_neg = rango_numerico_de_bandas(bandas)
+    col_banda = {
+        'clave': 'banda',
+        'etiqueta': etiqueta_banda,
+        'tipo': 'numero',
+        'sugerencias_recientes': True,
+        'opciones': list(bandas),
+        'permitir_negativos': permitir_neg,
+    }
+    if min_val is not None:
+        col_banda['min_valor'] = min_val
+    if max_val is not None:
+        col_banda['max_valor'] = max_val
+
+    if ayuda is None:
+        if min_val is not None and max_val is not None:
+            ayuda = (
+                f'Indica el día del mes (1–31) y escribe o elige el valor de '
+                f'{etiqueta_banda.lower()} entre {min_val} y {max_val}. Abajo puedes '
+                f'elegir si en Excel se marca la banda más cercana (•) o se escribe '
+                f'el valor exacto.'
+            )
+        else:
+            ayuda = (
+                f'Indica el día del mes (1–31) y registra el valor de '
+                f'{etiqueta_banda.lower()}.'
+            )
+
     return {
         'clave': clave,
         'etiqueta': etiqueta,
         'tipo': 'tabla',
         'requerido': requerido,
         'ancho': 'full',
+        'ayuda': ayuda,
         'config_tabla': {
             'max_filas': 31,
             'matriz_puntos': {
@@ -273,6 +303,7 @@ def _campo_matriz_puntos(
                 'marca': '•',
                 'clave_dia': 'dia',
                 'clave_banda': 'banda',
+                'permitir_modo_excel': True,
                 'mapa_filas': {
                     banda: fila_inicio + idx for idx, banda in enumerate(bandas)
                 },
@@ -282,13 +313,10 @@ def _campo_matriz_puntos(
                     'clave': 'dia',
                     'etiqueta': 'Día (1-31)',
                     'tipo': 'entero',
+                    'min_valor': 1,
+                    'max_valor': 31,
                 },
-                {
-                    'clave': 'banda',
-                    'etiqueta': etiqueta_banda,
-                    'tipo': 'select',
-                    'opciones': list(bandas),
-                },
+                col_banda,
             ],
         },
     }

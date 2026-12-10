@@ -29,6 +29,26 @@ class PerfilUsuario(models.Model):
         ('sin_grupo', 'Sin Grupo Asignado'),
     ]
 
+    SIDEBAR_ESTILO_CHOICES = [
+        ('clasico', 'Clásico (actual)'),
+        ('prioridad', 'Por prioridad diaria'),
+        ('iso', 'Por tipo de módulo (ISO)'),
+        ('compacto', 'Ultra-compacto'),
+        ('hibrido', 'Híbrido (Prioridad + Compacto)'),
+    ]
+
+    SIDEBAR_ACORDEON_CHOICES = [
+        ('independiente', 'Independiente (varios grupos abiertos)'),
+        ('exclusivo', 'Exclusivo (solo un grupo abierto a la vez)'),
+    ]
+
+    PERFIL_ESTILO_CHOICES = [
+        ('hero_tabs', 'Cabecera + Pestañas'),
+        ('settings', 'Configuración lateral'),
+        ('bento', 'Bento balanceado'),
+        ('minimal', 'Minimalista (3 pestañas)'),
+    ]
+
     usuario = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
@@ -128,6 +148,24 @@ class PerfilUsuario(models.Model):
         blank=True,
         default='',
         verbose_name='Versión de los Términos Aceptados'
+    )
+    sidebar_estilo = models.CharField(
+        max_length=20,
+        choices=SIDEBAR_ESTILO_CHOICES,
+        default='clasico',
+        verbose_name='Estilo de menú lateral',
+    )
+    sidebar_acordeon = models.CharField(
+        max_length=15,
+        choices=SIDEBAR_ACORDEON_CHOICES,
+        default='independiente',
+        verbose_name='Comportamiento de grupos del menú',
+    )
+    perfil_estilo = models.CharField(
+        max_length=20,
+        choices=PERFIL_ESTILO_CHOICES,
+        default='hero_tabs',
+        verbose_name='Diseño de la vista de perfil',
     )
 
     class Meta:

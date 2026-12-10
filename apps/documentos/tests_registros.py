@@ -235,3 +235,67 @@ class VistasRegistrosTest(BaseRegistrosTest):
         registro.refresh_from_db()
         self.assertEqual(registro.estado, 'en_revision')
         self.assertEqual(registro.aprobador, self.user_jefe_ti)
+
+
+class RegistrosVisiblesExistsTest(BaseRegistrosTest):
+    """Lote 2: registros_visibles usa Exists SQL y soporta contextos mixtos."""
+
+    def test_visibilidad_por_documento_y_contexto_no_uuid(self):
+        from datetime import date
+        from documentos.models import Documento
+        from documentos.services.registros import registros_visibles
+
+        doc_privado_th = Documento.objects.create(
+            tipo=self.tipo_procedimiento,
+            nombre='Procedimiento Restringido TH',
+            codigo='TH-PRG-999',
+            estado='activo',
+            clasificacion='restringido',
+            propietario=self.user_jefe_th,
+            departamento=self.depto_th,
+            version_actual='1.0',
+        )
+        reg_visible_doc = RegistroFormato.objects.create(
+            formato=self.formato,
+            formato_codigo=self.formato.codigo,
+            formato_version=self.formato.version,
+            formato_edicion=self.formato.edicion,
+            contexto_tipo='documento',
+            contexto_id=str(self.doc_publico.uuid),
+            titulo='Reg en doc publico visible',
+            responsable=self.user_jefe_ti,
+            fecha=date(2026, 11, 10),
+        )
+        reg_oculto_doc = RegistroFormato.objects.create(
+            formato=self.formato,
+            formato_codigo=self.formato.codigo,
+            formato_version=self.formato.version,
+            formato_edicion=self.formato.edicion,
+            contexto_tipo='documento',
+            contexto_id=str(doc_privado_th.uuid),
+            titulo='Reg en doc restringido TH',
+            responsable=self.user_jefe_th,
+            fecha=date(2026, 11, 10),
+        )
+        # Contexto no UUID (operativo): no debe provocar error de cast en PostgreSQL.
+        reg_operativo = RegistroFormato.objects.create(
+            formato=self.formato,
+            formato_codigo=self.formato.codigo,
+            formato_version=self.formato.version,
+            formato_edicion=self.formato.edicion,
+            contexto_tipo='operativo',
+            contexto_id=self.formato.codigo,
+            titulo='Reg operativo propio',
+            responsable=self.user_trabajador,
+            fecha=date(2026, 11, 10),
+        )
+
+        sql = str(registros_visibles(self.user_trabajador).query).upper()
+        self.assertIn('EXISTS', sql)
+
+        visibles_ids = set(
+            registros_visibles(self.user_trabajador).values_list('id', flat=True),
+        )
+        self.assertIn(reg_visible_doc.id, visibles_ids)
+        self.assertIn(reg_operativo.id, visibles_ids)
+        self.assertNotIn(reg_oculto_doc.id, visibles_ids)

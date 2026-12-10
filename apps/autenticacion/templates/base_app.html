@@ -36,7 +36,9 @@
   @media (max-width: 639px) { .page-content { padding: 1rem; } .app-messages { padding: 1rem 1rem 0; } }
 </style>
 <div class="app-layout">
-  <aside class="sidebar" id="app-sidebar">
+  <aside class="sidebar" id="app-sidebar"
+         data-sidebar-style="{{ sidebar_estilo|default:'clasico' }}"
+         data-sidebar-accordion="{{ sidebar_acordeon|default:'independiente' }}">
     <a href="{% url 'autenticacion:dashboard' %}" class="sidebar-logo">
       <img src="{% static 'imagenes/logopoliclinicatachira.svg' %}" alt="POLIDOC">
       <span class="sidebar-logo-text">POLIDOC</span>

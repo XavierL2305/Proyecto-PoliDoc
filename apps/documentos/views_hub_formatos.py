@@ -20,6 +20,8 @@ from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from auditoria.services import detalles_acceso_usuario
+
 from .jefatura import es_jefe_efectivo
 from .models import Departamento, Documento, Formato, RegistroFormato
 from .permissions import q_documentos_visibles
@@ -158,11 +160,7 @@ def formato_accesos(request, formato_id):
             recurso_id=formato.id,
             recurso_codigo=formato.codigo,
             recurso_nombre=formato.nombre,
-            detalles={
-                'usuario_id': usuario.id,
-                'username': usuario.username,
-                'nivel': nivel,
-            },
+            detalles=detalles_acceso_usuario(usuario, nivel=nivel),
         )
         messages.success(
             request,
@@ -218,7 +216,7 @@ def formato_acceso_revocar(request, formato_id, usuario_id):
             recurso_id=formato.id,
             recurso_codigo=formato.codigo,
             recurso_nombre=formato.nombre,
-            detalles={'usuario_id': usuario.id, 'username': usuario.username},
+            detalles=detalles_acceso_usuario(usuario),
         )
         messages.success(
             request,
@@ -373,20 +371,58 @@ def _construir_apartados(usuario, formatos_accesibles, conteos):
     return apartados, por_apartado
 
 
-def _agrupar_por_procedimiento(usuario, formatos_lista, conteos):
-    """Agrupa los formatos de un área (Nivel 2) por procedimiento."""
+def _ids_procedimientos_visibles(usuario, formatos_lista):
+    """IDs de procedimientos (``Documento``) vinculados que el usuario puede ver."""
     doc_ids = {
         f.documento_procedimiento_id
         for f in formatos_lista
         if f.documento_procedimiento_id
     }
-    docs_visibles = set()
-    if doc_ids:
-        docs_visibles = set(
-            Documento.objects.filter(pk__in=doc_ids)
-            .filter(q_documentos_visibles(usuario))
-            .values_list('id', flat=True)
-        )
+    if not doc_ids:
+        return set()
+    return set(
+        Documento.objects.filter(pk__in=doc_ids)
+        .filter(q_documentos_visibles(usuario))
+        .values_list('id', flat=True)
+    )
+
+
+def _filtrar_formatos_area(formatos_lista, conteos, *, q='', modo='',
+                           frecuencia='', con_registros='', docs_visibles=None):
+    """Filtra los formatos de un área (búsqueda, modo, frecuencia y registros).
+
+    El nombre del procedimiento vinculado solo participa en la búsqueda cuando
+    el usuario puede ver ese documento (evita filtrar información restringida).
+    """
+    docs_visibles = docs_visibles or set()
+    texto = (q or '').strip().lower()
+    resultado = []
+    for fmt in formatos_lista:
+        if modo and fmt.modo_registro != modo:
+            continue
+        if frecuencia and fmt.frecuencia != frecuencia:
+            continue
+        total = conteos.get(fmt.id, 0)
+        if con_registros == 'si' and total <= 0:
+            continue
+        if con_registros == 'no' and total > 0:
+            continue
+        if texto:
+            campos = [fmt.codigo, fmt.nombre, fmt.procedimiento or '']
+            if fmt.documento_procedimiento_id:
+                campos.append(fmt.documento_procedimiento.codigo)
+                if fmt.documento_procedimiento_id in docs_visibles:
+                    campos.append(fmt.documento_procedimiento.nombre)
+            if not any(texto in (c or '').lower() for c in campos):
+                continue
+        resultado.append(fmt)
+    return resultado
+
+
+def _agrupar_por_procedimiento(usuario, formatos_lista, conteos, docs_visibles=None):
+    """Agrupa los formatos de un área (Nivel 2) por procedimiento."""
+    if docs_visibles is None:
+        docs_visibles = _ids_procedimientos_visibles(usuario, formatos_lista)
 
     grupos = {}
     for fmt in formatos_lista:
@@ -457,8 +493,17 @@ def registros_hub(request):
     formato_id = (request.GET.get('formato') or '').strip()
     estado = (request.GET.get('estado') or '').strip()
     buscar = (request.GET.get('q') or '').strip()
+    modo = (request.GET.get('modo') or '').strip()
+    if modo not in {v for v, _ in Formato.MODO_REGISTRO_CHOICES}:
+        modo = ''
+    frecuencia = (request.GET.get('frecuencia') or '').strip()
+    if frecuencia not in {v for v, _ in Formato.FRECUENCIA_CHOICES}:
+        frecuencia = ''
+    con_registros = (request.GET.get('con_registros') or '').strip()
+    if con_registros not in ('si', 'no'):
+        con_registros = ''
     hay_filtros_tabla = bool(
-        formato_id or estado or buscar or 'page' in request.GET
+        formato_id or estado or (buscar and not apartado_param) or 'page' in request.GET
     )
 
     if apartado_param == 'todos' or (not apartado_param and hay_filtros_tabla):
@@ -472,35 +517,50 @@ def registros_hub(request):
         apartado_activo = _apartado_inicial(apartados, mi_depto_id)
 
     qs_tabla = visibles_qs
-    if formato_id.isdigit():
-        qs_tabla = qs_tabla.filter(formato_id=int(formato_id))
-    if estado:
-        qs_tabla = qs_tabla.filter(estado=estado)
-    if buscar:
-        qs_tabla = qs_tabla.filter(
-            Q(titulo__icontains=buscar) | Q(formato_codigo__icontains=buscar),
+    page = None
+    formatos_filtro = Formato.objects.none()
+    if apartado_activo == 'todos':
+        if formato_id.isdigit():
+            qs_tabla = qs_tabla.filter(formato_id=int(formato_id))
+        if estado:
+            qs_tabla = qs_tabla.filter(estado=estado)
+        if buscar:
+            qs_tabla = qs_tabla.filter(
+                Q(titulo__icontains=buscar) | Q(formato_codigo__icontains=buscar),
+            )
+        page = Paginator(qs_tabla.order_by('-creado'), 20).get_page(
+            request.GET.get('page', 1),
         )
-    page = Paginator(qs_tabla.order_by('-creado'), 20).get_page(
-        request.GET.get('page', 1),
-    )
+        ids_en_visibles = set(conteos.keys())
+        ids_en_acceso = {f.id for f in formatos_acceso}
+        formatos_filtro = (
+            Formato.objects.filter(Q(pk__in=ids_en_acceso) | Q(pk__in=ids_en_visibles))
+            .exclude(codigo__in=svc_acceso.CODIGOS_VISTA_EXCLUSIVA)
+            .order_by('codigo')
+        )
 
     grupos_procedimiento = []
     area_actual = None
+    total_formatos_area = 0
+    total_formatos_filtrados = 0
+    hay_filtros_area = bool(buscar or modo or frecuencia or con_registros)
+    auto_expandir_grupos = False
     if apartado_activo != 'todos':
         area_actual = next(
             (a for a in apartados if a['id'] == apartado_activo), None,
         )
-        grupos_procedimiento = _agrupar_por_procedimiento(
-            request.user, por_apartado.get(apartado_activo, []), conteos,
+        formatos_area = por_apartado.get(apartado_activo, [])
+        total_formatos_area = len(formatos_area)
+        docs_visibles = _ids_procedimientos_visibles(request.user, formatos_area)
+        formatos_filtrados = _filtrar_formatos_area(
+            formatos_area, conteos, q=buscar, modo=modo, frecuencia=frecuencia,
+            con_registros=con_registros, docs_visibles=docs_visibles,
         )
-
-    ids_en_visibles = set(conteos.keys())
-    ids_en_acceso = {f.id for f in formatos_acceso}
-    formatos_filtro = (
-        Formato.objects.filter(Q(pk__in=ids_en_acceso) | Q(pk__in=ids_en_visibles))
-        .exclude(codigo__in=svc_acceso.CODIGOS_VISTA_EXCLUSIVA)
-        .order_by('codigo')
-    )
+        total_formatos_filtrados = len(formatos_filtrados)
+        grupos_procedimiento = _agrupar_por_procedimiento(
+            request.user, formatos_filtrados, conteos, docs_visibles=docs_visibles,
+        )
+        auto_expandir_grupos = bool(hay_filtros_area or len(grupos_procedimiento) <= 2)
 
     # En la entrada inicial sin parámetros se incluyen también los registros
     # recientes visibles para acceso inmediato y compatibilidad de listados.
@@ -521,8 +581,18 @@ def registros_hub(request):
         'formatos': formatos_filtro,
         'filtro_formato': formato_id,
         'filtro_estado': estado,
+        'filtro_modo': modo,
+        'filtro_frecuencia': frecuencia,
+        'filtro_con_registros': con_registros,
         'q': buscar,
         'estados': RegistroFormato.ESTADO_CHOICES,
+        'modos_registro': Formato.MODO_REGISTRO_CHOICES,
+        'frecuencias': Formato.FRECUENCIA_CHOICES,
+        'hay_filtros_area': hay_filtros_area,
+        'hay_filtros_todos': bool(formato_id or estado or buscar),
+        'total_formatos_area': total_formatos_area,
+        'total_formatos_filtrados': total_formatos_filtrados,
+        'auto_expandir_grupos': auto_expandir_grupos,
     })
 
 

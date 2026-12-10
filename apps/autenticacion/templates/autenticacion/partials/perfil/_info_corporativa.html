@@ -1,0 +1,69 @@
+<section class="detail-card profile-section-card" id="ficha-corporativa">
+  <div class="detail-header profile-card-header-row">
+    <div>
+      <h3><i class="fa-solid fa-address-card" aria-hidden="true"></i> Ficha corporativa</h3>
+      <p class="profile-section-subtitle">Datos institucionales vinculados desde Active Directory y gestión humana.</p>
+    </div>
+  </div>
+  <div class="detail-body">
+    <div class="profile-meta-grid">
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Usuario de red</span>
+        <span class="profile-meta-value">{{ user.username }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Correo electrónico</span>
+        <span class="profile-meta-value">{{ user.email|default:"—" }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Cédula de identidad</span>
+        <span class="profile-meta-value">
+          {{ perfil.cedula_identidad|default:"—" }}
+          {% if perfil.cedula_verificada_rrhh %}
+          <span class="badge badge--success">Verificada</span>
+          {% endif %}
+        </span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Cargo</span>
+        <span class="profile-meta-value">
+          {{ cargo_mostrado|default:"—" }}
+          {% if cargo_es_rrhh %}
+          <span class="badge badge--info">RRHH</span>
+          {% endif %}
+        </span>
+      </div>
+      {% if perfil.departamento_rrhh %}
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Departamento (RRHH)</span>
+        <span class="profile-meta-value">{{ perfil.departamento_rrhh }}</span>
+      </div>
+      {% endif %}
+      {% if perfil.numero_empleado %}
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">N° de empleado</span>
+        <span class="profile-meta-value">{{ perfil.numero_empleado }}</span>
+      </div>
+      {% endif %}
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Teléfono</span>
+        <span class="profile-meta-value">{{ perfil.telefono|default:"—" }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Último acceso</span>
+        <span class="profile-meta-value">{{ user.last_login|date:"d/m/Y H:i"|default:"Nunca" }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Miembro desde</span>
+        <span class="profile-meta-value">{{ user.date_joined|date:"d/m/Y" }}</span>
+      </div>
+    </div>
+
+    {% if perfil.biografia %}
+    <div class="profile-bio-block">
+      <span class="profile-meta-label">Biografía</span>
+      <p>{{ perfil.biografia }}</p>
+    </div>
+    {% endif %}
+  </div>
+</section>

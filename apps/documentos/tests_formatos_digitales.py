@@ -32,7 +32,17 @@ from documentos.services.exportacion import (
     _anchos_columnas,
     exportar_xlsx_formato,
 )
-from documentos.services.formatos_digitales import DEFINICIONES_DIGITALES
+from documentos.services.formatos_digitales import (
+    DEFINICIONES_DIGITALES,
+    aplicar_estructura_digital,
+)
+from documentos.services.validadores_campos import (
+    ContextoValidacion,
+    REGISTRO_VALIDADORES,
+    ValidadorNumerico,
+    extraer_numero_banda,
+    sugerencias_recientes_formato,
+)
 from documentos.services.formatos_oficiales import (
     FORMATOS_OFICIALES,
     resolver_ruta_xlsx,
@@ -2698,3 +2708,317 @@ class Lote6DigitalizacionYRoundTripTest(_BaseLoteDigitalMixin):
             self.assertIn('CS-002', txt18)
             self.assertIn('Coordinador General de Operaciones', txt18)
             self.assertIn('María Alejandra Torrealba Gómez', txt18)
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class ValidadoresCamposYMatrizNumericaTest(_BaseFase4Test):
+    """Pruebas del motor OOP de validación, sugerencias recientes y matriz dual."""
+
+    def _crear_matriz_temp_y_congelador(self):
+        fmt_t = self._crear_formato_con_xlsx(
+            'FS-FOR-011',
+            lambda ws: ws.__setitem__('B15', 'viejo'),
+            modo='hibrido',
+            departamento=self.depto_fs,
+        )
+        fmt_t.nombre = 'Control Temperatura Almacenamiento'
+        fmt_t.save(update_fields=['nombre'])
+        aplicar_estructura_digital(fmt_t, DEFINICIONES_DIGITALES['FS-FOR-011'])
+
+        fmt_c = self._crear_formato_con_xlsx(
+            'FS-FOR-013',
+            lambda ws: ws.__setitem__('E17', 'viejo'),
+            modo='hibrido',
+            departamento=self.depto_fs,
+        )
+        fmt_c.nombre = 'Control Congelador'
+        fmt_c.save(update_fields=['nombre'])
+        aplicar_estructura_digital(fmt_c, DEFINICIONES_DIGITALES['FS-FOR-013'])
+        return fmt_t, fmt_c
+
+    def test_motor_oop_registro_y_validador_numerico(self):
+        self.assertIsInstance(REGISTRO_VALIDADORES.obtener('numero'), ValidadorNumerico)
+        self.assertEqual(str(extraer_numero_banda('(-20°C)')), '-20')
+        self.assertEqual(str(extraer_numero_banda('12°')), '12')
+
+        val_num = ValidadorNumerico(solo_entero=False)
+        ctx = ContextoValidacion(etiqueta='Temperatura', fila=1, es_columna=True)
+        defin = {
+            'tipo': 'numero',
+            'min_valor': -30,
+            'max_valor': 5,
+            'permitir_negativos': True,
+            'etiquetas_permitidas': ['5°C', '0°C', '(-20°C)', '(-30°C)'],
+        }
+        v_ok, e_ok = val_num.validar_valor('-18,5', defin, ctx)
+        self.assertEqual(e_ok, [])
+        self.assertEqual(v_ok, -18.5)
+
+        v_leg, e_leg = val_num.validar_valor('(-20°C)', defin, ctx)
+        self.assertEqual(e_leg, [])
+        self.assertEqual(v_leg, '(-20°C)')
+
+        for malo in ('abc', '20grados', 'NaN', 'Infinity', '99', '-40'):
+            _, errs = val_num.validar_valor(malo, defin, ctx)
+            self.assertTrue(errs, f'Debió rechazar {malo!r}')
+
+    def test_matriz_manual_numerica_y_exportacion_dual_punto_y_valor(self):
+        fmt_t, fmt_c = self._crear_matriz_temp_y_congelador()
+
+        # 1) Valores intermedios manuales válidos y valores fuera de rango / texto rechazados
+        _, errs_bad = validar_respuestas(fmt_t, {
+            'campo_area': 'Despensa',
+            'campo_turno': 'Mañana',
+            'campo_mes_temp': 'Marzo',
+            'campo_temp_registros': json.dumps([
+                {'dia': '1', 'banda': '99'},
+                {'dia': '2', 'banda': 'tibio'},
+            ]),
+            'campo_mes_hum': 'Marzo',
+            'campo_hum_registros': json.dumps([{'dia': '1', 'banda': '60'}]),
+        })
+        self.assertTrue(any('fila 1' in e and '99' in e for e in errs_bad), errs_bad)
+        self.assertTrue(any('fila 2' in e and 'tibio' in e for e in errs_bad), errs_bad)
+
+        # 2) Modo 'punto' (default): mapea 22.5 -> banda más cercana 25 (fila 15) y 21 -> 20 (fila 16)
+        resp_punto, errs_p = validar_respuestas(fmt_t, {
+            'campo_area': 'Despensa',
+            'campo_turno': 'Mañana',
+            'campo_mes_temp': 'Marzo',
+            'campo_temp_registros': json.dumps([
+                {'dia': '1', 'banda': '22.5'},
+                {'dia': '2', 'banda': '21'},
+            ]),
+            'campo_mes_hum': 'Marzo',
+            'campo_hum_registros': json.dumps([{'dia': '1', 'banda': '57.5'}]),
+        })
+        self.assertEqual(errs_p, [])
+        self.assertNotIn('temp_registros__modo_excel', resp_punto)
+        wb_p = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(fmt_t, resp_punto)))
+        ws_p = wb_p['FS-FOR-011'] if 'FS-FOR-011' in wb_p.sheetnames else wb_p.active
+        self.assertEqual(ws_p['B15'].value, '•')   # dia 1, 22.5 -> fila 15 (banda 25)
+        self.assertEqual(ws_p['C16'].value, '•')   # dia 2, 21 -> fila 16 (banda 20)
+        wb_p.close()
+
+        # 3) Modo 'valor': escribe el número exacto en la celda de la banda más cercana
+        resp_val, errs_v = validar_respuestas(fmt_t, {
+            'campo_area': 'Despensa',
+            'campo_turno': 'Mañana',
+            'campo_mes_temp': 'Marzo',
+            'campo_temp_registros__modo_excel': 'valor',
+            'campo_temp_registros': json.dumps([
+                {'dia': '1', 'banda': '22.5'},
+                {'dia': '2', 'banda': '21'},
+            ]),
+            'campo_mes_hum': 'Marzo',
+            'campo_hum_registros__modo_excel': 'valor',
+            'campo_hum_registros': json.dumps([{'dia': '1', 'banda': '57.5'}]),
+        })
+        self.assertEqual(errs_v, [])
+        self.assertEqual(resp_val.get('temp_registros__modo_excel'), 'valor')
+        wb_v = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(fmt_t, resp_val)))
+        ws_v = wb_v['FS-FOR-011'] if 'FS-FOR-011' in wb_v.sheetnames else wb_v.active
+        self.assertEqual(ws_v['B15'].value, 22.5)
+        self.assertEqual(ws_v['C16'].value, 21)
+        wb_v.close()
+
+        # 4) Negativos en FS-FOR-013 (congelador): -18.5 -> fila 17 ((-20°C)) en día 4 (col E)
+        resp_c, errs_c = validar_respuestas(fmt_c, {
+            'campo_congelador': 'Congelador 1',
+            'campo_turno_1': 'Mañana',
+            'campo_mes_1': 'Abril',
+            'campo_registros_1': json.dumps([
+                {'dia': '4', 'banda': '-18.5'},
+                {'dia': '5', 'banda': '(-15°C)'},
+            ]),
+        })
+        self.assertEqual(errs_c, [])
+        wb_c = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(fmt_c, resp_c)))
+        ws_c = wb_c['FS-FOR-013'] if 'FS-FOR-013' in wb_c.sheetnames else wb_c.active
+        self.assertEqual(ws_c['E17'].value, '•')   # dia 4 (E), -18.5 -> fila 17 (-20°C)
+        self.assertEqual(ws_c['F16'].value, '•')   # dia 5 (F), (-15°C) -> fila 16
+        wb_c.close()
+
+    def test_sugerencias_recientes_aislamiento_y_vista_web(self):
+        fmt_t, _ = self._crear_matriz_temp_y_congelador()
+        otro_user = User.objects.create(
+            username='otro_snd', password=make_password('testpass123'),
+            first_name='Otro', last_name='Usuario',
+        )
+        PerfilUsuario.objects.create(
+            usuario=otro_user, rol='trabajador',
+            grupo_ldap='doc_trabajadores', departamento=self.depto_snd,
+        )
+
+        # Registro creado por otro_user en formato departamental FS (no visible para user_fs)
+        RegistroFormato.objects.create(
+            formato=fmt_t,
+            formato_codigo=fmt_t.codigo,
+            formato_version=fmt_t.version,
+            formato_edicion=fmt_t.edicion,
+            titulo='Lectura privada ajena',
+            contexto_tipo='operativo',
+            contexto_id=fmt_t.codigo,
+            responsable=otro_user,
+            respuestas={
+                'temp_registros': [{'dia': '1', 'banda': 37.5}],
+            },
+        )
+        # Registro propio de user_fs sí debe aparecer
+        RegistroFormato.objects.create(
+            formato=fmt_t,
+            formato_codigo=fmt_t.codigo,
+            formato_version=fmt_t.version,
+            formato_edicion=fmt_t.edicion,
+            titulo='Lectura propia FS',
+            contexto_tipo='operativo',
+            contexto_id=fmt_t.codigo,
+            responsable=self.user_fs,
+            respuestas={
+                'temp_registros': [
+                    {'dia': '1', 'banda': 22.5},
+                    {'dia': '2', 'banda': 24},
+                ],
+                'hum_registros': [{'dia': '1', 'banda': 58}],
+            },
+        )
+
+        sugs_fs = sugerencias_recientes_formato(fmt_t, self.user_fs)
+        temps_fs = sugs_fs.get('temp_registros', {}).get('banda', [])
+        self.assertIn('24', temps_fs)
+        self.assertIn('22.5', temps_fs)
+        self.assertNotIn('37.5', temps_fs)
+
+        # La vista registro_crear y registro_editar exponen combobox, sugerencias y modo Excel
+        self.client.force_login(self.user_fs)
+        url_nuevo = reverse('documentos:registro_crear') + f'?formato={fmt_t.pk}'
+        resp_get = self.client.get(url_nuevo)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, 'formato_dinamico.js')
+        self.assertContains(resp_get, 'campo_temp_registros__modo_excel')
+        self.assertContains(resp_get, '"sugerencias_recientes": true')
+        self.assertContains(resp_get, '"24"')
+        self.assertNotContains(resp_get, '"37.5"')
+
+        resp_post = self.client.post(url_nuevo, {
+            'formato': str(fmt_t.pk),
+            'contexto_tipo': 'operativo',
+            'contexto_id': fmt_t.codigo,
+            'via_registro': 'web',
+            'titulo': 'Control Marzo Diario',
+            'fecha': '2026-12-03',
+            'campo_area': 'Despensa',
+            'campo_turno': 'Mañana',
+            'campo_mes_temp': 'Marzo',
+            'campo_temp_registros__modo_excel': 'valor',
+            'campo_temp_registros': json.dumps([{'dia': '3', 'banda': '22.5'}]),
+            'campo_mes_hum': 'Marzo',
+            'campo_hum_registros': json.dumps([{'dia': '3', 'banda': '60'}]),
+        })
+        self.assertEqual(resp_post.status_code, 302)
+        creado = RegistroFormato.objects.get(titulo='Control Marzo Diario')
+        self.assertEqual(creado.respuestas.get('temp_registros__modo_excel'), 'valor')
+        self.assertEqual(creado.respuestas['temp_registros'][0]['banda'], 22.5)
+
+        url_editar = reverse(
+            'documentos:registro_editar', kwargs={'registro_uuid': creado.uuid},
+        )
+        resp_edit = self.client.get(url_editar)
+        self.assertEqual(resp_edit.status_code, 200)
+        self.assertContains(resp_edit, 'value="valor" checked')
+
+    def test_explicaciones_contextuales_archivos_y_campos(self):
+        fmt_t, _ = self._crear_matriz_temp_y_congelador()
+        fmt_arch = self._crear_formato_con_xlsx(
+            'FS-FOR-991',
+            lambda ws: ws.__setitem__('A1', 'Plantilla'),
+            modo='archivo',
+            departamento=self.depto_fs,
+        )
+
+        self.client.force_login(self.user_fs)
+        # 1) Formato híbrido: ambas descripciones + tooltips + ayuda de matriz_puntos
+        resp_hib = self.client.get(
+            reverse('documentos:registro_crear') + f'?formato={fmt_t.pk}',
+        )
+        self.assertEqual(resp_hib.status_code, 200)
+        self.assertContains(resp_hib, 'id="desc-archivo-web"')
+        self.assertContains(resp_hib, 'id="desc-archivo-adjunto"')
+        self.assertContains(resp_hib, 'PDF, XLSX, XLS, DOC, DOCX, JPG, PNG — Máximo 10MB')
+        self.assertContains(resp_hib, 'Nombre breve que identifica este registro')
+        self.assertContains(resp_hib, 'Indica el día del mes (1–31)')
+
+        # 2) Formato solo-archivo: hint estricto .xlsx/.pdf desde carga inicial
+        resp_arch = self.client.get(
+            reverse('documentos:registro_crear') + f'?formato={fmt_arch.pk}',
+        )
+        self.assertEqual(resp_arch.status_code, 200)
+        self.assertContains(resp_arch, 'Solo XLSX o PDF — Máximo 10MB')
+        self.assertContains(resp_arch, 'Obligatorio.')
+
+        # 3) Repositorio personal (sin código)
+        resp_pers = self.client.get(
+            reverse('documentos:documento_sin_codigo_crear', kwargs={'ambito': 'personal'}),
+        )
+        self.assertEqual(resp_pers.status_code, 200)
+        self.assertContains(resp_pers, 'repositorio personal privado')
+
+        # 4) Vistas administrativas: soporte SGC sin código, plantilla y formato
+        self.client.force_login(self.user_admin)
+        resp_sgc = self.client.get(
+            reverse('documentos:documento_sin_codigo_crear', kwargs={'ambito': 'sgc'}),
+        )
+        self.assertEqual(resp_sgc.status_code, 200)
+        self.assertContains(resp_sgc, 'documento externo o soporte institucional')
+        self.assertContains(resp_sgc, 'Código, número de factura, ticket u oficio')
+
+        tipo_doc = TipoDocumento.objects.filter(activo=True).first()
+        if tipo_doc is None:
+            tipo_doc = TipoDocumento.objects.create(
+                key='DPR', nombre='Procedimiento', activo=True,
+            )
+        resp_tpl = self.client.get(
+            reverse('documentos:crear_plantilla', kwargs={'tipo': tipo_doc.key}),
+        )
+        self.assertEqual(resp_tpl.status_code, 200)
+        self.assertContains(resp_tpl, 'formato en blanco (sin datos de un caso particular)')
+
+        resp_fmt = self.client.get(reverse('documentos:formato_crear'))
+        self.assertEqual(resp_fmt.status_code, 200)
+        self.assertContains(resp_fmt, 'Archivo Excel oficial en blanco (.xlsx)')
+
+    def test_matriz_autoordena_por_dia_y_renderiza_boton_ordenar(self):
+        fmt_t, _ = self._crear_matriz_temp_y_congelador()
+        resp, errs = validar_respuestas(fmt_t, {
+            'campo_area': 'Despensa',
+            'campo_turno': 'Mañana',
+            'campo_mes_temp': 'Marzo',
+            'campo_temp_registros': json.dumps([
+                {'dia': '10', 'banda': '25'},
+                {'dia': '2', 'banda': '20'},
+                {'dia': '5', 'banda': '30'},
+            ]),
+            'campo_mes_hum': 'Marzo',
+            'campo_hum_registros': json.dumps([
+                {'dia': '15', 'banda': '60'},
+                {'dia': '1', 'banda': '55'},
+            ]),
+        })
+        self.assertEqual(errs, [])
+        self.assertEqual([r['dia'] for r in resp['temp_registros']], [2, 5, 10])
+        self.assertEqual([r['dia'] for r in resp['hum_registros']], [1, 15])
+
+        wb = openpyxl.load_workbook(BytesIO(exportar_xlsx_formato(fmt_t, resp)))
+        ws = wb['FS-FOR-011'] if 'FS-FOR-011' in wb.sheetnames else wb.active
+        self.assertEqual(ws['C16'].value, '•')   # dia 2 (col C), 20 (fila 16)
+        self.assertEqual(ws['F14'].value, '•')   # dia 5 (col F), 30 (fila 14)
+        self.assertEqual(ws['K15'].value, '•')   # dia 10 (col K), 25 (fila 15)
+        wb.close()
+
+        self.client.force_login(self.user_fs)
+        resp_get = self.client.get(
+            reverse('documentos:registro_crear') + f'?formato={fmt_t.pk}',
+        )
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, 'tabla-sort-btn')
+        self.assertContains(resp_get, 'Ordenar por día')

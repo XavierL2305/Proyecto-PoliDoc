@@ -33,11 +33,13 @@ from django.urls import reverse
 from tests_base import BaseDocumentosTest, MONGO_PATCH_TARGET
 
 from documentos import apartados
-from documentos.forms import FormatoForm
+from documentos.forms import CampoFormatoForm, FormatoForm, validar_respuestas
 from documentos.models import (
     CampoFormato, Departamento, DistribucionDocumento, Formato,
+    RegistroFormato, SeccionFormato,
 )
 from documentos.services import distribucion as svc_dist
+from documentos.services.validadores_campos import sugerencias_recientes_formato
 from documentos.tests_sgc_utils import crear_plantilla_for_002, leer_celda
 
 TEST_MEDIA = tempfile.mkdtemp(prefix='polidoc_media_formatos_')
@@ -568,3 +570,192 @@ class ApartadosFormatoTest(BaseFormato002Test):
         self.assertEqual(apartados.prefijo_departamento(None), '')
         self.assertEqual(apartados.prefijo_departamento(' th-for-001 '), 'th')
         self.assertEqual(apartados.prefijo_departamento('SMR-FOR-1'), 'SMR')
+
+
+class ConstructorValidacionNumericaFaseBTest(BaseFormato002Test):
+    """Pruebas de Fase B: reglas numéricas y sugerencias recientes en Constructor."""
+
+    def test_escalar_numerico_guarda_rangos_y_valida_en_respuestas(self):
+        self._login_admin()
+        sec = SeccionFormato.objects.create(
+            formato=self.formato_002, titulo='Mediciones', orden=9,
+        )
+        resp_crear = self.client.post(
+            reverse('documentos:campo_crear', args=[self.formato_002.id, sec.id]),
+            {
+                'clave': 'temp_camara',
+                'etiqueta': 'Temperatura de cámara',
+                'tipo': 'numero',
+                'origen': 'usuario',
+                'ayuda': '',
+                'opciones': '[]',
+                'config_tabla': json.dumps({
+                    'min_valor': -10,
+                    'max_valor': 50,
+                    'permitir_negativos': False,
+                }),
+                'ancho': 'half',
+                'orden': 1,
+                'celda_excel': '',
+                'requerido': 'on',
+            },
+        )
+        self.assertEqual(resp_crear.status_code, 302)
+
+        campo = CampoFormato.objects.get(seccion=sec, clave='temp_camara')
+        self.assertEqual(campo.config_tabla['min_valor'], -10)
+        self.assertEqual(campo.config_tabla['max_valor'], 50)
+        # Mínimo < 0 activa permitir_negativos automáticamente
+        self.assertTrue(campo.config_tabla['permitir_negativos'])
+
+        # Verifica GET de edición expone la sección numérica y sus controles
+        resp_get = self.client.get(
+            reverse('documentos:campo_editar', args=[self.formato_002.id, campo.id]),
+        )
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, 'id="numerico-section"')
+        self.assertContains(resp_get, 'id="num-min-valor"')
+        self.assertContains(resp_get, 'id="num-max-valor"')
+
+        # Validar respuestas escalares con el campo creado
+        _, err_bad = validar_respuestas(
+            self.formato_002, {'campo_temp_camara': '60'}, parcial=True,
+        )
+        self.assertTrue(any('60' in e and '-10' in e and '50' in e for e in err_bad), err_bad)
+
+        resp_ok, err_ok = validar_respuestas(
+            self.formato_002, {'campo_temp_camara': '-5.5'}, parcial=True,
+        )
+        self.assertEqual(err_ok, [])
+        self.assertEqual(resp_ok['temp_camara'], -5.5)
+
+    def test_campo_form_rechaza_rangos_invalidos(self):
+        sec = SeccionFormato.objects.create(
+            formato=self.formato_002, titulo='Validaciones', orden=10,
+        )
+        casos = [
+            ('numero', {'min_valor': 50, 'max_valor': 10}, 'no puede ser mayor'),
+            ('entero', {'min_valor': 1.5, 'max_valor': 10}, 'número entero'),
+            ('numero', {'min_valor': 'abc'}, 'número válido'),
+            (
+                'tabla',
+                {
+                    'max_filas': 5,
+                    'columnas': [
+                        {'clave': 'c', 'etiqueta': 'Cota', 'tipo': 'entero', 'min_valor': 20, 'max_valor': 5},
+                    ],
+                },
+                'no puede ser mayor',
+            ),
+        ]
+        for tipo, cfg, fragmento in casos:
+            form = CampoFormatoForm(data={
+                'clave': 'campo_err',
+                'etiqueta': 'Campo Error',
+                'tipo': tipo,
+                'origen': 'usuario',
+                'opciones': '[]',
+                'config_tabla': json.dumps(cfg),
+                'ancho': 'half',
+                'orden': 1,
+            })
+            self.assertFalse(form.is_valid(), f'Debió fallar para {tipo}: {cfg}')
+            self.assertIn('config_tabla', form.errors)
+            self.assertIn(fragmento, ' '.join(form.errors['config_tabla']).lower())
+
+        # Respuesta HTTP 200 en vista con alerta visible cuando falla POST
+        self._login_admin()
+        resp = self.client.post(
+            reverse('documentos:campo_crear', args=[self.formato_002.id, sec.id]),
+            {
+                'clave': 'campo_bad_http',
+                'etiqueta': 'Bad Range',
+                'tipo': 'numero',
+                'origen': 'usuario',
+                'opciones': '[]',
+                'config_tabla': json.dumps({'min_valor': 30, 'max_valor': 10}),
+                'ancho': 'half',
+                'orden': 1,
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'no puede ser mayor')
+
+    def test_tabla_columna_numerica_con_recientes_y_preservacion_matriz(self):
+        self._login_admin()
+        sec = SeccionFormato.objects.create(
+            formato=self.formato_002, titulo='Tablas Numéricas', orden=11,
+        )
+        resp_post = self.client.post(
+            reverse('documentos:campo_crear', args=[self.formato_002.id, sec.id]),
+            {
+                'clave': 'mediciones',
+                'etiqueta': 'Mediciones',
+                'tipo': 'tabla',
+                'origen': 'usuario',
+                'opciones': '[]',
+                'config_tabla': json.dumps({
+                    'fila_inicio': 10,
+                    'fila_fin': 20,
+                    'max_filas': 11,
+                    'matriz_puntos': {
+                        'col_inicio': 'B',
+                        'dias_max': 31,
+                        'clave_dia': 'dia',
+                        'clave_banda': 'lectura',
+                        'mapa_filas': {'40': 10, '5': 15},
+                    },
+                    'columnas': [
+                        {'clave': 'dia', 'etiqueta': 'Día', 'tipo': 'entero', 'min_valor': 1, 'max_valor': 31},
+                        {
+                            'clave': 'lectura',
+                            'etiqueta': 'Lectura',
+                            'tipo': 'numero',
+                            'min_valor': 5,
+                            'max_valor': 40,
+                            'sugerencias_recientes': True,
+                            'opciones': ['40', '20', '5'],
+                        },
+                    ],
+                }),
+                'ancho': 'full',
+                'orden': 1,
+            },
+        )
+        self.assertEqual(resp_post.status_code, 302)
+
+        campo = CampoFormato.objects.get(seccion=sec, clave='mediciones')
+        self.assertIn('matriz_puntos', campo.config_tabla)
+        col_lec = campo.config_tabla['columnas'][1]
+        self.assertEqual(col_lec['min_valor'], 5)
+        self.assertEqual(col_lec['max_valor'], 40)
+        self.assertTrue(col_lec['sugerencias_recientes'])
+        self.assertEqual(col_lec['opciones'], ['40', '20', '5'])
+
+        # Al crear un registro con ese formato, sugerencias_recientes_formato lo recoge
+        RegistroFormato.objects.create(
+            formato=self.formato_002,
+            formato_codigo=self.formato_002.codigo,
+            formato_version=self.formato_002.version,
+            formato_edicion=self.formato_002.edicion,
+            titulo='Reg Mediciones',
+            contexto_tipo='operativo',
+            contexto_id=self.formato_002.codigo,
+            responsable=self.user_admin,
+            respuestas={'mediciones': [{'dia': 1, 'lectura': 23.5}]},
+        )
+        sugs = sugerencias_recientes_formato(self.formato_002, self.user_admin)
+        self.assertEqual(sugs.get('mediciones', {}).get('lectura'), ['23.5'])
+
+        # Constructor y Preview muestran el resumen de reglas numéricas y recientes
+        resp_const = self.client.get(
+            reverse('documentos:formato_constructor', args=[self.formato_002.id]),
+        )
+        self.assertEqual(resp_const.status_code, 200)
+        self.assertContains(resp_const, '2 columnas')
+
+        resp_prev = self.client.get(
+            reverse('documentos:formato_preview', args=[self.formato_002.id]),
+        )
+        self.assertEqual(resp_prev.status_code, 200)
+        self.assertContains(resp_prev, '5..40 · recientes')

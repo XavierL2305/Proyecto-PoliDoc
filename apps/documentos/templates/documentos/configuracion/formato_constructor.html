@@ -130,7 +130,16 @@
       <span class="campo-celda">{% if campo.celda_excel %}{{ campo.celda_excel }}{% else %}—{% endif %}</span>
       <span style="font-size:0.75rem;color:var(--color-muted);">
         {% if campo.ancho == 'full' %}Ancho completo{% else %}Mitad{% endif %}
-        · {% if campo.opciones %}{{ campo.opciones|length }} opciones{% endif %}
+        {% if campo.opciones %} · {{ campo.opciones|length }} opciones{% endif %}
+        {% if campo.tipo == 'entero' or campo.tipo == 'numero' %}
+          {% if campo.config_tabla.min_valor != '' and campo.config_tabla.min_valor is not None or campo.config_tabla.max_valor != '' and campo.config_tabla.max_valor is not None %}
+            · Rango: {% if campo.config_tabla.min_valor != '' and campo.config_tabla.min_valor is not None %}{{ campo.config_tabla.min_valor }}{% else %}−∞{% endif %}..{% if campo.config_tabla.max_valor != '' and campo.config_tabla.max_valor is not None %}{{ campo.config_tabla.max_valor }}{% else %}+∞{% endif %}
+          {% elif campo.config_tabla.permitir_negativos %}
+            · Admite negativos
+          {% endif %}
+        {% elif campo.tipo == 'tabla' and campo.config_tabla.columnas %}
+          · {{ campo.config_tabla.columnas|length }} col{{ campo.config_tabla.columnas|length|pluralize:"umna,umnas" }}
+        {% endif %}
       </span>
       <div class="campo-acciones">
         <a href="{% url 'documentos:campo_editar' formato_id=formato.id campo_id=campo.id %}" class="btn btn--ghost btn--sm">

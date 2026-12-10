@@ -3,6 +3,7 @@ from . import views
 from . import api
 from . import views_contexto
 from . import views_dpr
+from . import views_empresas
 from . import views_hub_formatos
 from . import views_indicadores
 from . import views_organigrama
@@ -205,6 +206,8 @@ urlpatterns = [
     # Fase 0: Contexto Anual de la Organización (Porter + PESTEL -> FODA -> Riesgos -> PTR/PAO)
     path('contexto-anual/', views_contexto.contexto_lista, name='contexto_lista'),
     path('contexto-anual/iniciar/', views_contexto.contexto_iniciar, name='contexto_iniciar'),
+    path('contexto-anual/accesos/', views_contexto.contexto_accesos, name='contexto_accesos'),
+    path('contexto-anual/accesos/<int:acceso_id>/revocar/', views_contexto.contexto_acceso_revocar, name='contexto_acceso_revocar'),
     path('contexto-anual/<uuid:analisis_uuid>/', views_contexto.contexto_workspace, name='contexto_workspace'),
     path('contexto-anual/<uuid:analisis_uuid>/estado/', views_contexto.contexto_cambiar_estado, name='contexto_cambiar_estado'),
     path('contexto-anual/<uuid:analisis_uuid>/descargar/<str:formato>/', views_contexto.contexto_descargar, name='contexto_descargar'),
@@ -298,6 +301,11 @@ urlpatterns = [
     path('configuracion/departamentos/nuevo/', views.departamento_crear, name='departamento_crear'),
     path('configuracion/departamentos/<int:depto_id>/editar/', views.departamento_editar, name='departamento_editar'),
     path('configuracion/departamentos/<int:depto_id>/eliminar/', views.departamento_eliminar, name='departamento_eliminar'),
+    path('configuracion/empresas/', views_empresas.empresas_lista, name='empresas_lista'),
+    path('configuracion/empresas/nueva/', views_empresas.empresa_crear, name='empresa_crear'),
+    path('configuracion/empresas/<int:empresa_id>/editar/', views_empresas.empresa_editar, name='empresa_editar'),
+    path('configuracion/empresas/<int:empresa_id>/estado/', views_empresas.empresa_cambiar_estado, name='empresa_cambiar_estado'),
+    path('configuracion/empresas/api/mover-departamento/', views_empresas.api_empresa_mover_departamento, name='api_empresa_mover_departamento'),
     path('configuracion/transferencia-masiva/', views.transferencia_masiva, name='transferencia_masiva'),
     path('configuracion/roles-permisos/', views.roles_permisos, name='roles_permisos'),
     path('configuracion/formatos/', views.formatos_lista, name='formatos_lista'),

@@ -15,10 +15,12 @@ from django.views.decorators.http import require_GET, require_POST
 from auditoria.middleware import get_client_ip, resolver_ip_cliente
 from auditoria.services import registrar_log_iso
 
-from .cache_utils import departamentos_activos
+from .cache_utils import departamentos_activos, empresas_activas
 from .jefatura import departamentos_jefados
-from .models import Departamento, Indicador, IndicadorDPR, MedicionIndicador
+from .models import Departamento, Empresa, Indicador, IndicadorDPR, MedicionIndicador
+from .services.cambios_estado import es_jefe_gg
 from .services.dpr import serializar_indicador
+from .services.empresas import agrupar_indicadores_por_empresa_y_depto
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +30,22 @@ def _es_admin(usuario):
     return bool(perfil and perfil.es_administrador)
 
 
-def departamentos_permitidos_indicadores(usuario):
-    """``None`` para administradores (acceso total); set de IDs para jefes efectivos."""
+def _es_jefe_gg(usuario):
+    """Solo el jefe natural de Gerencia General (no delegados temporales)."""
+    return bool(usuario and getattr(usuario, 'is_authenticated', False) and es_jefe_gg(usuario))
+
+
+def departamentos_visibles_indicadores(usuario):
+    """``None`` para administradores y jefe natural de ``GG``; set de IDs para el resto."""
+    if not usuario or not getattr(usuario, 'is_authenticated', False):
+        return set()
+    if _es_admin(usuario) or _es_jefe_gg(usuario):
+        return None
+    return departamentos_jefados(usuario)
+
+
+def departamentos_editables_indicadores(usuario):
+    """``None`` solo para administradores; set de IDs jefados (``GG`` solo edita ``GG``)."""
     if not usuario or not getattr(usuario, 'is_authenticated', False):
         return set()
     if _es_admin(usuario):
@@ -37,19 +53,25 @@ def departamentos_permitidos_indicadores(usuario):
     return departamentos_jefados(usuario)
 
 
+def departamentos_permitidos_indicadores(usuario):
+    """Alias de compatibilidad: alcance de lectura para ``usuario``."""
+    return departamentos_visibles_indicadores(usuario)
+
+
 def puede_acceder_indicadores(usuario):
-    """Exclusivo para administradores y jefes efectivos de su departamento."""
-    permitidos = departamentos_permitidos_indicadores(usuario)
+    """Solo administradores, jefe de ``GG`` y jefes efectivos de su departamento."""
+    permitidos = departamentos_visibles_indicadores(usuario)
     return permitidos is None or bool(permitidos)
 
 
 def puede_gestionar_indicadores(usuario):
-    """Solo jefes efectivos (de su departamento) y administradores pueden gestionar indicadores."""
-    return puede_acceder_indicadores(usuario)
+    """Solo administradores y jefes efectivos (en su departamento) crean/editan indicadores."""
+    editables = departamentos_editables_indicadores(usuario)
+    return editables is None or bool(editables)
 
 
 def _qs_indicadores_visibles(usuario):
-    permitidos = departamentos_permitidos_indicadores(usuario)
+    permitidos = departamentos_visibles_indicadores(usuario)
     if permitidos is None:
         return Indicador.objects.all()
     if not permitidos:
@@ -63,7 +85,7 @@ def _qs_indicadores_visibles(usuario):
 def puede_ver_indicador(usuario, indicador):
     if indicador is None:
         return False
-    permitidos = departamentos_permitidos_indicadores(usuario)
+    permitidos = departamentos_visibles_indicadores(usuario)
     if permitidos is None:
         return True
     if not permitidos:
@@ -78,28 +100,45 @@ def puede_ver_indicador(usuario, indicador):
 def puede_editar_indicador(usuario, indicador):
     if indicador is None:
         return False
-    permitidos = departamentos_permitidos_indicadores(usuario)
-    if permitidos is None:
+    editables = departamentos_editables_indicadores(usuario)
+    if editables is None:
         return True
-    if not permitidos:
+    if not editables:
         return False
-    return indicador.departamento_id in permitidos
+    return indicador.departamento_id in editables
 
 
 def _departamentos_selector_usuario(usuario):
-    permitidos = departamentos_permitidos_indicadores(usuario)
-    if permitidos is None:
+    """Departamentos asignables en alta/edición (respeta edición acotada)."""
+    editables = departamentos_editables_indicadores(usuario)
+    if editables is None:
         return list(departamentos_activos())
-    if not permitidos:
+    if not editables:
         return []
     return list(
-        Departamento.objects.filter(id__in=permitidos, activo=True).order_by('nombre')
+        Departamento.objects.filter(id__in=editables, activo=True)
+        .select_related('empresa')
+        .order_by('nombre')
+    )
+
+
+def _departamentos_selector_filtro(usuario):
+    """Departamentos visibles para filtros del catálogo."""
+    visibles = departamentos_visibles_indicadores(usuario)
+    if visibles is None:
+        return list(departamentos_activos())
+    if not visibles:
+        return []
+    return list(
+        Departamento.objects.filter(id__in=visibles, activo=True)
+        .select_related('empresa')
+        .order_by('nombre')
     )
 
 
 def _resolver_departamento_permitido(usuario, raw_depto_id, *, instancia=None):
     """Resuelve el departamento asignable respetando aislamiento por jefatura."""
-    permitidos = departamentos_permitidos_indicadores(usuario)
+    permitidos = departamentos_editables_indicadores(usuario)
     if permitidos is None:
         if raw_depto_id in (None, ''):
             return None, None
@@ -248,9 +287,16 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
     return limpios, errores
 
 
+def _marcar_permisos_edicion(indicadores, editables):
+    for ind in indicadores:
+        ind.puede_editar_usuario = (
+            editables is None or ind.departamento_id in editables
+        )
+
+
 @login_required(login_url='/login/')
 def indicadores_lista(request):
-    """Catálogo de Indicadores de Gestión restringido a jefes de su propio departamento y admins."""
+    """Catálogo de Indicadores agrupado ``Empresa -> Departamento`` (seguimiento global para GG)."""
     if not puede_acceder_indicadores(request.user):
         messages.error(
             request,
@@ -259,15 +305,27 @@ def indicadores_lista(request):
         return redirect('documentos:mis_documentos')
 
     es_admin = _es_admin(request.user)
-    deptos_visibles = _departamentos_selector_usuario(request.user)
+    ve_todos_deptos = es_admin or _es_jefe_gg(request.user)
+    deptos_visibles = _departamentos_selector_filtro(request.user)
+    empresas_list = list(empresas_activas()) if ve_todos_deptos else []
+    empresas_por_codigo = {
+        e.codigo.upper(): e for e in Empresa.objects.all()
+    }
+
     q = (request.GET.get('q') or '').strip()
     frecuencia_f = (request.GET.get('frecuencia') or '').strip()
     tipo_f = (request.GET.get('tipo_calculo') or '').strip()
     estado_f = (request.GET.get('estado') or 'activos').strip()
-    depto_f = (request.GET.get('departamento') or '').strip() if es_admin else ''
+    empresa_f = (request.GET.get('empresa') or '').strip() if ve_todos_deptos else ''
+    depto_f = (request.GET.get('departamento') or '').strip() if ve_todos_deptos else ''
+    vista = (request.GET.get('vista') or 'agrupado').strip().lower()
+    if vista not in ('agrupado', 'tabla'):
+        vista = 'agrupado'
 
     base_qs = _qs_indicadores_visibles(request.user)
-    qs = base_qs.select_related('departamento', 'creado_por').prefetch_related(
+    qs = base_qs.select_related(
+        'departamento', 'departamento__empresa', 'creado_por',
+    ).prefetch_related(
         'usos_dpr__documento',
     ).annotate(
         usos_count=Count('usos_dpr', distinct=True),
@@ -283,31 +341,89 @@ def indicadores_lista(request):
             | Q(objetivo__icontains=q)
             | Q(responsable_cargo__icontains=q)
             | Q(usos_dpr__documento__codigo__icontains=q)
+            | Q(departamento__codigo__icontains=q)
+            | Q(departamento__nombre__icontains=q)
+            | Q(departamento__empresa__codigo__icontains=q)
+            | Q(departamento__empresa__nombre__icontains=q)
         ).distinct()
     if frecuencia_f:
         qs = qs.filter(frecuencia=frecuencia_f)
     if tipo_f:
         qs = qs.filter(tipo_calculo=tipo_f)
-    if es_admin and depto_f.isdigit():
+
+    if ve_todos_deptos and empresa_f:
+        if empresa_f == 'sin_empresa':
+            qs = qs.filter(
+                Q(departamento__isnull=True) | Q(departamento__empresa__isnull=True)
+            )
+        elif empresa_f.isdigit():
+            emp_id_int = int(empresa_f)
+            emp_obj = next((e for e in empresas_list if e.id == emp_id_int), None)
+            if emp_obj is not None:
+                qs = qs.filter(
+                    Q(departamento__empresa_id=emp_id_int)
+                    | (
+                        Q(departamento__isnull=True)
+                        & Q(usos_dpr__documento__empresa=emp_obj.codigo)
+                    )
+                ).distinct()
+            else:
+                qs = qs.filter(departamento__empresa_id=emp_id_int)
+
+    if ve_todos_deptos and depto_f.isdigit():
         depto_id_int = int(depto_f)
         qs = qs.filter(
             Q(departamento_id=depto_id_int)
             | Q(usos_dpr__documento__departamento_id=depto_id_int)
         ).distinct()
 
-    qs = qs.order_by('-usos_count', 'nombre')
-    paginator = Paginator(qs, 20)
-    page_obj = paginator.get_page(request.GET.get('page'))
+    editables = departamentos_editables_indicadores(request.user)
+    hay_filtros = bool(
+        q or frecuencia_f or tipo_f or empresa_f or depto_f or estado_f != 'activos'
+    )
+
+    if vista == 'tabla':
+        qs = qs.order_by('-usos_count', 'nombre')
+        paginator = Paginator(qs, 20)
+        page_obj = paginator.get_page(request.GET.get('page'))
+        indicadores = list(page_obj.object_list)
+        _marcar_permisos_edicion(indicadores, editables)
+        grupos_empresas = []
+        auto_expandir = False
+        total_resultados = page_obj.paginator.count
+    else:
+        qs = qs.order_by(
+            'departamento__empresa__orden',
+            'departamento__nombre',
+            '-usos_count',
+            'nombre',
+        )
+        indicadores = list(qs)
+        _marcar_permisos_edicion(indicadores, editables)
+        grupos_empresas = agrupar_indicadores_por_empresa_y_depto(
+            indicadores, empresas_por_codigo,
+        )
+        page_obj = None
+        auto_expandir = bool(hay_filtros or not ve_todos_deptos)
+        total_resultados = len(indicadores)
 
     return render(request, 'documentos/indicadores/lista.html', {
         'page_obj': page_obj,
-        'indicadores': page_obj.object_list,
+        'indicadores': indicadores,
+        'grupos_empresas': grupos_empresas,
+        'auto_expandir': auto_expandir,
+        'vista': vista,
+        'total_resultados': total_resultados,
+        'hay_filtros': hay_filtros,
         'q': q,
         'frecuencia_filter': frecuencia_f,
         'tipo_filter': tipo_f,
         'estado_filter': estado_f,
+        'empresa_filter': empresa_f,
         'depto_filter': depto_f,
         'es_admin': es_admin,
+        've_todos_deptos': ve_todos_deptos,
+        'empresas_disponibles': empresas_list,
         'departamentos_visibles': deptos_visibles,
         'frecuencias': Indicador.FRECUENCIA_CHOICES,
         'tipos_calculo': Indicador.TIPO_CALCULO_CHOICES,
@@ -455,7 +571,7 @@ def indicador_detalle(request, indicador_uuid):
         messages.error(request, 'Solo puedes consultar indicadores de tu departamento.')
         return redirect('documentos:indicadores_lista')
 
-    permitidos = departamentos_permitidos_indicadores(request.user)
+    permitidos = departamentos_visibles_indicadores(request.user)
     usos_qs = IndicadorDPR.objects.filter(indicador=ind).select_related(
         'documento', 'documento__departamento',
     )
@@ -480,7 +596,7 @@ def indicador_detalle(request, indicador_uuid):
 @login_required(login_url='/login/')
 @require_GET
 def api_indicadores_buscar(request):
-    """Autocompletado JSON para jefes efectivos (filtrado a su departamento) y admins."""
+    """Autocompletado JSON para jefes efectivos (su departamento), GG y admins."""
     if not puede_acceder_indicadores(request.user):
         return JsonResponse(
             {'error': 'Solo los jefes de departamento pueden consultar indicadores.'},
@@ -488,7 +604,9 @@ def api_indicadores_buscar(request):
         )
 
     q = (request.GET.get('q') or '').strip()
-    qs = _qs_indicadores_visibles(request.user).filter(activo=True).prefetch_related(
+    qs = _qs_indicadores_visibles(request.user).filter(activo=True).select_related(
+        'departamento',
+    ).prefetch_related(
         'usos_dpr__documento',
     ).annotate(
         usos_count=Count('usos_dpr', distinct=True),
@@ -499,6 +617,8 @@ def api_indicadores_buscar(request):
             | Q(objetivo__icontains=q)
             | Q(responsable_cargo__icontains=q)
             | Q(usos_dpr__documento__codigo__icontains=q)
+            | Q(departamento__codigo__icontains=q)
+            | Q(departamento__nombre__icontains=q)
         ).distinct().order_by('-usos_count', 'nombre')
     else:
         qs = qs.order_by('-usos_count', '-fecha_creacion', 'nombre')

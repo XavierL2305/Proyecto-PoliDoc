@@ -1,4 +1,5 @@
 import json
+import logging
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
@@ -16,6 +17,8 @@ from .services.aprobaciones import (
 )
 from .cache_utils import tipos_activos
 from .jefatura import aprobadores_que_repr, es_delegado_vigente
+
+logger = logging.getLogger(__name__)
 
 
 @login_required(login_url='/login/')
@@ -515,6 +518,43 @@ def responder_solicitud_acceso(request, solicitud_id):
     solicitud.fecha_respuesta = timezone.now()
     solicitud.observaciones = observaciones
     solicitud.save(update_fields=['estado', 'fecha_respuesta', 'observaciones'])
+    try:
+        from auditoria.middleware import get_client_ip, resolver_ip_cliente
+        from auditoria.services import detalles_acceso_usuario, registrar_log_iso
+
+        registrar_log_iso(
+            usuario=user,
+            accion_tipo=(
+                'acceso_documento_aprobado'
+                if accion == 'aprobar'
+                else 'acceso_documento_rechazado'
+            ),
+            accion_categoria='seguridad',
+            recurso_tipo=(
+                solicitud.documento.tipo_id if solicitud.documento_id else 'documento'
+            ),
+            recurso_id=(
+                str(solicitud.documento.uuid)
+                if solicitud.documento_id
+                else str(solicitud.id)
+            ),
+            recurso_codigo=(
+                solicitud.documento.codigo if solicitud.documento_id else ''
+            ),
+            recurso_nombre=(
+                solicitud.documento.nombre if solicitud.documento_id else 'Documento'
+            ),
+            detalles=detalles_acceso_usuario(
+                solicitud.solicitante,
+                extra={'solicitud_id': solicitud.id, 'observaciones': observaciones},
+            ),
+            resultado_exitoso=True,
+            resultado_mensaje=f'Solicitud de acceso {solicitud.estado}',
+            ip_address=get_client_ip() or resolver_ip_cliente(request),
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error('Auditoría solicitud acceso #%s: %s', solicitud.id, exc)
     from autenticacion.models import Notificacion
     Notificacion.objects.create(
         usuario=solicitud.solicitante,

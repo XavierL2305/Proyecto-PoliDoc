@@ -619,6 +619,16 @@ class VistasDistribucionTest(BaseDistribucionRegistrosTest):
         self.assertContains(respuesta, 'Distribuir registro')
         self.assertContains(respuesta, 'Distribución y acuses')
         self.assertContains(respuesta, 'Constancia')
+        self.assertContains(respuesta, 'SGC-FOR-002')
+
+        resp_dist = self.client.get(reverse(
+            'documentos:registro_distribuir', args=[registro.uuid],
+        ))
+        self.assertEqual(resp_dist.status_code, 200)
+        self.assertContains(resp_dist, 'No genera la planilla SGC-FOR-002')
+        self.assertContains(resp_dist, 'id="users-selector"')
+        self.assertContains(resp_dist, 'id="user-search"')
+        self.assertContains(resp_dist, 'id="id_usuarios"')
 
     def test_sin_permiso_no_ve_boton(self):
         registro = self._registro()
@@ -643,7 +653,7 @@ class VistasDistribucionTest(BaseDistribucionRegistrosTest):
         respuesta = self.client.post(
             reverse('documentos:registro_distribuir', args=[registro.uuid]),
             {
-                'usuarios': [str(self.user_coordinador.pk)],
+                'usuarios': f'{self.user_coordinador.pk},{self.user_jefe_ti.pk}',
                 'externos': '[]',
                 'metodo': 'sistema',
                 'observaciones': 'prueba',
@@ -651,7 +661,10 @@ class VistasDistribucionTest(BaseDistribucionRegistrosTest):
         )
         self.assertEqual(respuesta.status_code, 302)
         self.assertTrue(DistribucionRegistro.objects.filter(
-            registro=registro,
+            registro=registro, usuario=self.user_coordinador,
+        ).exists())
+        self.assertTrue(DistribucionRegistro.objects.filter(
+            registro=registro, usuario=self.user_jefe_ti,
         ).exists())
 
     def test_post_acuse_escaneado_por_vista(self):

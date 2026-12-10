@@ -1,0 +1,267 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Empresas y Departamentos — Configuración{% endblock %}
+
+{% block extra_css %}
+<style>
+  .emp-toolbar { display:flex; flex-wrap:wrap; gap:.75rem; align-items:center; justify-content:space-between; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:.85rem 1rem; margin:1.25rem 0 1rem; }
+  .emp-search-wrap { flex:1 1 260px; max-width:420px; position:relative; }
+  .emp-status { font-size:.82rem; font-weight:600; color:var(--color-muted); min-height:1.2em; }
+  .emp-status--ok { color:#15803d; }
+  .emp-status--err { color:#b91c1c; }
+
+  .emp-orphan-tray { border:2px dashed var(--color-border); border-radius:var(--radius-lg); padding:.75rem 1rem; margin-bottom:1.15rem; background:var(--color-surface); transition:all .15s ease; }
+  .emp-orphan-tray.has-orphans { border-color:#f59e0b; background:rgba(245, 158, 11, 0.08); }
+  .emp-orphan-tray.is-empty { padding:.55rem .9rem; }
+  .emp-orphan-tray.is-drag-over { border-color:var(--color-primary); background:rgba(37, 99, 235, 0.08); }
+  .emp-board-root.is-board-dragging .emp-orphan-tray.is-empty { border-color:var(--color-primary); padding:.85rem 1rem; }
+  .emp-orphan-hd { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.5rem; }
+  .emp-orphan-tray.is-empty .emp-orphan-hd { margin-bottom:0; }
+  .emp-orphan-title { font-size:.9rem; font-weight:700; display:flex; align-items:center; gap:.45rem; color:var(--color-text); }
+  .emp-orphan-hint { font-size:.78rem; color:var(--color-muted); }
+
+  .emp-board-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:1rem; align-items:start; }
+  .emp-col { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); overflow:hidden; display:flex; flex-direction:column; transition:border-color .15s ease, box-shadow .15s ease; }
+  .emp-col.is-drag-over { border-color:var(--color-primary); box-shadow:0 0 0 3px rgba(37, 99, 235, 0.14); }
+  .emp-col__hd { padding:.85rem 1rem; border-bottom:1px solid var(--color-border); background:var(--color-bg); }
+  .emp-col__hd-top { display:flex; justify-content:space-between; align-items:flex-start; gap:.5rem; }
+  .emp-col__title { font-size:.95rem; font-weight:700; margin:0; display:flex; align-items:center; gap:.45rem; flex-wrap:wrap; color:var(--color-text); }
+  .emp-col__actions { display:flex; gap:.35rem; flex-wrap:wrap; align-items:center; margin-top:.55rem; justify-content:space-between; }
+
+  .emp-drop-zone { padding:.75rem; min-height:92px; display:flex; flex-direction:column; gap:.45rem; }
+  .emp-drop-zone--horizontal { flex-direction:row; flex-wrap:wrap; min-height:0; padding:.25rem 0 0; }
+  .emp-orphan-tray.is-empty .emp-drop-zone--horizontal { display:none; }
+  .emp-board-root.is-board-dragging .emp-orphan-tray.is-empty .emp-drop-zone--horizontal { display:flex; min-height:46px; }
+  .emp-drop-zone .emp-empty-msg { display:none; margin:0; font-size:.79rem; color:var(--color-muted); text-align:center; padding:.7rem .4rem; border:1px dashed var(--color-border); border-radius:var(--radius); width:100%; }
+  .emp-drop-zone.is-empty-zone .emp-empty-msg { display:block; }
+
+  .emp-dept-card { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.5rem .65rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg); transition:transform .12s ease, opacity .12s ease, border-color .15s ease; }
+  .emp-drop-zone--horizontal .emp-dept-card { flex:0 1 280px; background:var(--color-surface); }
+  .emp-dept-card.is-dragging { opacity:.45; border-style:dashed; }
+  .emp-dept-card[hidden] { display:none !important; }
+  .emp-dept-left { display:flex; align-items:center; gap:.5rem; min-width:0; }
+  .emp-grip { display:none; color:var(--color-muted); cursor:grab; flex-shrink:0; font-size:.85rem; }
+  @media (hover: hover) and (pointer: fine) {
+    .emp-grip { display:inline-flex; }
+    .emp-dept-card { cursor:grab; }
+  }
+  .emp-dept-info { min-width:0; }
+  .emp-dept-name { font-size:.83rem; font-weight:600; color:var(--color-text); line-height:1.25; overflow-wrap:anywhere; }
+  .emp-dept-meta { font-size:.73rem; color:var(--color-muted); margin-top:.12rem; overflow-wrap:anywhere; }
+  .emp-toggle-col { display:none; }
+
+  @media (max-width: 768px) {
+    .emp-board-grid { grid-template-columns:1fr; }
+    .emp-toggle-col { display:inline-flex; }
+    .emp-col.is-collapsed-mobile .emp-drop-zone { display:none; }
+    .emp-drop-zone--horizontal .emp-dept-card { flex:1 1 100%; }
+  }
+
+  .emp-modal-backdrop { position:fixed; inset:0; background:rgba(15, 23, 42, .55); z-index:1200; display:flex; align-items:center; justify-content:center; padding:1rem; }
+  .emp-modal-backdrop[hidden] { display:none !important; }
+  .emp-modal { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); width:100%; max-width:440px; max-height:85vh; overflow-y:auto; box-shadow:0 16px 40px rgba(0,0,0,.22); }
+  .emp-modal__hd { padding:.95rem 1.15rem; border-bottom:1px solid var(--color-border); display:flex; justify-content:space-between; align-items:center; gap:.75rem; }
+  .emp-modal__hd h3 { margin:0; font-size:.98rem; font-weight:700; }
+  .emp-modal__bd { padding:.9rem 1.15rem; display:flex; flex-direction:column; gap:.5rem; }
+  .emp-move-opt { display:flex; align-items:center; justify-content:space-between; gap:.6rem; width:100%; min-height:44px; padding:.55rem .8rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg); color:var(--color-text); font:inherit; font-size:.86rem; font-weight:600; cursor:pointer; text-align:left; }
+  .emp-move-opt:hover { border-color:var(--color-primary); }
+  .emp-move-opt.is-current { border-color:var(--color-primary); background:rgba(37, 99, 235, 0.08); }
+  .emp-swatch { width:12px; height:12px; border-radius:999px; display:inline-block; flex-shrink:0; }
+
+  @media (max-width: 768px) {
+    .emp-modal-backdrop { align-items:flex-end; padding:0; }
+    .emp-modal { max-width:100%; border-radius:var(--radius-lg) var(--radius-lg) 0 0; }
+  }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title"><i class="fa-solid fa-sitemap" style="color:var(--color-primary);"></i> Empresas y Departamentos</h1>
+    <p class="page-subtitle" id="emp-total-sub">
+      {{ total_empresas }} empresas activas · {{ total_departamentos }} departamentos ·
+      <span id="emp-orphan-sub">{{ departamentos_huerfanos|length }} sin empresa</span>
+    </p>
+  </div>
+  <div style="display:flex; gap:.6rem; flex-wrap:wrap;">
+    <a href="{% url 'documentos:configuracion' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-arrow-left"></i> Volver
+    </a>
+    <a href="{% url 'documentos:auditoria_lista' %}?accion_categoria=configuracion" class="btn btn--ghost btn--sm" title="Ver movimientos auditados de configuración">
+      <i class="fa-solid fa-clock-rotate-left"></i> Auditoría
+    </a>
+    <a href="{% url 'documentos:departamentos_lista' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-building"></i> Departamentos
+    </a>
+    <a href="{% url 'documentos:empresa_crear' %}" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-plus"></i> Nueva Empresa
+    </a>
+  </div>
+</div>
+
+<div id="emp-board-root" class="emp-board-root" data-mover-url="{{ url_mover_api }}">
+  {% csrf_token %}
+
+  <div class="emp-toolbar">
+    <div class="emp-search-wrap">
+      <input id="emp-board-search" type="search" class="form-input" placeholder="Buscar departamento por código o nombre…">
+    </div>
+    <div class="emp-status" id="emp-board-status" role="status" aria-live="polite">
+      Arrastra un departamento hacia otra empresa o usa «Mover».
+    </div>
+  </div>
+
+  <section id="emp-orphan-tray"
+           class="emp-orphan-tray js-drop-wrapper {% if departamentos_huerfanos %}has-orphans{% else %}is-empty{% endif %}"
+           data-empresa-id=""
+           aria-label="Departamentos sin empresa asignada">
+    <div class="emp-orphan-hd">
+      <div class="emp-orphan-title">
+        <i class="fa-solid fa-inbox" style="color:#d97706;"></i>
+        <span>Departamentos sin empresa asignada</span>
+        <span class="badge badge--warning js-emp-count" data-count-for="">{{ departamentos_huerfanos|length }}</span>
+      </div>
+      <span class="emp-orphan-hint js-orphan-hint">
+        {% if departamentos_huerfanos %}
+          Arrastra cada tarjeta o pulsa «Mover» para ubicarla en su empresa.
+        {% else %}
+          Todos los departamentos tienen empresa asignada · Suelta una tarjeta aquí si deseas desasignarla.
+        {% endif %}
+      </span>
+    </div>
+    <div class="emp-drop-zone emp-drop-zone--horizontal {% if not departamentos_huerfanos %}is-empty-zone{% endif %}" data-empresa-id="">
+      {% for depto in departamentos_huerfanos %}
+        <div class="emp-dept-card"
+             draggable="true"
+             data-depto-id="{{ depto.id }}"
+             data-empresa-id=""
+             data-depto-codigo="{{ depto.codigo }}"
+             data-depto-nombre="{{ depto.nombre }}"
+             data-search="{{ depto.codigo|lower }} {{ depto.nombre|lower }}">
+          <div class="emp-dept-left">
+            <span class="emp-grip" aria-hidden="true"><i class="fa-solid fa-grip-vertical"></i></span>
+            <div class="emp-dept-info">
+              <div class="emp-dept-name">
+                <span class="badge badge--secondary">{{ depto.codigo }}</span>
+                {{ depto.nombre }}
+              </div>
+              <div class="emp-dept-meta">
+                {% if depto.jefe %}Jefe: {{ depto.jefe.get_full_name|default:depto.jefe.username }}{% else %}Sin jefe asignado{% endif %}
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn btn--ghost btn--sm js-open-move" title="Mover a otra empresa">
+            <i class="fa-solid fa-arrows-up-down-left-right"></i> Mover
+          </button>
+        </div>
+      {% endfor %}
+      <p class="emp-empty-msg">Suelta aquí para dejar sin empresa asignada.</p>
+    </div>
+  </section>
+
+  <div class="emp-board-grid">
+    {% for col in columnas %}
+    <section class="emp-col js-drop-wrapper" data-empresa-id="{{ col.empresa.id }}" style="border-top:4px solid {{ col.empresa.color }};">
+      <header class="emp-col__hd">
+        <div class="emp-col__hd-top">
+          <h2 class="emp-col__title">
+            <span class="badge" style="background:{{ col.empresa.color }}; color:#fff;">{{ col.empresa.codigo }}</span>
+            <span>{{ col.empresa.nombre }}</span>
+            {% if col.empresa.es_corporativo %}
+            <span class="badge badge--secondary" style="font-size:.68rem;">Corporativo</span>
+            {% endif %}
+          </h2>
+          <span class="badge badge--secondary js-emp-count" data-count-for="{{ col.empresa.id }}">{{ col.departamentos|length }}</span>
+        </div>
+        <div class="emp-col__actions">
+          <div style="display:flex; gap:.35rem; flex-wrap:wrap;">
+            <a href="{% url 'documentos:empresa_editar' empresa_id=col.empresa.id %}" class="btn btn--ghost btn--sm">
+              <i class="fa-solid fa-pen"></i> Editar
+            </a>
+            <form method="post" action="{% url 'documentos:empresa_cambiar_estado' empresa_id=col.empresa.id %}" style="display:inline;">
+              {% csrf_token %}
+              <button type="submit" class="btn btn--ghost btn--sm" title="Desactivar empresa">
+                <i class="fa-solid fa-power-off"></i>
+              </button>
+            </form>
+          </div>
+          <button type="button" class="btn btn--ghost btn--sm emp-toggle-col js-toggle-emp-col" aria-expanded="true">
+            <i class="fa-solid fa-chevron-up"></i> Plegar
+          </button>
+        </div>
+      </header>
+
+      <div class="emp-drop-zone {% if not col.departamentos %}is-empty-zone{% endif %}" data-empresa-id="{{ col.empresa.id }}">
+        {% for depto in col.departamentos %}
+        <div class="emp-dept-card"
+             draggable="true"
+             data-depto-id="{{ depto.id }}"
+             data-empresa-id="{{ col.empresa.id }}"
+             data-depto-codigo="{{ depto.codigo }}"
+             data-depto-nombre="{{ depto.nombre }}"
+             data-search="{{ depto.codigo|lower }} {{ depto.nombre|lower }}">
+          <div class="emp-dept-left">
+            <span class="emp-grip" aria-hidden="true"><i class="fa-solid fa-grip-vertical"></i></span>
+            <div class="emp-dept-info">
+              <div class="emp-dept-name">
+                <span class="badge badge--secondary">{{ depto.codigo }}</span>
+                {{ depto.nombre }}
+              </div>
+              <div class="emp-dept-meta">
+                {% if depto.jefe %}Jefe: {{ depto.jefe.get_full_name|default:depto.jefe.username }}{% else %}Sin jefe asignado{% endif %}
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn btn--ghost btn--sm js-open-move" title="Mover a otra empresa">
+            <i class="fa-solid fa-arrows-up-down-left-right"></i> Mover
+          </button>
+        </div>
+        {% endfor %}
+        <p class="emp-empty-msg">Sin departamentos asignados. Arrastra uno aquí.</p>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+  {% if empresas_inactivas %}
+  <details style="margin-top:1.5rem; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:.85rem 1rem;">
+    <summary style="cursor:pointer; font-weight:600; font-size:.9rem;">
+      Empresas inactivas ({{ empresas_inactivas|length }})
+    </summary>
+    <div style="margin-top:.75rem; display:flex; flex-direction:column; gap:.5rem;">
+      {% for emp in empresas_inactivas %}
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap; padding:.45rem 0; border-bottom:1px solid var(--color-border);">
+        <span><span class="badge badge--secondary">{{ emp.codigo }}</span> {{ emp.nombre }}</span>
+        <form method="post" action="{% url 'documentos:empresa_cambiar_estado' empresa_id=emp.id %}" style="display:inline;">
+          {% csrf_token %}
+          <button type="submit" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-rotate-left"></i> Reactivar
+          </button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</div>
+
+<div id="emp-move-modal" class="emp-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="emp-move-title">
+  <div class="emp-modal">
+    <div class="emp-modal__hd">
+      <h3 id="emp-move-title">Mover departamento</h3>
+      <button type="button" class="btn btn--ghost btn--sm" id="emp-move-close" aria-label="Cerrar">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+    <div class="emp-modal__bd" id="emp-move-options"></div>
+  </div>
+</div>
+
+{{ empresas_catalogo|json_script:"emp-board-empresas-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/empresas_board.js' %}"></script>
+{% endblock %}

@@ -1,6 +1,7 @@
 {% comment %}
 Componente compartido de subida de archivo. Requiere `field` (BoundField).
-Opcionales: `hint` (ayuda) y `prefijo_actual` (etiqueta del archivo actual).
+Opcionales: `hint` (formatos/tamaño), `descripcion` (texto explicativo breve)
+y `prefijo_actual` (etiqueta del archivo actual).
 {% endcomment %}
 <div class="file-upload-wrapper">
   {{ field }}
@@ -9,6 +10,9 @@ Opcionales: `hint` (ayuda) y `prefijo_actual` (etiqueta del archivo actual).
     <span id="filename-{{ field.id_for_label }}">
       {% if field.value %}{{ prefijo_actual|default:"Archivo actual:" }} {{ field.value }}{% else %}Seleccione un archivo{% endif %}
     </span>
-    <small class="file-upload-hint">{{ hint|default:"PDF, DOC, DOCX, XLS, XLSX — Máximo 10MB" }}</small>
+    <small class="file-upload-hint" id="hint-{{ field.id_for_label }}">{{ hint|default:"PDF, DOC, DOCX, XLS, XLSX — Máximo 10MB" }}</small>
   </label>
 </div>
+{% if descripcion %}
+<p class="form-hint" id="desc-{{ field.id_for_label }}">{{ descripcion }}</p>
+{% endif %}

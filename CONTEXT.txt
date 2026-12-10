@@ -1,7 +1,7 @@
 ===================================================================
 PROYECTO: POLIDOC (Gestión Documental - Policlínica Táchira)
 ===================================================================
-Última actualización: 2026-11-09
+Última actualización: 2026-12-03
 
 1. ALCANCE DEL SISTEMA
 -------------------------------------------------------------------
@@ -3922,3 +3922,185 @@ referencias `§5.1.x` de esta sección corresponden a ese PDF.
       middleware (redirige, APIs/OPTIONS/admin/superuser exentos), auditoría
       admin, guard de nombres en LDAP y `_cargo_usuario`.
     - Nunca se conecta a SQL Server ni a AD reales (todo mockeado).
+
+
+38. ORGANIGRAMA INTERACTIVO, MAPA DE PROCESOS, PREFIJO EMPRESA Y SGC-SIN-CÓDIGO (0070–0074)
+===================================================================
+
+  38.1 APROBACIÓN SIN CÓDIGO Y PREFIJO POR EMPRESA (0070–0071)
+    - Migración `0070_documentosincodigo_aprobacion`: agrega flujo de
+      aprobación/rechazo sobre `DocumentoSinCodigo` (`documento_sin_codigo_aprobar`,
+      `documento_sin_codigo_rechazar`).
+    - Migración `0071_prefijo_empresa_documento`: soporte de prefijo de empresa en
+      la codificación documental (`tests_prefijo_empresa.py`).
+
+  38.2 ORGANIGRAMA INTERACTIVO Y MAPA DE PROCESOS (0072–0074)
+    - Migración `0072_organigrama_interactivo`: módulo `/documentos/organigrama/`
+      (`views_organigrama.py`) con constructor interactivo, visor, endpoints JSON
+      y exportación (`services/organigrama.py`, `services/organigrama_export.py`,
+      `services/organigrama_router.py`, `services/organigrama_vsdx.py`). Carga oficial
+      idempotente vía `manage.py cargar_organigrama_oficial`
+      (`services/organigrama_oficial.py`). Tests: `tests_organigrama*.py`.
+    - Migraciones `0073_mapa_procesos_y_unico_por_empresa` y
+      `0074_accesoformato_tipo_documento`: módulo `/documentos/mapa-procesos/`
+      con constructor por empresa y accesos por tipo documental para ORG y MAP
+      (`services/mapa_procesos_oficial.py`, comando `manage.py cargar_mapa_procesos`,
+      `tests_mapa_procesos.py`).
+    - Utilidades adicionales: comando `manage.py probar_correo` y aislamiento de
+      credenciales Gmail API en `test_settings` (`tests_correo`).
+
+
+39. DPR, INDICADORES DE GESTIÓN Y CONTEXTO ESTRATÉGICO ANUAL (0075–0078, 0083)
+===================================================================
+
+  39.1 DPR E INDICADORES (0075–0076)
+    - Migraciones `0075_dpr_e_indicadores` y `0076_indicador_sin_codigo_sgc`:
+      flujo estructurado para Descripciones de Procesos (`services/dpr.py`,
+      `services/dprs_oficiales.py`, `services/dpr_pdf.py`, comando
+      `manage.py cargar_dprs_oficiales`, `views_dpr.py`) e Indicadores de Gestión
+      (`/documentos/indicadores/`, `views_indicadores.py`, soporte sin código
+      SGC, APIs de búsqueda/creación).
+    - Vista `/documentos/indicadores/`: acordeones de 2 niveles (`Empresa ->
+      Departamento`) y seguimiento global en modo solo lectura para `jefe_gg`.
+      Tests: `tests_dpr_indicadores.py`.
+
+  39.2 CONTEXTO ESTRATÉGICO ANUAL — FODA Y RIESGOS (0077–0078)
+    - Migraciones `0077_contexto_estrategico_anual` y `0078_contexto_soft_active`:
+      módulo `/documentos/contexto-anual/` (`views_contexto.py`,
+      `services/contexto_estrategico.py`, `services/contexto_export.py`) para
+      gestión anual de factores FODA, riesgos y planes de acción con workspace
+      reactivo (APIs `/api/contexto-anual/...`), mini-dashboard, cambios de estado,
+      exportación y seguimiento global para `jefe_gg`. Tests: `tests_contexto.py`.
+
+  39.3 ACCESO NOMINAL POR APARTADO (0083)
+    - Migración `0083_acceso_apartado`: modelo `AccesoApartado` (`apartado`,
+      `usuario`, `departamento` nullable para alcance global vs departamental,
+      `nivel` = `ver|editar`, `activo`, `creado_por`).
+    - Servicio `services/acceso_apartado.py`, UI de gestión en
+      `/documentos/contexto-anual/accesos/` (`contexto_accesos`,
+      `contexto_acceso_revocar`) y visibilidad en `_sidebar_nav.html` independiente
+      del bloque de jefaturas (`context_processors.py`).
+
+
+40. HUB UNIFICADO DE FORMULARIOS/REGISTROS Y DIGITALIZACIÓN LOTES 1–6 (0079–0080)
+===================================================================
+
+  40.1 HUB UNIFICADO POR ÁREAS Y PROCEDIMIENTOS (0079)
+    - Migración `0079_formato_hub_operativo`: extiende `Formato` con
+      `departamentos_compartidos`, `frecuencia`, `requiere_aprobacion` (permite
+      cierre directo en formatos operativos sin firma) y metadatos para el Hub
+      unificado en `/documentos/registros/` (`views_hub_formatos.py`, 3 niveles:
+      apartado por área → procedimiento → formato/registros, `?apartado=depto:<id>`).
+    - Filtros en `/documentos/registros/`: búsqueda por texto (`q`), filtro por
+      `modo`, `frecuencia` y `con_registros`, filtrado JS en vivo y grupos
+      colapsables `<details>` por procedimiento protegiendo títulos confidenciales.
+      Tests: `tests_hub_formatos.py`, `tests_fase0.py`.
+    - Carga oficial de procedimientos y formatos:
+      `manage.py cargar_procedimientos_oficiales` (`services/procedimientos_oficiales.py`,
+      `tests_procedimientos_oficiales.py`) y `manage.py cargar_formatos_oficiales`
+      (`services/formatos_oficiales.py`, `tests_formatos_oficiales.py`), más
+      comandos de cuentas locales `sync_jefes_departamento` y `crear_usuarios_prueba`.
+
+  40.2 DIGITALIZACIÓN INTERACTIVA DE 26 FORMULARIOS OFICIALES (0080, LOTES 1–6)
+    - Migración `0080_campoformato_tipos_numericos`: agrega los tipos numéricos y
+      extendidos del motor dinámico (`entero`, `numero`, `si_no`, `marca_opciones`,
+      `combo`, `fecha`, `hora`).
+    - `services/formatos_digitales.py` (`DEFINICIONES_DIGITALES`,
+      `aplicar_estructura_digital`) + comando idempotente
+      `manage.py digitalizar_formatos_oficiales` (Lotes 1 a 6, 26 formularios
+      oficiales en modo `hibrido` o `digital`).
+    - Motor de tablas/exportación (`services/exportacion.py`): soporte para
+      `filas_fijas`, `bloques_columnas`, `matriz_puntos`, limpieza previa de
+      plantillas, preservación de fórmulas y verificación round-trip XLSX + PDF
+      (LibreOffice) en `tests_formatos_digitales.py`, `tests_for_010.py` y
+      `tests_for_017.py`.
+
+
+41. EMPRESAS Y TABLERO DE DEPARTAMENTOS (0081–0082)
+===================================================================
+
+  41.1 MODELO Y POBLACIÓN INICIAL
+    - Migraciones `0081_empresa_y_departamento_empresa` y
+      `0082_poblar_empresas_y_asignar_departamentos`: modelo `Empresa`
+      (`codigo`, `nombre`, `color`, `es_corporativo`, `orden`, `activo`) y FK
+      `Departamento.empresa` poblada desde la estructura organizativa vigente.
+
+  41.2 GESTIÓN Y TABLERO HÍBRIDO DRAG & DROP
+    - `services/empresas.py`, `views_empresas.py`,
+      `polidoc/static/js/empresas_board.js` y templates bajo
+      `documentos/configuracion/`: CRUD en `/documentos/configuracion/empresas/`,
+      tablero híbrido escritorio/móvil para reasignar departamentos entre
+      empresas vía `api_empresa_mover_departamento` (omite operaciones sin cambio),
+      más auditoría ISO de creación/edición de departamentos. Tests: `tests_empresas.py`.
+
+
+42. MOTOR OOP DE VALIDACIÓN DINÁMICA, COMBOBOX NUMÉRICO Y MATRIZ DUAL (FASE A)
+===================================================================
+
+  42.1 BACKEND ORIENTADO A OBJETOS (`services/validadores_campos.py`)
+    - Jerarquía `ValidadorCampo` (`ValidadorTexto`, `ValidadorNumerico`,
+      `ValidadorFecha`, `ValidadorHora`, `ValidadorSiNo`, `ValidadorOpciones`,
+      `ValidadorCheckboxGrupo`, `ValidadorTabla`), despacho centralizado mediante
+      `RegistroValidadores` (`REGISTRO_VALIDADORES`) y `ReglaMatrizPuntos`.
+    - `ValidadorNumerico`: valida sintaxis numérica estricta (rechaza texto libre,
+      `NaN`, `Infinity`), enteros/decimales, signo negativo, límites `min_valor`/
+      `max_valor` y etiquetas legadas de banda (`(-20°C)`, `4°`) mediante
+      `extraer_numero_banda` / `rango_numerico_de_bandas`.
+    - `sugerencias_recientes_formato(formato, usuario)`: extrae respuestas
+      recientes deduplicadas por columna respetando `registros_visibles(usuario)`
+      vía subconsulta `pk__in` (compatible con PostgreSQL sin `DISTINCT` sobre `jsonb`).
+    - `apps/documentos/forms.py` (`validar_respuestas`,
+      `validar_respuestas_guardadas` y helpers) delega al motor OOP manteniendo
+      compatibilidad total con las firmas existentes.
+
+  42.2 FRONTEND OOP Y COMBOBOX NUMÉRICO (`polidoc/static/js/formato_dinamico.js`)
+    - JS extraído desde `_formato_dinamico.html` hacia clases reutilizables:
+      `ValidadorCelda`, `MenuPortalCombo` (portal en `document.body` con
+      `position: fixed` para evitar clipping en tablas con scroll horizontal),
+      `ControlCelda`, `ControlNumerico`, `ControlComboNumerico`, `RegistroControles`,
+      `TablaDinamica` y `ValidadorFormularioDinamico` (omite `<fieldset:disabled>`
+      cuando en modo híbrido se elige archivo adjunto).
+    - `_formato_dinamico.html` serializa cada tabla en `<script type="application/json"
+      class="formato-tabla-config">`; `views.py` (`registro_crear`,
+      `registro_editar`) y `registro_form.html` pasan `sugerencias_recientes`.
+
+  42.3 MODO DUAL DE EXPORTACIÓN EXCEL Y FASE B EN CONSTRUCTOR
+    - `_campo_matriz_puntos` (`FS-FOR-011`, `FS-FOR-012`, `FS-FOR-013`) configura
+      la columna `banda` como `numero` con `sugerencias_recientes=True`, rangos
+      derivados de bandas y `opciones` de referencia.
+    - `_escribir_matriz_puntos` (`services/exportacion.py`) mapea cualquier
+      lectura manual a la banda más cercana y soporta ambos modos seleccionados por
+      el usuario (`campo_<clave>__modo_excel`): `'punto'` (`•` por defecto) o
+      `'valor'` (escribe el número exacto en la celda de la banda más cercana).
+    - Fase B (Constructor de Formatos): `normalizar_y_validar_config_campo`
+      (`services/validadores_campos.py`) + `CampoFormatoForm.clean()` validan y
+      normalizan `min_valor`, `max_valor`, `permitir_negativos` y
+      `sugerencias_recientes` (sincronizando `bloques_columnas` y preservando
+      `matriz_puntos`). `campo_form.html` expone controles para escalares
+      `entero`/`numero` y columnas de tabla; `formato_constructor.html` y
+      `formato_preview.html` muestran los rangos y banderas activos.
+
+
+43. CATÁLOGO DEPARTAMENTAL, ESTILOS GLOBALES Y AYUDAS HÍBRIDAS EN FORMULARIOS
+===================================================================
+
+  43.1 CATÁLOGO DEPARTAMENTAL COLAPSABLE (`/documentos/departamento/`)
+    - Reestructurado en acordeones `<details>` de 2 niveles (`Departamento -> Tipo
+      de Documento`, `_tipos_accordion_departamento.html`), con búsqueda `q`,
+      filtros `tipo`/`empresa`/`departamento`, Expandir/Colapsar todo, enlaces KPI
+      de vigencia y acceso a solicitudes pendientes.
+
+  43.2 ESTILOS Y COMPONENTE DE CARGA DE ARCHIVOS
+    - CSS globales: `.form-card*` en `cards.css`, estabilidad de scroll en
+      `sidebar.css` e inputs nativos especiales en `inputs.css` (`file` con
+      variante `.form-file-sm`, `color`, `date/time/datetime-local/month/search`
+      adaptados a tema oscuro, `range`, `select[multiple]`, `:disabled`/`[readonly]`).
+    - `_file_upload_field.html`: soporta parámetro `descripcion` (`.form-hint`) e
+      id estable `#hint-{{ field.id_for_label }}`.
+    - Patrón híbrido de explicaciones (texto breve visible `.form-hint` + tooltip
+      `(i)` `.form-label-help[data-tooltip]`) aplicado en las 8 vistas de subida
+      de archivo (`registro_form.html` con estado dinámico `web` vs `archivo` y
+      `accept` contextual, `formulario.html`, `formulario_planilla.html`,
+      `documentos_sin_codigo_form.html`, `crear_plantilla.html`, `formato_form.html`,
+      `historial_distribucion.html` y `registro_detalle.html`), sus campos
+      complementarios y el atributo `ayuda` automático en `_campo_matriz_puntos`.

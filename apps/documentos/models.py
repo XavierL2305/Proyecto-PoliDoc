@@ -84,6 +84,30 @@ def generar_ruta_registro(instance, filename):
 # MODELOS DE SOPORTE (se mantienen)
 # =========================================================================
 
+class Empresa(models.Model):
+    """Empresa o bloque corporativo del grupo según estructura SGC-ORG-001."""
+
+    codigo = models.CharField(max_length=10, unique=True, verbose_name='Código')
+    nombre = models.CharField(max_length=150, verbose_name='Nombre')
+    color = models.CharField(
+        max_length=7, default='#0284C7', verbose_name='Color identificador',
+    )
+    es_corporativo = models.BooleanField(
+        default=False, verbose_name='Grupo corporativo / transversal',
+    )
+    orden = models.PositiveSmallIntegerField(default=10, verbose_name='Orden')
+    activo = models.BooleanField(default=True)
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Empresa'
+        verbose_name_plural = 'Empresas'
+        ordering = ['orden', 'nombre']
+
+    def __str__(self):
+        return f'{self.codigo} - {self.nombre}'
+
+
 class Departamento(models.Model):
     CODIGOS_DEPTO = [
         ('SSS', 'Servicio de Seguridad y Salud Laboral'),
@@ -128,6 +152,11 @@ class Departamento(models.Model):
 
     nombre = models.CharField(max_length=150)
     codigo = models.CharField(max_length=4, unique=True)
+    empresa = models.ForeignKey(
+        Empresa, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='departamentos',
+        verbose_name='Empresa',
+    )
     jefe = models.OneToOneField(
         User, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='jefe_departamento',
@@ -3877,6 +3906,85 @@ class AccesoFormato(models.Model):
             else (self.tipo_documento.codigo if self.tipo_documento_id else '—')
         )
         return f'{self.usuario.username} → {destino} ({self.get_nivel_display()})'
+
+
+class AccesoApartado(models.Model):
+    """Concesión nominal de acceso a un apartado funcional (ej. Contexto Anual).
+
+    Extensible por ``apartado`` para otorgar lectura o edición a usuarios
+    específicos con alcance global (``departamento=None``) o acotado a un
+    ``Departamento`` concreto, de forma aditiva a los permisos por cargo.
+    """
+
+    APARTADO_CONTEXTO_ANUAL = 'contexto_anual'
+    APARTADO_CHOICES = [
+        (APARTADO_CONTEXTO_ANUAL, 'Contexto Anual (FODA y Riesgos)'),
+    ]
+    NIVEL_CHOICES = [
+        ('ver', 'Solo ver'),
+        ('editar', 'Editar'),
+    ]
+
+    apartado = models.CharField(
+        max_length=40,
+        choices=APARTADO_CHOICES,
+        db_index=True,
+        verbose_name='Apartado',
+    )
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='accesos_apartado',
+        verbose_name='Usuario',
+    )
+    departamento = models.ForeignKey(
+        Departamento,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='accesos_apartado',
+        verbose_name='Departamento',
+    )
+    nivel = models.CharField(
+        max_length=10,
+        choices=NIVEL_CHOICES,
+        default='ver',
+        verbose_name='Nivel de acceso',
+    )
+    activo = models.BooleanField(default=True, verbose_name='Activo')
+    creado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='accesos_apartado_creados',
+        verbose_name='Otorgado por',
+    )
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Acceso a Apartado'
+        verbose_name_plural = 'Accesos a Apartados'
+        ordering = ['usuario__first_name', 'usuario__last_name', 'usuario__username', 'departamento__nombre']
+        indexes = [
+            models.Index(fields=['apartado', 'usuario', 'activo'], name='acc_apart_usr_act_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['apartado', 'usuario'],
+                condition=models.Q(departamento__isnull=True),
+                name='acceso_apartado_global_unico',
+            ),
+            models.UniqueConstraint(
+                fields=['apartado', 'usuario', 'departamento'],
+                condition=models.Q(departamento__isnull=False),
+                name='acceso_apartado_depto_unico',
+            ),
+        ]
+
+    def __str__(self):
+        alcance = self.departamento.codigo if self.departamento_id and self.departamento else 'Todos'
+        return f'{self.usuario.username} → {self.apartado} [{alcance}] ({self.get_nivel_display()})'
 
 
 class Indicador(models.Model):

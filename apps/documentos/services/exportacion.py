@@ -15,6 +15,11 @@ import zipfile
 
 from lxml import etree
 
+from .validadores_campos import (
+    extraer_numero_banda,
+    resolver_modo_excel_matriz,
+)
+
 logger = logging.getLogger(__name__)
 
 NS = {
@@ -673,8 +678,8 @@ def _aplicar_bloque_tabla(root, config, filas, *, estilos, anchos, fecha_dma, es
         estado['recalcular'] = True
 
 
-def _escribir_matriz_puntos(root, matriz_cfg, filas):
-    """Limpia la cuadrícula ``día × banda`` y marca con ``•`` los pares válidos."""
+def _escribir_matriz_puntos(root, matriz_cfg, filas, modo_marca=None):
+    """Limpia la cuadrícula ``día × banda`` y marca la banda o escribe el valor exacto."""
     col_ini_idx = _col_to_idx(str(matriz_cfg.get('col_inicio') or 'B').strip())
     try:
         dias_max = max(1, int(matriz_cfg.get('dias_max', 31)))
@@ -684,6 +689,9 @@ def _escribir_matriz_puntos(root, matriz_cfg, filas):
     clave_dia = matriz_cfg.get('clave_dia', 'dia')
     clave_banda = matriz_cfg.get('clave_banda', 'banda')
     marca = str(matriz_cfg.get('marca') or '•')
+    modo = resolver_modo_excel_matriz(
+        modo_marca if modo_marca is not None else matriz_cfg.get('modo_marca'),
+    )
 
     filas_unicas = []
     for v in mapa_filas.values():
@@ -701,11 +709,16 @@ def _escribir_matriz_puntos(root, matriz_cfg, filas):
             )
 
     mapa_int = {}
+    bandas_numericas = []
     for k, v in mapa_filas.items():
         try:
-            mapa_int[str(k).strip().lower()] = int(v)
+            r_int = int(v)
         except (TypeError, ValueError):
             continue
+        mapa_int[str(k).strip().lower()] = r_int
+        num_banda = extraer_numero_banda(k)
+        if num_banda is not None and r_int > 0:
+            bandas_numericas.append((num_banda, r_int))
 
     for fila_data in (filas or []):
         if not isinstance(fila_data, dict):
@@ -715,12 +728,29 @@ def _escribir_matriz_puntos(root, matriz_cfg, filas):
             continue
         raw_banda = fila_data.get(clave_banda)
         banda = '' if raw_banda is None else str(raw_banda).strip()
+        if not banda:
+            continue
         row_num = mapa_int.get(banda.lower())
+        val_num = extraer_numero_banda(raw_banda if not isinstance(raw_banda, str) else banda)
+        if not row_num and val_num is not None and bandas_numericas:
+            _, row_num = min(
+                bandas_numericas,
+                key=lambda par: (abs(val_num - par[0]), par[1]),
+            )
         if not row_num:
             continue
         ref = f'{_col_letter(col_ini_idx + dia_num - 1)}{row_num}'
         style = _get_existing_style(root, ref)
-        cell = _build_inline_cell(ref, marca, style)
+        if modo == 'valor':
+            numero = _numero(raw_banda)
+            if numero is None and val_num is not None:
+                numero = _numero(str(val_num))
+            if numero is not None:
+                cell = _build_number_cell(ref, numero, style)
+            else:
+                cell = _build_inline_cell(ref, banda, style)
+        else:
+            cell = _build_inline_cell(ref, marca, style)
         _replace_or_add_cell(root, cell, ref)
 
 
@@ -922,7 +952,10 @@ def _patch_sheet1(sheet_data, formato, respuestas, shared_strings,
             anchos = _anchos_columnas(root)
 
             if config.get('matriz_puntos'):
-                _escribir_matriz_puntos(root, config['matriz_puntos'], filas)
+                modo_excel = respuestas.get(f'{campo.clave}__modo_excel')
+                _escribir_matriz_puntos(
+                    root, config['matriz_puntos'], filas, modo_marca=modo_excel,
+                )
             elif config.get('bloques_columnas'):
                 offset = 0
                 for bloque in config['bloques_columnas']:

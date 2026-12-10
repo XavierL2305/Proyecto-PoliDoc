@@ -1,0 +1,88 @@
+<section class="form-card profile-section-card" id="cedula-rrhh">
+  <div class="form-card-header profile-card-header-row">
+    <div>
+      <h3><i class="fa-solid fa-id-card" aria-hidden="true"></i> Cédula de identidad</h3>
+      <p class="profile-section-subtitle">Se valida contra gestión humana para traer tu cargo y nombres reales.</p>
+    </div>
+    {% if perfil.cedula_verificada_rrhh %}
+    <span class="profile-status-pill profile-status-pill--success">
+      <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Verificada
+    </span>
+    {% elif perfil.cedula_identidad %}
+    <span class="profile-status-pill profile-status-pill--warning">
+      <i class="fa-solid fa-clock" aria-hidden="true"></i> Pendiente de validar
+    </span>
+    {% else %}
+    <span class="profile-status-pill profile-status-pill--muted">
+      <i class="fa-solid fa-circle-minus" aria-hidden="true"></i> Sin registrar
+    </span>
+    {% endif %}
+  </div>
+
+  {% if cedula_pendiente %}
+  <div class="form-card-body">
+    {% if cedula_pendiente.alerta %}
+    <div class="profile-inline-warning">
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+      <span>Los nombres en gestión humana no coinciden con tu cuenta. Verifica antes de confirmar.</span>
+    </div>
+    {% endif %}
+    <div class="profile-meta-grid">
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Cédula</span>
+        <span class="profile-meta-value">{{ cedula_pendiente.cedula }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Nombre</span>
+        <span class="profile-meta-value">{{ cedula_pendiente.nombre }} {{ cedula_pendiente.apellido }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Cargo</span>
+        <span class="profile-meta-value">{{ cedula_pendiente.cargo|default:"—" }}</span>
+      </div>
+      <div class="profile-meta-item">
+        <span class="profile-meta-label">Departamento</span>
+        <span class="profile-meta-value">{{ cedula_pendiente.departamento|default:"—" }}</span>
+      </div>
+    </div>
+  </div>
+  <div class="form-card-footer">
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="cancelar_cedula">
+      <button type="submit" class="btn btn--ghost">Corregir</button>
+    </form>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="confirmar_cedula">
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-check" aria-hidden="true"></i> Confirmar y guardar
+      </button>
+    </form>
+  </div>
+  {% else %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="accion" value="buscar_cedula">
+    <div class="form-card-body">
+      <div class="profile-form-group">
+        <label class="form-label" for="{{ cedula_form.cedula_identidad.id_for_label }}">Cédula de identidad</label>
+        {{ cedula_form.cedula_identidad }}
+        {% if cedula_form.cedula_identidad.help_text %}
+        <p class="profile-foto-hint">{{ cedula_form.cedula_identidad.help_text }}</p>
+        {% endif %}
+        {% if cedula_form.cedula_identidad.errors %}
+        <p class="profile-field-error">{{ cedula_form.cedula_identidad.errors.0 }}</p>
+        {% endif %}
+      </div>
+    </div>
+    {% if not cedula_bloqueada %}
+    <div class="form-card-footer">
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Validar cédula
+      </button>
+    </div>
+    {% endif %}
+  </form>
+  {% endif %}
+</section>

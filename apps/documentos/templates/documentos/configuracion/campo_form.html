@@ -8,7 +8,7 @@
   .page-content { display: flex; justify-content: center; align-items: flex-start; }
   .form-card {
     background: var(--color-surface); border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg); max-width: 700px; width: 100%;
+    border-radius: var(--radius-lg); max-width: 960px; width: 100%;
   }
   .form-card-header { padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--color-border); }
   .form-card-header h3 { font-size: 1rem; font-weight: 600; color: var(--color-text); margin: 0; }
@@ -22,11 +22,20 @@
   .form-group-full { grid-column: 1 / -1; }
   .form-label { display: block; font-size: 0.875rem; font-weight: 500; color: var(--color-text); margin-bottom: 0.5rem; }
   .help-text { font-size: 0.75rem; color: var(--color-muted); margin-top: 0.25rem; }
+  .repeater-scroll { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .repeater-table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
-  .repeater-table th { font-size: 0.75rem; font-weight: 500; color: var(--color-text); text-align: left; padding: 0.25rem 0.5rem; }
-  .repeater-table td { padding: 0.25rem 0.5rem; }
+  .repeater-table th { font-size: 0.75rem; font-weight: 500; color: var(--color-text); text-align: left; padding: 0.25rem 0.5rem; white-space: nowrap; }
+  .repeater-table td { padding: 0.25rem 0.5rem; vertical-align: middle; }
   .repeater-table input.form-input { font-size: 0.8125rem; padding: 0.375rem 0.5rem; }
   .repeater-table select.form-input { font-size: 0.8125rem; padding: 0.375rem 0.5rem; }
+  .col-num-rules { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; min-width: 210px; }
+  .col-num-input { width: 68px !important; min-width: 64px; }
+  .col-num-check { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; color: var(--color-text); white-space: nowrap; cursor: pointer; }
+  .col-num-check input { accent-color: var(--color-primary); margin: 0; cursor: pointer; }
+  .numerico-box {
+    padding: 0.9rem 1rem; border: 1px solid var(--color-border);
+    border-radius: var(--radius); background: var(--color-bg-alt);
+  }
   .btn-icon { background: none; border: none; cursor: pointer; color: var(--color-muted); padding: 0.25rem 0.5rem; border-radius: var(--radius-sm); font-size: 0.875rem; }
   .btn-icon:hover { color: var(--color-danger); background: var(--color-bg-alt); }
   .btn-add { font-size: 0.8125rem; padding: 0.25rem 0.75rem; }
@@ -44,6 +53,13 @@
   <form method="post" id="campo-form">
     {% csrf_token %}
     <div class="form-card-body">
+      {% if form.non_field_errors or form.config_tabla.errors or form.opciones.errors %}
+      <div class="alert alert--error" role="alert" style="margin-bottom:1rem;">
+        {% for err in form.non_field_errors %}<div>{{ err }}</div>{% endfor %}
+        {% for err in form.config_tabla.errors %}<div>{{ err }}</div>{% endfor %}
+        {% for err in form.opciones.errors %}<div>{{ err }}</div>{% endfor %}
+      </div>
+      {% endif %}
       <div class="form-row">
         <div class="form-group">
           <label class="form-label">Clave interna *</label>
@@ -105,6 +121,34 @@
         </div>
       </div>
 
+      <!-- Reglas numéricas: entero / numero -->
+      <div id="numerico-section" style="display:none;" class="form-group form-group-full numerico-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.65rem;flex-wrap:wrap;">
+          <label class="form-label" style="margin:0;">Reglas numéricas (opcional)</label>
+          <span class="help-text" style="margin:0;">Valida el rango permitido tanto en el navegador como al guardar en el servidor.</span>
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="margin-bottom:0.5rem;">
+            <label class="form-label" for="num-min-valor">
+              Valor mínimo<span class="form-label-help" data-tooltip="Límite inferior permitido (ej. 5 o -30). Déjalo vacío para no fijar mínimo." data-tooltip-position="right" tabindex="0" aria-label="Límite inferior permitido. Déjalo vacío para no fijar mínimo."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+            </label>
+            <input type="number" step="any" class="form-input" id="num-min-valor" placeholder="Sin límite">
+          </div>
+          <div class="form-group" style="margin-bottom:0.5rem;">
+            <label class="form-label" for="num-max-valor">
+              Valor máximo<span class="form-label-help" data-tooltip="Límite superior permitido (ej. 40). Déjalo vacío para no fijar máximo." data-tooltip-position="right" tabindex="0" aria-label="Límite superior permitido. Déjalo vacío para no fijar máximo."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+            </label>
+            <input type="number" step="any" class="form-input" id="num-max-valor" placeholder="Sin límite">
+          </div>
+        </div>
+        <label class="col-num-check" style="margin-top:0.25rem;font-size:0.8125rem;">
+          <input type="checkbox" class="form-checkbox" id="num-permitir-negativos">
+          <span>Permitir números negativos</span>
+        </label>
+        <span class="help-text" style="display:block;">Si el valor mínimo es menor que 0, los negativos se habilitan automáticamente.</span>
+        <div id="numerico-error" class="form-error" role="alert" style="display:none;margin-top:0.5rem;"></div>
+      </div>
+
       <!-- Editor de opciones: select / checkbox_grupo -->
       <div id="opciones-section" style="display:none;" class="form-group form-group-full">
         <label class="form-label">Opciones</label>
@@ -146,13 +190,15 @@
           <input type="number" class="form-input" id="tabla-max-filas" value="6" min="1">
           <span class="help-text">Filas disponibles en la plantilla. Se ajusta solo al cambiar fila inicio/fin.</span>
         </div>
+        <div class="repeater-scroll">
         <table class="repeater-table" id="tabla-columns-table">
           <thead>
             <tr>
               <th>Etiqueta *</th>
               <th>Clave *</th>
               <th>Tipo</th>
-              <th class="th-col-opciones" style="display:none;">Opciones</th>
+              <th class="th-col-reglas" style="display:none;">Validación numérica</th>
+              <th class="th-col-opciones" style="display:none;">Opciones / Sugerencias</th>
               <th class="th-col-celda">Celda (columna)</th>
               <th class="th-col-sino">Celda SI</th>
               <th class="th-col-sino">Celda NO</th>
@@ -161,8 +207,10 @@
           </thead>
           <tbody id="tabla-columns-body"></tbody>
         </table>
+        </div>
+        <div id="tabla-reglas-error" class="form-error" role="alert" style="display:none;margin-bottom:0.5rem;"></div>
         <button type="button" class="btn btn--ghost btn--sm btn-add" onclick="addColumnaRow()">+ Agregar columna</button>
-        <p class="help-text" style="margin-top:0.5rem;">"Marca si/no" escribe una X en la celda SI o NO según el valor (casilla de doble columna, p. ej. retiro de versión: G/H).</p>
+        <p class="help-text" style="margin-top:0.5rem;">"Marca si/no" escribe una X en la celda SI o NO según el valor (casilla de doble columna, p. ej. retiro de versión: G/H). En columnas numéricas, activar <strong>Recientes</strong> habilita el combobox de historial con escritura manual validada.</p>
       </div>
 
       <div id="avanzado-wrap" class="form-group form-group-full" style="display:none;">
@@ -190,6 +238,12 @@
 <script>
 (function() {
   var tipoSelect = document.getElementById('id_tipo');
+  var numericoSection = document.getElementById('numerico-section');
+  var numMinInput = document.getElementById('num-min-valor');
+  var numMaxInput = document.getElementById('num-max-valor');
+  var numNegInput = document.getElementById('num-permitir-negativos');
+  var numErrorEl = document.getElementById('numerico-error');
+  var tablaReglasErrorEl = document.getElementById('tabla-reglas-error');
   var opcionesSection = document.getElementById('opciones-section');
   var tablaSection = document.getElementById('tabla-section');
   var opcionesHidden = document.getElementById('opciones-hidden');
@@ -206,19 +260,34 @@
 
   function showHideSections() {
     var val = tipoSelect ? tipoSelect.value : '';
+    var esNumerico = val === 'entero' || val === 'numero';
     var esOpciones = val === 'select' || val === 'checkbox_grupo';
     var esTabla = val === 'tabla';
+    if (numericoSection) numericoSection.style.display = esNumerico ? 'block' : 'none';
     if (opcionesSection) opcionesSection.style.display = esOpciones ? 'block' : 'none';
     if (tablaSection) tablaSection.style.display = esTabla ? 'block' : 'none';
     if (avanzadoWrap) avanzadoWrap.style.display = (esOpciones || esTabla) ? 'block' : 'none';
+    if (numMinInput && numMaxInput) {
+      var stepVal = val === 'entero' ? '1' : 'any';
+      numMinInput.step = stepVal;
+      numMaxInput.step = stepVal;
+    }
   }
 
   if (tipoSelect) {
     tipoSelect.addEventListener('change', showHideSections);
     showHideSections();
   }
+  if (numMinInput && numNegInput) {
+    numMinInput.addEventListener('input', function() {
+      var v = parseFloat(numMinInput.value);
+      if (Number.isFinite(v) && v < 0) {
+        numNegInput.checked = true;
+      }
+    });
+  }
 
-  // --- Visibilidad: mapeo Excel avanzado y columnas si/no ---------------
+  // --- Visibilidad: mapeo Excel avanzado y columnas si/no/numéricas ---
   function sincronizar() {
     var chk = document.getElementById('toggle-avanzado');
     var av = !!(chk && chk.checked);
@@ -228,29 +297,57 @@
       advCols[i].style.display = av ? '' : 'none';
     }
 
-    var hayNormal = false, haySiNo = false, hayOpciones = false;
+    var hayNormal = false, haySiNo = false, hayOpciones = false, hayNumerico = false;
     var filas = document.querySelectorAll('#tabla-columns-body tr');
     for (var j = 0; j < filas.length; j++) {
       var sel = filas[j].querySelector('.col-tipo');
-      var esSiNo = !!sel && sel.value === 'si_no';
-      var esMarcaOpc = !!sel && sel.value === 'marca_opciones';
+      var valTipo = sel ? sel.value : '';
+      var esSiNo = valTipo === 'si_no';
+      var esMarcaOpc = valTipo === 'marca_opciones';
+      var esNumerico = valTipo === 'entero' || valTipo === 'numero';
       var sinCeldaUnica = esSiNo || esMarcaOpc;
-      var esOpciones = !!sel && (sel.value === 'combo' || sel.value === 'select' || esMarcaOpc);
+      var sugChk = filas[j].querySelector('.col-sug');
+      var opInp = filas[j].querySelector('.col-opciones');
+      var tieneSugerencias = Boolean(
+        esNumerico && ((sugChk && sugChk.checked) || (opInp && opInp.value.trim() !== ''))
+      );
+      var esOpcionesFijas = valTipo === 'combo' || valTipo === 'select' || esMarcaOpc;
+      var mostrarOpc = (av && esOpcionesFijas) || tieneSugerencias;
       hayNormal = hayNormal || !sinCeldaUnica;
       haySiNo = haySiNo || esSiNo;
-      hayOpciones = hayOpciones || esOpciones;
+      hayNumerico = hayNumerico || esNumerico;
+      hayOpciones = hayOpciones || mostrarOpc;
+
+      var reglasCell = filas[j].querySelector('.col-reglas-cell');
+      if (reglasCell) {
+        reglasCell.style.display = esNumerico ? '' : 'none';
+        var minInp = filas[j].querySelector('.col-min');
+        var maxInp = filas[j].querySelector('.col-max');
+        var stepCol = valTipo === 'entero' ? '1' : 'any';
+        if (minInp) minInp.step = stepCol;
+        if (maxInp) maxInp.step = stepCol;
+      }
       var celdaCell = filas[j].querySelector('.col-celda-cell');
       if (celdaCell) celdaCell.style.display = (av && !sinCeldaUnica) ? '' : 'none';
       var opCell = filas[j].querySelector('.col-opciones-cell');
-      if (opCell) opCell.style.display = (av && esOpciones) ? '' : 'none';
+      if (opCell) opCell.style.display = mostrarOpc ? '' : 'none';
+      if (opInp && opInp.dataset.structured !== '1') {
+        opInp.placeholder = esNumerico
+          ? 'Bandas / sugerencias (coma)'
+          : 'Opciones separadas por coma';
+      }
       var siNos = filas[j].querySelectorAll('.col-sino');
       for (var k = 0; k < siNos.length; k++) {
         siNos[k].style.display = (av && esSiNo) ? '' : 'none';
       }
     }
+    var thReglas = document.querySelectorAll('.th-col-reglas');
+    for (var r = 0; r < thReglas.length; r++) {
+      thReglas[r].style.display = hayNumerico ? '' : 'none';
+    }
     var thOpciones = document.querySelectorAll('.th-col-opciones');
     for (var o = 0; o < thOpciones.length; o++) {
-      thOpciones[o].style.display = (av && hayOpciones) ? '' : 'none';
+      thOpciones[o].style.display = hayOpciones ? '' : 'none';
     }
     var thCelda = document.querySelectorAll('.th-col-celda');
     for (var m = 0; m < thCelda.length; m++) {
@@ -318,6 +415,10 @@
   }
 
   // --- Columnas de tabla ---
+  function valorNumCadena(v) {
+    return (v !== undefined && v !== null && v !== '') ? String(v) : '';
+  }
+
   window.addColumnaRow = function(data) {
     var tbody = document.getElementById('tabla-columns-body');
     if (!tbody) return;
@@ -328,6 +429,10 @@
     var clave = data.clave || '';
     var celda = data.celda || '';
     var tipo = data.tipo || '';
+    var minVal = valorNumCadena(data.min_valor);
+    var maxVal = valorNumCadena(data.max_valor);
+    var permitirNeg = Boolean(data.permitir_negativos);
+    var sugRecientes = Boolean(data.sugerencias_recientes);
     var tieneOpcionesObj = Array.isArray(data.opciones) && data.opciones.some(function(o) {
       return o && typeof o === 'object';
     });
@@ -347,6 +452,14 @@
         '<option value="si_no">Marca si/no</option>' +
         '<option value="marca_opciones">Marca en columnas (X)</option>' +
       '</select></td>' +
+      '<td class="col-reglas-cell" style="display:none;">' +
+        '<div class="col-num-rules">' +
+          '<input type="number" step="any" class="form-input col-num-input col-min" placeholder="Mín" title="Valor mínimo permitido" value="' + escHtml(minVal) + '">' +
+          '<input type="number" step="any" class="form-input col-num-input col-max" placeholder="Máx" title="Valor máximo permitido" value="' + escHtml(maxVal) + '">' +
+          '<label class="col-num-check" title="Permitir valores negativos"><input type="checkbox" class="col-neg"' + (permitirNeg ? ' checked' : '') + '> Neg.</label>' +
+          '<label class="col-num-check" title="Habilitar combobox de respuestas recientes y captura manual"><input type="checkbox" class="col-sug"' + (sugRecientes ? ' checked' : '') + '> Recientes</label>' +
+        '</div>' +
+      '</td>' +
       '<td class="col-opciones-cell" style="display:none;"><input type="text" class="form-input col-opciones" placeholder="Opciones separadas por coma" value="' + escHtml(opciones) + '"></td>' +
       '<td class="col-celda-cell" style="display:none;"><input type="text" class="form-input col-celda" placeholder="A" value="' + escHtml(celda) + '"></td>' +
       '<td class="col-sino" style="display:none;"><input type="text" class="form-input col-celda-si" placeholder="G" value="' + escHtml(data.celda_si || '') + '" title="Celda cuando el valor es sí"></td>' +
@@ -363,6 +476,18 @@
       tipoSel.appendChild(extraOpt);
     }
     tipoSel.value = tipo;
+    var colMinInp = row.querySelector('.col-min');
+    var colNegChk = row.querySelector('.col-neg');
+    var colSugChk = row.querySelector('.col-sug');
+    if (colMinInp && colNegChk) {
+      colMinInp.addEventListener('input', function() {
+        var v = parseFloat(colMinInp.value);
+        if (Number.isFinite(v) && v < 0) colNegChk.checked = true;
+      });
+    }
+    if (colSugChk) {
+      colSugChk.addEventListener('change', sincronizar);
+    }
     if (tieneOpcionesObj) {
       var opInput = row.querySelector('.col-opciones');
       opInput.dataset.structured = '1';
@@ -388,6 +513,15 @@
       }
       if (obj && typeof obj === 'object') {
         configOriginal = obj;
+        if (numMinInput && obj.min_valor !== undefined && obj.min_valor !== null && obj.min_valor !== '') {
+          numMinInput.value = String(obj.min_valor);
+        }
+        if (numMaxInput && obj.max_valor !== undefined && obj.max_valor !== null && obj.max_valor !== '') {
+          numMaxInput.value = String(obj.max_valor);
+        }
+        if (numNegInput) {
+          numNegInput.checked = Boolean(obj.permitir_negativos);
+        }
         if (esConfigEspecialTabla()) {
           var avisoEspecial = document.getElementById('tabla-json-aviso');
           if (avisoEspecial) avisoEspecial.style.display = 'block';
@@ -434,10 +568,67 @@
     });
   }
 
+  function aplicarReglasNumericas(obj, rawMin, rawMax, permitirNeg, soloEntero, etiqueta) {
+    var txtMin = String(rawMin || '').trim().replace(',', '.');
+    var txtMax = String(rawMax || '').trim().replace(',', '.');
+    var minNum = null, maxNum = null;
+    if (txtMin !== '') {
+      minNum = Number(txtMin);
+      if (!Number.isFinite(minNum) || (soloEntero && !Number.isInteger(minNum))) {
+        return etiqueta + ': el valor mínimo debe ser ' + (soloEntero ? 'un número entero.' : 'un número válido.');
+      }
+      obj.min_valor = minNum;
+    } else {
+      delete obj.min_valor;
+    }
+    if (txtMax !== '') {
+      maxNum = Number(txtMax);
+      if (!Number.isFinite(maxNum) || (soloEntero && !Number.isInteger(maxNum))) {
+        return etiqueta + ': el valor máximo debe ser ' + (soloEntero ? 'un número entero.' : 'un número válido.');
+      }
+      obj.max_valor = maxNum;
+    } else {
+      delete obj.max_valor;
+    }
+    if (minNum !== null && maxNum !== null && minNum > maxNum) {
+      return etiqueta + ': el valor mínimo (' + minNum + ') no puede ser mayor que el máximo (' + maxNum + ').';
+    }
+    if ((minNum !== null && minNum < 0) || permitirNeg) {
+      obj.permitir_negativos = true;
+    } else {
+      delete obj.permitir_negativos;
+    }
+    return '';
+  }
+
   var form = document.getElementById('campo-form');
   if (form) {
-    form.addEventListener('submit', function() {
+    form.addEventListener('submit', function(e) {
       var tipo = tipoSelect ? tipoSelect.value : '';
+      if (numErrorEl) { numErrorEl.style.display = 'none'; numErrorEl.textContent = ''; }
+      if (tablaReglasErrorEl) { tablaReglasErrorEl.style.display = 'none'; tablaReglasErrorEl.textContent = ''; }
+
+      if (tipo === 'entero' || tipo === 'numero') {
+        var cfgNum = Object.assign({}, configOriginal);
+        var errNum = aplicarReglasNumericas(
+          cfgNum,
+          numMinInput ? numMinInput.value : '',
+          numMaxInput ? numMaxInput.value : '',
+          Boolean(numNegInput && numNegInput.checked),
+          tipo === 'entero',
+          'Campo numérico'
+        );
+        if (errNum) {
+          e.preventDefault();
+          if (numErrorEl) {
+            numErrorEl.textContent = errNum;
+            numErrorEl.style.display = 'block';
+          }
+          if (numMinInput) numMinInput.focus();
+          return;
+        }
+        configTablaHidden.value = JSON.stringify(cfgNum);
+      }
 
       if (tipo === 'select' || tipo === 'checkbox_grupo') {
         var opts = [];
@@ -474,6 +665,8 @@
         var filaFin = parseInt(filaFinInput.value, 10) || 41;
         var maxFilas = parseInt(maxFilasInput.value, 10) || Math.max(1, filaFin - filaInicio + 1);
         var cols = [];
+        var errorColumna = '';
+        var primerColError = null;
         document.querySelectorAll('#tabla-columns-body tr').forEach(function(row) {
           var etag = row.querySelector('.col-etag').value.trim();
           var clave = row.querySelector('.col-clave').value.trim();
@@ -501,6 +694,34 @@
             delete obj.celdas_marca;
             asignar(obj, 'celda', row.querySelector('.col-celda').value.trim());
           }
+          if (colTipo === 'entero' || colTipo === 'numero') {
+            var colMinEl = row.querySelector('.col-min');
+            var colMaxEl = row.querySelector('.col-max');
+            var colNegEl = row.querySelector('.col-neg');
+            var colSugEl = row.querySelector('.col-sug');
+            var errColNum = aplicarReglasNumericas(
+              obj,
+              colMinEl ? colMinEl.value : '',
+              colMaxEl ? colMaxEl.value : '',
+              Boolean(colNegEl && colNegEl.checked),
+              colTipo === 'entero',
+              'Columna "' + (etag || clave) + '"'
+            );
+            if (errColNum && !errorColumna) {
+              errorColumna = errColNum;
+              primerColError = colMinEl;
+            }
+            if (colSugEl && colSugEl.checked) {
+              obj.sugerencias_recientes = true;
+            } else {
+              delete obj.sugerencias_recientes;
+            }
+          } else {
+            delete obj.min_valor;
+            delete obj.max_valor;
+            delete obj.permitir_negativos;
+            delete obj.sugerencias_recientes;
+          }
           if (
             opInput && opInput.dataset.structured === '1'
             && (colTipo === 'select' || colTipo === 'marca_opciones')
@@ -516,6 +737,15 @@
           }
           cols.push(obj);
         });
+        if (errorColumna) {
+          e.preventDefault();
+          if (tablaReglasErrorEl) {
+            tablaReglasErrorEl.textContent = errorColumna;
+            tablaReglasErrorEl.style.display = 'block';
+          }
+          if (primerColError) primerColError.focus();
+          return;
+        }
         var config = Object.assign({}, configOriginal);
         if (!esConfigEspecialTabla()) {
           config.fila_inicio = filaInicio;
@@ -538,6 +768,10 @@
                 });
                 if (edit.opciones) merged.opciones = edit.opciones;
                 else delete merged.opciones;
+                ['min_valor', 'max_valor', 'permitir_negativos', 'sugerencias_recientes'].forEach(function(k) {
+                  if (edit[k] !== undefined) merged[k] = edit[k];
+                  else delete merged[k];
+                });
                 return merged;
               });
             }

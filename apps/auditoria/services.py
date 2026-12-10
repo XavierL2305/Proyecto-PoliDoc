@@ -642,8 +642,73 @@ def registrar_log_iso(usuario, accion_tipo, accion_categoria,
         return None
 
 
+ACCIONES_ACCESO_AUDITORIA: tuple[str, ...] = (
+    'organigrama_acceso_otorgado',
+    'organigrama_acceso_revocado',
+    'mapa_procesos_acceso_otorgado',
+    'mapa_procesos_acceso_revocado',
+    'minuta_acceso',
+    'minuta_acceso_revocado',
+    'lista_maestra_acceso_otorgado',
+    'lista_maestra_acceso_revocado',
+    'programa_revision_acceso',
+    'programa_revision_acceso_revocado',
+    'contexto_acceso_otorgado',
+    'contexto_acceso_revocado',
+    'acceso_formato_otorgado',
+    'acceso_formato_revocado',
+    'acceso_documento_aprobado',
+    'acceso_documento_rechazado',
+)
+
+ETIQUETAS_ACCION_AUDITORIA: dict[str, str] = {
+    'organigrama_acceso_otorgado': 'Acceso otorgado (Organigrama)',
+    'organigrama_acceso_revocado': 'Acceso revocado (Organigrama)',
+    'mapa_procesos_acceso_otorgado': 'Acceso otorgado (Mapa de Procesos)',
+    'mapa_procesos_acceso_revocado': 'Acceso revocado (Mapa de Procesos)',
+    'minuta_acceso': 'Acceso otorgado (Minutas)',
+    'minuta_acceso_revocado': 'Acceso revocado (Minutas)',
+    'lista_maestra_acceso_otorgado': 'Acceso otorgado (Lista Maestra)',
+    'lista_maestra_acceso_revocado': 'Acceso revocado (Lista Maestra)',
+    'programa_revision_acceso': 'Acceso otorgado (Programa de Revisión)',
+    'programa_revision_acceso_revocado': 'Acceso revocado (Programa de Revisión)',
+    'contexto_acceso_otorgado': 'Acceso otorgado (Contexto Anual)',
+    'contexto_acceso_revocado': 'Acceso revocado (Contexto Anual)',
+    'acceso_formato_otorgado': 'Acceso otorgado (Formato)',
+    'acceso_formato_revocado': 'Acceso revocado (Formato)',
+    'acceso_documento_aprobado': 'Acceso aprobado (Documento)',
+    'acceso_documento_rechazado': 'Acceso rechazado (Documento)',
+}
+
+GRUPOS_ACCIONES_AUDITORIA: dict[str, tuple[str, ...]] = {
+    'accesos': ACCIONES_ACCESO_AUDITORIA,
+}
+
+
+def detalles_acceso_usuario(
+    usuario, *, nivel: str | None = None, extra: dict | None = None,
+) -> dict:
+    """Construye el payload uniforme de auditoría para eventos de acceso."""
+    username = getattr(usuario, 'username', '') or ''
+    nombre = ''
+    if hasattr(usuario, 'get_full_name'):
+        nombre = (usuario.get_full_name() or '').strip()
+    datos: dict = {
+        'usuario_id': getattr(usuario, 'pk', None),
+        'username': username,
+        'usuario_nombre': nombre or username,
+    }
+    if nivel:
+        datos['nivel'] = nivel
+    if extra:
+        datos.update(extra)
+    return datos
+
+
 def _generar_descripcion_accion(accion_tipo, recurso_tipo):
     """Genera una descripción legible de la acción"""
+    if accion_tipo in ETIQUETAS_ACCION_AUDITORIA:
+        return ETIQUETAS_ACCION_AUDITORIA[accion_tipo]
     descripciones = {
         'creacion': f'Creación de {recurso_tipo}',
         'edicion': f'Edición de {recurso_tipo}',
@@ -1217,6 +1282,20 @@ def _condicion_mongo(valores):
     return valores[0] if len(valores) == 1 else {'$in': valores}
 
 
+def expandir_acciones_auditoria(valores: list[str] | None) -> list[str] | None:
+    """Expande grupos lógicos (como ``accesos``) a sus ``accion.tipo`` concretos."""
+    if not valores:
+        return None
+    expandidos: list[str] = []
+    for valor in valores:
+        grupo = GRUPOS_ACCIONES_AUDITORIA.get(valor)
+        if grupo:
+            expandidos.extend(grupo)
+        else:
+            expandidos.append(valor)
+    return list(dict.fromkeys(expandidos)) or None
+
+
 def obtener_logs(usuario=None, recurso_tipo=None, recurso_id=None,
                  accion_tipo=None, accion_categoria=None,
                  fecha_inicio=None, fecha_fin=None,
@@ -1232,7 +1311,7 @@ def obtener_logs(usuario=None, recurso_tipo=None, recurso_id=None,
         db = get_mongo_client()
         query = {}
 
-        tipos = _filtro_multiple(accion_tipo)
+        tipos = expandir_acciones_auditoria(_filtro_multiple(accion_tipo))
         categorias = _filtro_multiple(accion_categoria)
 
         if usuario:

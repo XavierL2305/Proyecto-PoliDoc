@@ -485,8 +485,9 @@ def _p(text, style):
 
 
 def _pl(text, style):
-    safe = escape(str(text or '')).replace('\n', '<br/>')
-    return Paragraph(safe, style)
+    """Construye un Paragraph con markup ReportLab (valores ya escapados)."""
+    markup = str(text or '').replace('\n', '<br/>')
+    return Paragraph(markup or '&nbsp;', style)
 
 
 def generar_pdf_dpr(ctx):

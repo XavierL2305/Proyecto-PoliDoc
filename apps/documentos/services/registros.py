@@ -4,7 +4,9 @@ Un ``RegistroFormato`` es la evidencia de haber llenado un ``Formato`` para un
 contexto (primer caso: un documento/DPR). El código del formato se repite; la
 identidad es el ``uuid``. Ver ``CONTEXT.txt`` §32-§33.
 """
-from django.db.models import Q
+from django.db import connection
+from django.db.models import CharField, Exists, OuterRef, Q, Value
+from django.db.models.functions import Cast, Lower, Replace
 
 
 def documento_de_contexto(registro):
@@ -39,15 +41,23 @@ def registros_visibles(usuario):
         return qs
     from ..jefatura import aprobadores_que_repr, departamentos_jefados
 
-    uuids = [
-        str(u) for u in Documento.objects.filter(
+    if connection.vendor == 'sqlite':
+        doc_visible_subq = Documento.objects.filter(
             q_documentos_visibles(usuario),
-        ).values_list('uuid', flat=True)
-    ]
+            uuid=Lower(Replace(OuterRef('contexto_id'), Value('-'), Value(''))),
+        )
+    else:
+        doc_visible_subq = (
+            Documento.objects
+            .filter(q_documentos_visibles(usuario))
+            .annotate(_uuid_txt=Cast('uuid', CharField()))
+            .filter(_uuid_txt=Lower(OuterRef('contexto_id')))
+        )
+
     condicion = (
         Q(responsable=usuario)
         | Q(aprobador_id__in=aprobadores_que_repr(usuario))
-        | Q(contexto_tipo='documento', contexto_id__in=uuids)
+        | (Q(contexto_tipo='documento') & Exists(doc_visible_subq))
         | Q(distribuciones__usuario=usuario, distribuciones__revocado=False)
         | Q(
             formato__accesos_formato__usuario=usuario,

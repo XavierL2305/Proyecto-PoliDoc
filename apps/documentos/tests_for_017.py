@@ -266,8 +266,9 @@ class IntegracionTest(BaseFor017Test):
         )
         respuesta = self.client.get(url)
         self.assertEqual(respuesta.status_code, 200)
-        self.assertContains(respuesta, 'var maxFilas = 27')
-        self.assertContains(respuesta, 'var maxFilas = 2')
+        self.assertContains(respuesta, '"max_filas": 27')
+        self.assertContains(respuesta, '"max_filas": 2')
+        self.assertContains(respuesta, 'formato_dinamico.js')
 
     def test_dry_run_no_escribe(self):
         Formato.objects.filter(codigo='SGC-FOR-017').delete()

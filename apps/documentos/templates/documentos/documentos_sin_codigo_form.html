@@ -43,9 +43,13 @@
 
       <div class="form-group">
         <label class="form-label">
-          Archivo {% if not edicion %}<span style="color:var(--color-danger);">*</span>{% endif %}
+          Archivo {% if not edicion %}<span style="color:var(--color-danger);">*</span>{% else %}<span class="form-label-help" data-tooltip="Selecciona un archivo nuevo solo si deseas reemplazar el archivo actual." data-tooltip-position="right" tabindex="0" aria-label="Selecciona un archivo nuevo solo si deseas reemplazar el archivo actual."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>{% endif %}
         </label>
-        {% include 'documentos/_file_upload_field.html' with field=form.archivo %}
+        {% if es_sgc %}
+        {% include 'documentos/_file_upload_field.html' with field=form.archivo descripcion='Sube el documento externo o soporte institucional a resguardar (facturas, certificados, actas, normativas, etc.).' %}
+        {% else %}
+        {% include 'documentos/_file_upload_field.html' with field=form.archivo descripcion='Sube el archivo que deseas almacenar en tu repositorio personal privado.' %}
+        {% endif %}
         {% if form.archivo.errors %}<p class="form-error">{{ form.archivo.errors|join:', ' }}</p>{% endif %}
         {% if edicion and form.instance.archivo %}
         <p class="form-help">Actual: <a href="{% url 'documentos:documento_sin_codigo_descargar' uuid=form.instance.uuid %}">{{ form.instance.archivo.name }}</a></p>
@@ -55,11 +59,15 @@
       {% if es_sgc %}
       <div style="display:flex;gap:1rem;flex-wrap:wrap;">
         <div class="form-group" style="flex:1 1 220px;">
-          <label class="form-label">Referencia externa</label>
+          <label class="form-label">
+            Referencia externa<span class="form-label-help" data-tooltip="Código, número de factura, ticket u oficio del emisor externo (opcional)." data-tooltip-position="right" tabindex="0" aria-label="Código, número de factura, ticket u oficio del emisor externo (opcional)."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+          </label>
           {{ form.referencia }}
         </div>
         <div class="form-group" style="flex:1 1 220px;">
-          <label class="form-label">Clasificación</label>
+          <label class="form-label">
+            Clasificación<span class="form-label-help" data-tooltip="Define quién puede consultar este documento dentro de la organización." data-tooltip-position="right" tabindex="0" aria-label="Define quién puede consultar este documento dentro de la organización."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+          </label>
           {{ form.clasificacion }}
         </div>
       </div>
@@ -84,12 +92,16 @@
           {{ form.fecha }}
         </div>
         <div class="form-group" style="flex:1 1 200px;">
-          <label class="form-label">Período de retención</label>
+          <label class="form-label">
+            Período de retención<span class="form-label-help" data-tooltip="Tiempo que debe conservarse este soporte antes de su disposición final." data-tooltip-position="right" tabindex="0" aria-label="Tiempo que debe conservarse este soporte antes de su disposición final."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+          </label>
           {{ form.periodo_retencion }}
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label">Forma de archivo y ubicación</label>
+        <label class="form-label">
+          Forma de archivo y ubicación<span class="form-label-help" data-tooltip="Ruta física o carpeta digital donde reposa el original o respaldo." data-tooltip-position="right" tabindex="0" aria-label="Ruta física o carpeta digital donde reposa el original o respaldo."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+        </label>
         {{ form.ubicacion }}
       </div>
       {% else %}

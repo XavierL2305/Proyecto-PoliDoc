@@ -1,6 +1,5 @@
-from datetime import datetime
 import logging
-import math
+import re
 
 from django import forms
 from django.contrib.auth.models import User
@@ -8,11 +7,25 @@ from django.db.models import Q
 from .apartados import VISIBILIDAD_POR_DEFECTO
 from .models import (
     Documento, SolicitudDescarga, SolicitudAccesoDocumento,
-    PlanillaCambios, AsignacionDocumento, Departamento, TipoDocumento, Periodo,
+    PlanillaCambios, AsignacionDocumento, Empresa, Departamento, TipoDocumento, Periodo,
     Formato, SeccionFormato, CampoFormato, SolicitudCambio, RegistroFormato,
     DocumentoSinCodigo,
 )
 from .icons import ICONOS_DISPONIBLES, ICONO_POR_DEFECTO
+from .services.validadores_campos import (
+    ContextoValidacion,
+    REGISTRO_VALIDADORES,
+    definicion_desde_campo,
+    es_valor_vacio as _es_valor_vacio,
+    normalizar_fecha_str as _normalizar_fecha_str,
+    normalizar_hora_str as _normalizar_hora_str,
+    normalizar_si_no as _normalizar_si_no,
+    normalizar_y_validar_config_campo,
+    tabla_fijas_sin_datos as _tabla_fijas_sin_datos,
+    validar_respuestas_dict,
+    validar_respuestas_post,
+    valores_opciones_definicion as _valores_opciones_columna,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -581,15 +594,97 @@ class DistribucionDocumentoForm(forms.Form):
         return validados
 
 
+_RE_CODIGO_EMPRESA = re.compile(r'^[A-Z0-9_-]{2,10}$')
+_RE_COLOR_HEX = re.compile(r'^#[0-9A-Fa-f]{6}$')
+
+
+class EmpresaForm(forms.ModelForm):
+    """Formulario de creación/edición de Empresas del grupo."""
+
+    class Meta:
+        model = Empresa
+        fields = ['codigo', 'nombre', 'color', 'es_corporativo', 'orden', 'activo']
+        widgets = {
+            'codigo': forms.TextInput(attrs={
+                'class': 'form-input',
+                'maxlength': 10,
+                'placeholder': 'Ej. PTCA, PTH, FP, FS',
+            }),
+            'nombre': forms.TextInput(attrs={
+                'class': 'form-input',
+                'placeholder': 'Nombre oficial de la empresa',
+            }),
+            'color': forms.TextInput(attrs={
+                'class': 'form-input',
+                'type': 'color',
+                'style': 'width:64px; height:38px; padding:2px; cursor:pointer;',
+            }),
+            'es_corporativo': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'orden': forms.NumberInput(attrs={'class': 'form-input', 'min': 0}),
+            'activo': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+        }
+
+    def clean_codigo(self):
+        codigo = str(self.cleaned_data.get('codigo') or '').strip().upper()
+        if not _RE_CODIGO_EMPRESA.fullmatch(codigo):
+            raise forms.ValidationError(
+                'El código debe tener entre 2 y 10 caracteres alfanuméricos (A-Z, 0-9, _ o -).'
+            )
+        qs = Empresa.objects.filter(codigo__iexact=codigo)
+        if self.instance and self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError(f'Ya existe una empresa con el código "{codigo}".')
+        return codigo
+
+    def clean_color(self):
+        color = str(self.cleaned_data.get('color') or '#0284C7').strip()
+        if not _RE_COLOR_HEX.fullmatch(color):
+            raise forms.ValidationError('Indica un color hexadecimal válido (ej. #0284C7).')
+        return color.upper()
+
+    def clean_orden(self):
+        orden = self.cleaned_data.get('orden')
+        return 0 if orden is None or orden < 0 else orden
+
+    def clean(self):
+        cleaned = super().clean()
+        if (
+            self.instance
+            and self.instance.pk
+            and cleaned.get('activo') is False
+        ):
+            activos = self.instance.departamentos.filter(activo=True).count()
+            if activos > 0:
+                raise forms.ValidationError(
+                    f'No puedes desactivar "{self.instance.codigo}" mientras tenga '
+                    f'{activos} departamento(s) activo(s) asignado(s).'
+                )
+        return cleaned
+
+
 class DepartamentoForm(forms.ModelForm):
     class Meta:
         model = Departamento
-        fields = ['nombre', 'codigo', 'activo']
+        fields = ['nombre', 'codigo', 'empresa', 'activo']
         widgets = {
             'nombre': forms.TextInput(attrs={'class': 'form-input'}),
             'codigo': forms.TextInput(attrs={'class': 'form-input', 'maxlength': 4}),
+            'empresa': forms.Select(attrs={'class': 'form-input form-select'}),
             'activo': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field_emp = self.fields['empresa']
+        field_emp.required = False
+        field_emp.empty_label = '— Sin empresa asignada —'
+        if self.instance and self.instance.pk and self.instance.empresa_id:
+            field_emp.queryset = Empresa.objects.filter(
+                Q(activo=True) | Q(pk=self.instance.empresa_id)
+            ).order_by('orden', 'nombre')
+        else:
+            field_emp.queryset = Empresa.objects.filter(activo=True).order_by('orden', 'nombre')
 
 
 class PeriodoForm(forms.ModelForm):
@@ -767,10 +862,12 @@ class RegistroFormatoForm(forms.ModelForm):
         widgets = {
             'titulo': forms.TextInput(attrs={
                 'class': 'form-input',
-                'placeholder': 'Ej. Plan de acción DPR-005',
+                'placeholder': 'Ej. Control mensual — Marzo 2026',
             }),
             'descripcion': forms.Textarea(attrs={
-                'class': 'form-input', 'rows': 3, 'placeholder': ' ',
+                'class': 'form-input',
+                'rows': 3,
+                'placeholder': 'Observaciones, turno, área o alcance del registro (opcional)',
             }),
             'fecha': forms.DateInput(attrs={'class': 'form-input', 'type': 'date'}),
             'archivo': forms.FileInput(attrs={'class': 'form-input'}),
@@ -828,6 +925,18 @@ class CampoFormatoForm(forms.ModelForm):
             'config_tabla': forms.HiddenInput(),
         }
 
+    def clean(self):
+        cleaned = super().clean()
+        tipo = cleaned.get('tipo')
+        config_norm, errores = normalizar_y_validar_config_campo(
+            tipo, cleaned.get('config_tabla'),
+        )
+        for err in errores:
+            self.add_error('config_tabla', err)
+        if not errores:
+            cleaned['config_tabla'] = config_norm
+        return cleaned
+
 
 class SolicitudCambioForm(forms.ModelForm):
     class Meta:
@@ -842,311 +951,57 @@ class SolicitudCambioForm(forms.ModelForm):
         }
 
 
-_SI_VALORES = frozenset({'si', 'sí', 's', '1', 'true', 'x'})
-_NO_VALORES = frozenset({'no', 'n', '0', 'false'})
-
-
-def _valores_opciones_columna(col):
-    """Lista ordenada de valores válidos declarados en ``opciones`` o ``celdas_marca``."""
-    validos = []
-    vistos = set()
-    for opt in (col.get('opciones') or []):
-        val = opt.get('valor', opt.get('etiqueta', '')) if isinstance(opt, dict) else opt
-        txt = str(val).strip()
-        if txt and txt not in vistos:
-            vistos.add(txt)
-            validos.append(txt)
-    for k in (col.get('celdas_marca') or {}):
-        txt = str(k).strip()
-        if txt and txt not in vistos:
-            vistos.add(txt)
-            validos.append(txt)
-    return validos
-
-
-def _normalizar_si_no(bruto):
-    """Normaliza un valor sí/no a ``'si'`` o ``'no'`` (o ``None`` si inválido)."""
-    low = str(bruto).strip().lower()
-    if low in _SI_VALORES:
-        return 'si'
-    if low in _NO_VALORES:
-        return 'no'
-    return None
-
-
-def _normalizar_fecha_str(bruto):
-    """Valida YYYY-MM-DD (o DD/MM/YYYY) y normaliza a ``YYYY-MM-DD``."""
-    txt = str(bruto).strip()
-    for fmt in ('%Y-%m-%d', '%d/%m/%Y'):
-        try:
-            return datetime.strptime(txt, fmt).strftime('%Y-%m-%d')
-        except ValueError:
-            continue
-    return None
-
-
-def _normalizar_hora_str(bruto):
-    """Valida HH:MM (o HH:MM:SS) 24h y normaliza a ``HH:MM``."""
-    txt = str(bruto).strip()
-    for fmt in ('%H:%M', '%H:%M:%S'):
-        try:
-            return datetime.strptime(txt, fmt).strftime('%H:%M')
-        except ValueError:
-            continue
-    return None
-
-
 def _convertir_numerico(tipo, bruto, permitir_negativos=False):
     """Convierte y valida ``bruto`` como ``entero`` o ``numero`` finito.
 
     Returns:
-        (valor_normalizado, etiqueta_esperada_o_None)
+        (valor_normalizado, mensaje_error_o_None)
     """
-    if isinstance(bruto, bool):
-        numerico = None
-    elif isinstance(bruto, (int, float)):
-        numerico = float(bruto)
-    else:
-        try:
-            numerico = float(str(bruto).strip().replace(',', '.'))
-        except (TypeError, ValueError):
-            numerico = None
-    if (
-        numerico is None
-        or not math.isfinite(numerico)
-        or (not permitir_negativos and numerico < 0)
-        or (tipo == 'entero' and not numerico.is_integer())
-    ):
-        if permitir_negativos:
-            esperado = 'un número entero' if tipo == 'entero' else 'un número válido'
-        else:
-            esperado = (
-                'un número entero mayor o igual a 0'
-                if tipo == 'entero'
-                else 'un número mayor o igual a 0'
-            )
-        return bruto, esperado
-    if tipo == 'entero' or numerico.is_integer():
-        return int(numerico), None
-    return numerico, None
+    validador = REGISTRO_VALIDADORES.obtener(tipo)
+    val, errs = validador.validar_valor(
+        bruto,
+        {'tipo': tipo, 'permitir_negativos': bool(permitir_negativos)},
+        ContextoValidacion(etiqueta='valor'),
+    )
+    return val, (errs[0] if errs else None)
 
 
 def _validar_escalar_numerico(tipo, bruto, etiqueta, permitir_negativos=False):
-    """Valida y normaliza un entero/número escalar."""
-    val, esperado = _convertir_numerico(tipo, bruto, permitir_negativos=permitir_negativos)
-    if esperado:
-        return bruto, f'El campo "{etiqueta}" debe ser {esperado}.'
-    return val, None
+    """Valida y normaliza un entero/número escalar mediante ``RegistroValidadores``."""
+    validador = REGISTRO_VALIDADORES.obtener(tipo)
+    val, errs = validador.validar_valor(
+        bruto,
+        {'tipo': tipo, 'permitir_negativos': bool(permitir_negativos)},
+        ContextoValidacion(etiqueta=etiqueta),
+    )
+    return val, (errs[0] if errs else None)
 
 
 def _validar_valor_columna(col, bruto, etiqueta, numero):
-    """Valida y normaliza una celda no vacía según ``col['tipo']``."""
+    """Valida y normaliza una celda no vacía delegando en ``RegistroValidadores``."""
     tipo = str(col.get('tipo') or '').strip().lower()
-    if not tipo or tipo in ('texto', 'textarea', 'combo'):
-        return bruto, None
-
-    if tipo in ('entero', 'numero'):
-        permitir_neg = bool(col.get('permitir_negativos'))
-        val, esperado = _convertir_numerico(tipo, bruto, permitir_negativos=permitir_neg)
-        if esperado:
-            return bruto, f'"{etiqueta}" (fila {numero}) debe ser {esperado}.'
-        return val, None
-
-    if tipo == 'si_no':
-        norm = _normalizar_si_no(bruto)
-        if norm is None:
-            return bruto, f'"{etiqueta}" (fila {numero}) debe ser Sí o No.'
-        return norm, None
-
-    if tipo in ('select', 'marca_opciones'):
-        validos = _valores_opciones_columna(col)
-        if validos:
-            por_lower = {v.lower(): v for v in validos}
-            if bruto in validos:
-                return bruto, None
-            match = por_lower.get(bruto.lower())
-            if match is not None:
-                return match, None
-            return bruto, (
-                f'"{etiqueta}" (fila {numero}): el valor "{bruto}" no es válido. '
-                f'Opciones: {", ".join(validos)}.'
-            )
-        return bruto, None
-
-    if tipo == 'fecha':
-        norm = _normalizar_fecha_str(bruto)
-        if norm is None:
-            return bruto, f'"{etiqueta}" (fila {numero}) debe ser una fecha válida.'
-        return norm, None
-
-    if tipo == 'hora':
-        norm = _normalizar_hora_str(bruto)
-        if norm is None:
-            return bruto, f'"{etiqueta}" (fila {numero}) debe ser una hora válida (HH:MM).'
-        return norm, None
-
-    return bruto, None
+    validador = REGISTRO_VALIDADORES.obtener(tipo)
+    val, errs = validador.validar_valor(
+        bruto,
+        col,
+        ContextoValidacion(etiqueta=etiqueta, fila=numero, es_columna=True),
+    )
+    return val, (errs[0] if errs else None)
 
 
 def _validar_tabla(campo, valor):
-    """Valida y normaliza las filas de un campo ``tabla``.
-
-    Aplica la configuración declarada en ``config_tabla``:
-
-    * ``max_filas``: rechaza más filas de las que caben en la plantilla.
-    * Tipos soportados por columna: ``entero``, ``numero``, ``si_no``,
-      ``select``, ``marca_opciones``, ``fecha``, ``hora`` (``combo`` es libre).
-
-    Returns:
-        (filas_normalizadas, errores)
-    """
-    errores = []
-    if valor in (None, ''):
-        return [], errores
-    if not isinstance(valor, list):
-        return [], [
-            f'El campo "{campo.etiqueta}" tiene un formato de tabla inválido.',
-        ]
-
-    config = campo.config_tabla or {}
-    filas_fijas = config.get('filas_fijas') or []
-    max_filas = config.get('max_filas') or (len(filas_fijas) if filas_fijas else None)
-    if filas_fijas and valor and len(valor) != len(filas_fijas):
-        errores.append(
-            f'"{campo.etiqueta}" debe contener exactamente {len(filas_fijas)} fila(s) fijas.'
-        )
-    elif max_filas and len(valor) > max_filas:
-        errores.append(
-            f'"{campo.etiqueta}" admite como máximo {max_filas} fila(s); '
-            f'se recibieron {len(valor)}.'
-        )
-
-    matriz_cfg = config.get('matriz_puntos') or {}
-    try:
-        dias_max = max(1, int(matriz_cfg.get('dias_max', 31))) if matriz_cfg else 31
-    except (TypeError, ValueError):
-        dias_max = 31
-    col_fija = str(config.get('columna_fija') or '').strip()
-    columnas = {
-        col.get('clave'): col
-        for col in (config.get('columnas') or [])
-        if isinstance(col, dict) and col.get('clave')
-    }
-    dias_matriz_vistos = set()
-    normalizadas = []
-    for numero, fila in enumerate(valor, start=1):
-        if not isinstance(fila, dict):
-            errores.append(
-                f'"{campo.etiqueta}" fila {numero}: formato inválido.'
-            )
-            continue
-        limpia = {
-            clave: (
-                'si' if dato is True else ('no' if dato is False else (str(dato).strip() if dato is not None else ''))
-            )
-            for clave, dato in fila.items()
-        }
-        if filas_fijas and col_fija and numero <= len(filas_fijas):
-            limpia[col_fija] = str(filas_fijas[numero - 1])
-
-        if matriz_cfg:
-            c_dia = matriz_cfg.get('clave_dia', 'dia')
-            c_banda = matriz_cfg.get('clave_banda', 'banda')
-            val_dia = limpia.get(c_dia, '')
-            val_banda = limpia.get(c_banda, '')
-            if (val_dia != '') != (val_banda != ''):
-                errores.append(
-                    f'"{campo.etiqueta}" (fila {numero}): debe seleccionar día y valor.'
-                )
-            if val_dia != '':
-                try:
-                    d_flt = float(str(val_dia).replace(',', '.'))
-                except (TypeError, ValueError):
-                    d_flt = None
-                if (
-                    d_flt is None
-                    or not math.isfinite(d_flt)
-                    or not d_flt.is_integer()
-                    or not (1 <= int(d_flt) <= dias_max)
-                ):
-                    errores.append(
-                        f'"{campo.etiqueta}" (fila {numero}): el día debe estar entre 1 y {dias_max}.'
-                    )
-                else:
-                    dia_int = int(d_flt)
-                    if dia_int in dias_matriz_vistos:
-                        errores.append(
-                            f'"{campo.etiqueta}" (fila {numero}): el día {dia_int} está repetido.'
-                        )
-                    else:
-                        dias_matriz_vistos.add(dia_int)
-            if val_banda != '' and (matriz_cfg.get('mapa_filas') or {}):
-                bandas_validas = {
-                    str(k).strip().lower()
-                    for k in (matriz_cfg.get('mapa_filas') or {})
-                }
-                if str(val_banda).strip().lower() not in bandas_validas:
-                    errores.append(
-                        f'"{campo.etiqueta}" (fila {numero}): el valor "{val_banda}" no corresponde a la cuadrícula.'
-                    )
-
-        for clave, col in columnas.items():
-            etiqueta = col.get('etiqueta') or clave
-            bruto = limpia.get(clave, '')
-            if bruto == '':
-                continue
-            normalizado, error = _validar_valor_columna(col, bruto, etiqueta, numero)
-            if error:
-                errores.append(error)
-                continue
-            limpia[clave] = normalizado
-        normalizadas.append(limpia)
-    return normalizadas, errores
-
-
-def _tabla_fijas_sin_datos(campo, valor):
-    """True si la tabla con ``filas_fijas`` tiene todas sus columnas editables vacías."""
-    config = campo.config_tabla or {}
-    if not config.get('filas_fijas') or not isinstance(valor, list):
-        return False
-    editables = [
-        col.get('clave')
-        for col in (config.get('columnas') or [])
-        if isinstance(col, dict)
-        and col.get('clave')
-        and not col.get('solo_lectura')
-        and not col.get('preservar')
-    ]
-    if not editables:
-        return False
-    for fila in valor:
-        if isinstance(fila, dict) and any(not _es_valor_vacio(fila.get(k)) for k in editables):
-            return False
-    return True
+    """Valida y normaliza las filas de un campo ``tabla`` mediante ``ValidadorTabla``."""
+    definicion = definicion_desde_campo(campo)
+    return REGISTRO_VALIDADORES.obtener('tabla').validar_valor(
+        valor,
+        definicion,
+        ContextoValidacion(etiqueta=campo.etiqueta),
+    )
 
 
 def _select_valores_validos(campo):
     """Lista de cadenas válidas de ``campo.opciones`` (preservando ``'0'``)."""
-    opt_vals = []
-    for o in (campo.opciones or []):
-        if isinstance(o, dict):
-            if 'valor' in o and o['valor'] is not None:
-                raw_o = o['valor']
-            else:
-                raw_o = o.get('etiqueta', o.get('label', ''))
-        else:
-            raw_o = o
-        opt_vals.append(str(raw_o).strip())
-    return opt_vals
-
-
-def _es_valor_vacio(valor):
-    """True para None, '', [] o string en blanco; False para 0 o False."""
-    if valor is None or valor == '' or valor == []:
-        return True
-    if isinstance(valor, str) and not valor.strip():
-        return True
-    return False
+    return _valores_opciones_columna(campo)
 
 
 _FS_FOR_006_CATS_5 = {
@@ -1220,70 +1075,12 @@ def validar_respuestas(formato, data, parcial=False):
     Returns:
         (respuestas_dict, errores_list)
     """
-    respuestas = {}
-    errores = []
-    campos = formato.get_todos_los_campos()
-
-    for campo in campos:
-        raw_val = data.get(f'campo_{campo.clave}', '')
-        valor = raw_val.strip() if isinstance(raw_val, str) else raw_val
-
-        if campo.tipo == 'checkbox_grupo':
-            valores = data.getlist(f'campo_{campo.clave}')
-            valor = [v for v in valores if v]
-
-        if campo.tipo == 'tabla':
-            import json
-            raw = data.get(f'campo_{campo.clave}', '[]')
-            if isinstance(raw, str) and raw.strip():
-                try:
-                    valor = json.loads(raw)
-                except (json.JSONDecodeError, TypeError):
-                    valor = []
-                    errores.append(f'El campo "{campo.etiqueta}" tiene datos de tabla inválidos.')
-                    continue
-            else:
-                valor = raw if isinstance(raw, list) else []
-            valor, errores_tabla = _validar_tabla(campo, valor)
-            errores.extend(errores_tabla)
-
-        es_auto = campo.origen != 'usuario'
-        es_vacio = _es_valor_vacio(valor)
-        if campo.tipo == 'tabla' and not es_vacio and _tabla_fijas_sin_datos(campo, valor):
-            es_vacio = True
-
-        if campo.requerido and es_vacio and not parcial and not es_auto:
-            errores.append(f'El campo "{campo.etiqueta}" es obligatorio.')
-            continue
-
-        if not es_vacio and campo.tipo == 'fecha':
-            fecha_norm = _normalizar_fecha_str(valor)
-            if fecha_norm is None:
-                errores.append(f'El campo "{campo.etiqueta}" debe tener una fecha válida.')
-                continue
-            valor = fecha_norm
-
-        if not es_vacio and campo.tipo in ('entero', 'numero'):
-            permitir_neg = bool((campo.config_tabla or {}).get('permitir_negativos'))
-            valor, err_num = _validar_escalar_numerico(
-                campo.tipo, valor, campo.etiqueta, permitir_negativos=permitir_neg,
-            )
-            if err_num:
-                errores.append(err_num)
-                continue
-
-        if not es_vacio and campo.tipo == 'select' and campo.opciones:
-            opt_vals = _select_valores_validos(campo)
-            if str(valor).strip() not in opt_vals:
-                errores.append(
-                    f'El valor "{valor}" no es válido para "{campo.etiqueta}". Opciones: {", ".join(opt_vals)}'
-                )
-
-        if not _es_valor_vacio(valor):
-            respuestas[campo.clave] = valor
-
-    errores.extend(_validar_reglas_cruzadas_formato(formato, respuestas, parcial=parcial))
-    return respuestas, errores
+    return validar_respuestas_post(
+        formato,
+        data,
+        reglas_cruzadas_fn=_validar_reglas_cruzadas_formato,
+        parcial=parcial,
+    )
 
 
 def validar_respuestas_guardadas(formato, respuestas):
@@ -1292,48 +1089,11 @@ def validar_respuestas_guardadas(formato, respuestas):
     Returns:
         errores_list
     """
-    errores = []
-    campos = formato.get_todos_los_campos()
-
-    for campo in campos:
-        if campo.origen != 'usuario':
-            continue
-        valor = respuestas.get(campo.clave, '')
-        if isinstance(valor, list):
-            valor = [v for v in valor if v not in (None, '')]
-        if not isinstance(valor, list) and campo.tipo == 'checkbox_grupo':
-            valor = []
-
-        es_vacio = _es_valor_vacio(valor)
-        if campo.tipo == 'tabla' and not es_vacio and _tabla_fijas_sin_datos(campo, valor):
-            es_vacio = True
-        if campo.requerido and es_vacio:
-            errores.append(f'El campo "{campo.etiqueta}" es obligatorio.')
-            continue
-
-        if not es_vacio and campo.tipo == 'fecha':
-            if _normalizar_fecha_str(valor) is None:
-                errores.append(f'El campo "{campo.etiqueta}" debe tener una fecha válida.')
-
-        if not es_vacio and campo.tipo in ('entero', 'numero'):
-            permitir_neg = bool((campo.config_tabla or {}).get('permitir_negativos'))
-            _, err_num = _validar_escalar_numerico(
-                campo.tipo, valor, campo.etiqueta, permitir_negativos=permitir_neg,
-            )
-            if err_num:
-                errores.append(err_num)
-
-        if not es_vacio and campo.tipo == 'select' and campo.opciones:
-            opt_vals = _select_valores_validos(campo)
-            if str(valor).strip() not in opt_vals:
-                errores.append(f'El valor "{valor}" no es válido para "{campo.etiqueta}".')
-
-        if campo.tipo == 'tabla':
-            _, errores_tabla = _validar_tabla(campo, valor)
-            errores.extend(errores_tabla)
-
-    errores.extend(_validar_reglas_cruzadas_formato(formato, respuestas, parcial=False))
-    return errores
+    return validar_respuestas_dict(
+        formato,
+        respuestas,
+        reglas_cruzadas_fn=_validar_reglas_cruzadas_formato,
+    )
 
 
 class DocumentoSinCodigoForm(forms.ModelForm):

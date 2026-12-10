@@ -1,0 +1,42 @@
+<section class="form-card profile-section-card" id="editar-personal">
+  <div class="form-card-header profile-card-header-row">
+    <div>
+      <h3><i class="fa-solid fa-user-pen" aria-hidden="true"></i> Información personal</h3>
+      <p class="profile-section-subtitle">Datos editables que no provienen de Active Directory. Tu foto se actualiza directo desde el avatar.</p>
+    </div>
+  </div>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <div class="form-card-body profile-form">
+      <div class="profile-two-col">
+        <div class="profile-form-group">
+          <label class="form-label" for="{{ form.email.id_for_label }}">Correo electrónico</label>
+          {{ form.email }}
+          {% if form.email.errors %}
+          <p class="profile-field-error">{{ form.email.errors.0 }}</p>
+          {% endif %}
+        </div>
+        <div class="profile-form-group">
+          <label class="form-label" for="{{ form.telefono.id_for_label }}">Teléfono</label>
+          {{ form.telefono }}
+          {% if form.telefono.errors %}
+          <p class="profile-field-error">{{ form.telefono.errors.0 }}</p>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="profile-form-group">
+        <label class="form-label" for="{{ form.biografia.id_for_label }}">Biografía</label>
+        {{ form.biografia }}
+        {% if form.biografia.errors %}
+        <p class="profile-field-error">{{ form.biografia.errors.0 }}</p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="form-card-footer">
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-check" aria-hidden="true"></i> Guardar cambios
+      </button>
+    </div>
+  </form>
+</section>

@@ -1,0 +1,27 @@
+{% comment %}
+Nivel 2 colapsable de la vista "Departamento": cada Tipo de Documento en su card.
+Uso: {% include 'documentos/_tipos_accordion_departamento.html' with tipos_lista=g.tipos_documento %}
+{% endcomment %}
+{% for tipo in tipos_lista %}
+<details class="tipo-card"{% if auto_expandir_tipos or tipos_lista|length == 1 %} open{% endif %}>
+  <summary class="tipo-card__summary">
+    <span class="tipo-card__left">
+      <i class="fa-solid fa-chevron-right tipo-card__chev" aria-hidden="true"></i>
+      <span class="tipo-card__icon" style="background: var(--color-{{ tipo.color }}-light); color: var(--color-{{ tipo.color }});">
+        <i class="fa-solid fa-{{ tipo.icono }}" aria-hidden="true"></i>
+      </span>
+      <h3 class="section-title">{{ tipo.nombre }}</h3>
+    </span>
+    <span class="tipo-card__meta">
+      <span class="badge badge--secondary">{{ tipo.documentos|length }} documento{{ tipo.documentos|length|pluralize:"s" }}</span>
+    </span>
+  </summary>
+  <div class="tipo-card__body">
+    <div class="doc-grid">
+      {% for doc in tipo.documentos %}
+      {% include 'documentos/_doc_card_departamento.html' with doc=doc tipo=tipo %}
+      {% endfor %}
+    </div>
+  </div>
+</details>
+{% endfor %}

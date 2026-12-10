@@ -1051,3 +1051,217 @@ class DepartamentoVigenciaPanelTest(BaseDocumentosTest):
         resp = self._get({'clasificacion': 'publico'})
         self.assertContains(resp, '?vigencia=vencido&clasificacion=publico')
 
+
+class OptimizacionLote2AutenticacionTest(BaseDocumentosTest):
+    """Lote 2: dashboard aggregate y orden/agregación en gestionar_usuarios."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+
+    def test_dashboard_totales_con_aggregate(self):
+        from documentos.models import Documento
+
+        self.client.force_login(self.user_jefe_ti)
+        resp = self.client.get('/inicio/')
+        self.assertEqual(resp.status_code, 200)
+
+        propios = Documento.objects.filter(propietario=self.user_jefe_ti)
+        self.assertEqual(resp.context['total_mis_documentos'], propios.count())
+        self.assertEqual(
+            resp.context['total_activos'],
+            propios.filter(estado='activo').count(),
+        )
+        self.assertEqual(
+            resp.context['total_borradores'],
+            propios.filter(estado='borrador').count(),
+        )
+
+    def test_gestionar_usuarios_sin_warning_paginacion_y_conteos_exactos(self):
+        import warnings
+        from django.core.paginator import UnorderedObjectListWarning
+
+        self.client.force_login(self.user_admin)
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter('always', UnorderedObjectListWarning)
+            resp = self.client.get('/usuarios/')
+
+        self.assertEqual(resp.status_code, 200)
+        unordered = [
+            w for w in captured if issubclass(w.category, UnorderedObjectListWarning)
+        ]
+        self.assertEqual(unordered, [])
+        self.assertEqual(resp.context['total_usuarios'], User.objects.count())
+        self.assertEqual(
+            resp.context['sin_departamento'],
+            PerfilUsuario.objects.filter(departamento__isnull=True).count(),
+        )
+        self.assertEqual(
+            resp.context['sin_cedula_count'],
+            PerfilUsuario.objects.filter(cedula_identidad='').count(),
+        )
+
+
+class NotificacionesOptimizacionLote3Test(BaseDocumentosTest):
+    """Lote 3: endpoint ?solo_conteo=1 y caché fail-open de notificaciones."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+        self.client.force_login(self.user_trabajador)
+
+    def test_solo_conteo_usa_cache_y_omite_listado(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        Notificacion.objects.create(
+            usuario=self.user_trabajador,
+            titulo='Aviso 1',
+            mensaje='Detalle',
+            tipo='sistema',
+        )
+
+        resp1 = self.client.get('/api/notificaciones/?solo_conteo=1')
+        self.assertEqual(resp1.status_code, 200)
+        data1 = resp1.json()
+        self.assertEqual(data1, {'no_leidas': 1})
+        self.assertNotIn('notificaciones', data1)
+
+        # Segunda llamada: no debe consultar autenticacion_notificacion.
+        with CaptureQueriesContext(connection) as ctx:
+            resp2 = self.client.get('/api/notificaciones/?solo_conteo=1')
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.json(), {'no_leidas': 1})
+        queries_notif = [
+            q['sql'] for q in ctx if 'autenticacion_notificacion' in q['sql'].lower()
+        ]
+        self.assertEqual(queries_notif, [])
+
+    def test_invalidacion_al_crear_marcar_una_y_marcar_todas(self):
+        n1 = Notificacion.objects.create(
+            usuario=self.user_trabajador,
+            titulo='N1',
+            mensaje='m1',
+            tipo='sistema',
+        )
+        self.assertEqual(
+            self.client.get('/api/notificaciones/?solo_conteo=1').json()['no_leidas'],
+            1,
+        )
+
+        # Nueva notificación invalida el caché automáticamente.
+        Notificacion.objects.create(
+            usuario=self.user_trabajador,
+            titulo='N2',
+            mensaje='m2',
+            tipo='sistema',
+        )
+        self.assertEqual(
+            self.client.get('/api/notificaciones/?solo_conteo=1').json()['no_leidas'],
+            2,
+        )
+
+        # Marcar una individual como leída invalida vía post_save.
+        self.assertEqual(
+            self.client.post(f'/api/notificaciones/{n1.id}/leer/').status_code, 200,
+        )
+        self.assertEqual(
+            self.client.get('/api/notificaciones/?solo_conteo=1').json()['no_leidas'],
+            1,
+        )
+
+        # Marcar todas invalida explícitamente pese a usar .update().
+        self.assertEqual(
+            self.client.post('/api/notificaciones/leer-todas/').status_code, 200,
+        )
+        self.assertEqual(
+            self.client.get('/api/notificaciones/?solo_conteo=1').json()['no_leidas'],
+            0,
+        )
+
+        # El modo completo conserva listado + conteo.
+        full = self.client.get('/api/notificaciones/').json()
+        self.assertIn('notificaciones', full)
+        self.assertEqual(len(full['notificaciones']), 2)
+        self.assertEqual(full['no_leidas'], 0)
+
+
+class FotoPerfilOptimizacionLote3Test(BaseDocumentosTest):
+    """Lote 3: redimensionado automático (<= 256x256) y validación de foto_perfil."""
+
+    def _imagen_png_grande(self, width=1200, height=900):
+        from io import BytesIO
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buf = BytesIO()
+        img = Image.new('RGB', (width, height), color=(24, 110, 185))
+        img.save(buf, format='PNG')
+        raw = buf.getvalue()
+        return SimpleUploadedFile('foto_grande.png', raw, content_type='image/png')
+
+    def test_foto_perfil_redimensiona_vía_post_y_form(self):
+        import shutil
+        import tempfile
+        from PIL import Image
+        from django.test import override_settings
+        from django.urls import reverse
+        from autenticacion.forms import EditarPerfilForm, FotoPerfilForm
+
+        tmp_media = tempfile.mkdtemp(prefix='polidoc_media_perfil_')
+        self.addCleanup(shutil.rmtree, tmp_media, True)
+
+        with override_settings(MEDIA_ROOT=tmp_media):
+            perfil = self.user_trabajador.perfil
+            archivo1 = self._imagen_png_grande(1200, 900)
+            form = FotoPerfilForm(data={}, files={'foto_perfil': archivo1}, instance=perfil)
+            self.assertTrue(form.is_valid(), form.errors)
+            form.save()
+
+            with Image.open(perfil.foto_perfil.path) as guardada:
+                self.assertLessEqual(guardada.width, 256)
+                self.assertLessEqual(guardada.height, 256)
+                self.assertEqual(guardada.size, (256, 192))
+
+            # Editar datos sin subir foto nueva cuando ya existe foto_perfil funciona.
+            edit_form = EditarPerfilForm(
+                data={
+                    'email': 'trab@policlinica.local',
+                    'telefono': '+584141234567',
+                    'biografia': 'Bio corta',
+                },
+                instance=perfil,
+            )
+            self.assertTrue(edit_form.is_valid(), edit_form.errors)
+            edit_form.save()
+
+            # Subida vía POST /perfil/ con accion=guardar_foto también optimiza.
+            client = Client()
+            client.force_login(self.user_trabajador)
+            archivo2 = self._imagen_png_grande(800, 800)
+            resp = client.post(
+                reverse('autenticacion:perfil'),
+                {'accion': 'guardar_foto', 'foto_perfil': archivo2},
+            )
+            self.assertRedirects(resp, reverse('autenticacion:perfil'))
+            perfil.refresh_from_db()
+            with Image.open(perfil.foto_perfil.path) as guardada2:
+                self.assertEqual(guardada2.size, (256, 256))
+
+    def test_bytes_corruptos_rechazados(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from autenticacion.forms import FotoPerfilForm
+
+        falso = SimpleUploadedFile(
+            'falso.jpg',
+            b'no es una imagen real',
+            content_type='image/jpeg',
+        )
+        form = FotoPerfilForm(
+            data={},
+            files={'foto_perfil': falso},
+            instance=self.user_trabajador.perfil,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn('El archivo no es una imagen válida.', form.errors['foto_perfil'])
+

@@ -13,6 +13,9 @@
   var mq = window.matchMedia('(max-width: 768px)');
   var STORAGE_KEY = 'polidoc:sidebar';
   var GROUP_KEY_PREFIX = 'polidoc:sidebar:group:';
+  var sidebarStyle = sidebar.getAttribute('data-sidebar-style') || 'clasico';
+  var accordionMode = sidebar.getAttribute('data-sidebar-accordion') || 'independiente';
+  var isExclusive = accordionMode === 'exclusivo';
 
   /* ---------- helpers ---------- */
 
@@ -62,49 +65,94 @@
     return group.getAttribute('data-group') || '';
   }
 
+  function groupStorageKey(group) {
+    return GROUP_KEY_PREFIX + sidebarStyle + ':' + groupId(group);
+  }
+
   function setGroupOpen(group, open, persist) {
     group.classList.toggle('is-open', open);
     var btn = group.querySelector('.sidebar-group-toggle');
     if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (persist) {
       try {
-        localStorage.setItem(GROUP_KEY_PREFIX + groupId(group), open ? '1' : '0');
+        localStorage.setItem(groupStorageKey(group), open ? '1' : '0');
       } catch (e) {}
     }
   }
 
   function storedGroup(group) {
     try {
-      return localStorage.getItem(GROUP_KEY_PREFIX + groupId(group));
+      return localStorage.getItem(groupStorageKey(group));
     } catch (e) {
       return null;
     }
   }
 
-  function initGroups() {
-    groups.forEach(function (group) {
-      // El grupo que contiene la página activa manda: se abre siempre.
-      if (group.classList.contains('has-active')) {
-        setGroupOpen(group, true, false);
-      } else {
-        var saved = storedGroup(group);
-        if (saved !== null) {
-          setGroupOpen(group, saved === '1', false);
-        } else {
-          setGroupOpen(group, group.classList.contains('is-open'), false);
-        }
+  function closeOtherGroups(exceptGroup, persist) {
+    groups.forEach(function (other) {
+      if (other !== exceptGroup) {
+        setGroupOpen(other, false, persist);
       }
+    });
+  }
 
+  function initGroups() {
+    if (isExclusive) {
+      var targetGroup = null;
+      groups.forEach(function (group) {
+        if (!targetGroup && group.classList.contains('has-active')) {
+          targetGroup = group;
+        }
+      });
+      if (!targetGroup) {
+        groups.forEach(function (group) {
+          if (!targetGroup && storedGroup(group) === '1') {
+            targetGroup = group;
+          }
+        });
+      }
+      if (!targetGroup) {
+        groups.forEach(function (group) {
+          if (!targetGroup && storedGroup(group) === null && group.classList.contains('is-open')) {
+            targetGroup = group;
+          }
+        });
+      }
+      groups.forEach(function (group) {
+        setGroupOpen(group, group === targetGroup, false);
+      });
+    } else {
+      groups.forEach(function (group) {
+        // El grupo que contiene la página activa manda: se abre siempre.
+        if (group.classList.contains('has-active')) {
+          setGroupOpen(group, true, false);
+        } else {
+          var saved = storedGroup(group);
+          if (saved !== null) {
+            setGroupOpen(group, saved === '1', false);
+          } else {
+            setGroupOpen(group, group.classList.contains('is-open'), false);
+          }
+        }
+      });
+    }
+
+    groups.forEach(function (group) {
       var btn = group.querySelector('.sidebar-group-toggle');
       if (!btn) return;
       btn.addEventListener('click', function () {
         if (!isMobile() && sidebar.classList.contains('collapsed')) {
           // Modo iconos: un click = expandir la sidebar + abrir el grupo.
           setCollapsed(false);
+          if (isExclusive) closeOtherGroups(group, true);
           setGroupOpen(group, true, true);
           return;
         }
-        setGroupOpen(group, !group.classList.contains('is-open'), true);
+        var willOpen = !group.classList.contains('is-open');
+        if (willOpen && isExclusive) {
+          closeOtherGroups(group, true);
+        }
+        setGroupOpen(group, willOpen, true);
       });
     });
   }

@@ -1,0 +1,71 @@
+<section class="form-card profile-section-card" id="firma-electronica">
+  <div class="form-card-header profile-card-header-row">
+    <div>
+      <h3><i class="fa-solid fa-signature" aria-hidden="true"></i> Firma electrónica (PIN SES)</h3>
+      <p class="profile-section-subtitle">PIN local para firmar aprobaciones y distribuciones. No es tu contraseña de red.</p>
+    </div>
+    {% if credencial and credencial.esta_bloqueada %}
+    <span class="profile-status-pill profile-status-pill--danger">
+      <i class="fa-solid fa-lock" aria-hidden="true"></i> Bloqueado temporalmente
+    </span>
+    {% elif credencial %}
+    <span class="profile-status-pill profile-status-pill--success">
+      <i class="fa-solid fa-shield-halved" aria-hidden="true"></i> PIN configurado
+    </span>
+    {% else %}
+    <span class="profile-status-pill profile-status-pill--warning">
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Sin configurar
+    </span>
+    {% endif %}
+  </div>
+
+  <form method="post" action="{% url 'autenticacion:perfil_pin' %}">
+    {% csrf_token %}
+    <div class="form-card-body profile-form">
+      {% if credencial %}
+      <p class="profile-section-note">
+        Tu PIN de firma está activo{% if credencial.esta_bloqueada %} — bloqueado temporalmente por intentos fallidos{% endif %}. Puedes renovarlo ingresando un nuevo código de 4 a 12 dígitos.
+      </p>
+      {% else %}
+      <p class="profile-section-note">
+        Aún no tienes PIN de firma. Créalo para poder aprobar y distribuir documentos oficialmente.
+      </p>
+      {% endif %}
+
+      <div class="profile-two-col">
+        <div class="profile-form-group">
+          <label class="form-label" for="id_pin_firma">{% if credencial %}Nuevo PIN{% else %}PIN{% endif %}</label>
+          <input type="password"
+                 id="id_pin_firma"
+                 name="pin"
+                 inputmode="numeric"
+                 autocomplete="new-password"
+                 class="form-input"
+                 required
+                 minlength="4"
+                 maxlength="12"
+                 placeholder="4 a 12 dígitos">
+        </div>
+        <div class="profile-form-group">
+          <label class="form-label" for="id_pin_firma_confirm">Confirmar PIN</label>
+          <input type="password"
+                 id="id_pin_firma_confirm"
+                 name="pin2"
+                 inputmode="numeric"
+                 autocomplete="new-password"
+                 class="form-input"
+                 required
+                 minlength="4"
+                 maxlength="12"
+                 placeholder="Repite el PIN">
+        </div>
+      </div>
+    </div>
+    <div class="form-card-footer">
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-key" aria-hidden="true"></i>
+        {% if credencial %}Cambiar PIN{% else %}Crear PIN{% endif %}
+      </button>
+    </div>
+  </form>
+</section>

@@ -392,6 +392,28 @@
   {% endif %}
 </div>
 {% endfor %}
+
+{% if descargas.has_other_pages %}
+<nav class="pagination" aria-label="Paginación de descargas">
+  {% if descargas.has_previous %}
+  <a href="?page_descargas={{ descargas.previous_page_number }}&estado={{ filtro_estado|urlencode }}&tipo_accion={{ filtro_tipo|urlencode }}">&laquo; Anterior</a>
+  {% else %}
+  <span class="disabled">&laquo; Anterior</span>
+  {% endif %}
+  {% for num in descargas.paginator.page_range %}
+  {% if descargas.number == num %}
+  <span class="current">{{ num }}</span>
+  {% elif num > descargas.number|add:'-3' and num < descargas.number|add:'3' %}
+  <a href="?page_descargas={{ num }}&estado={{ filtro_estado|urlencode }}&tipo_accion={{ filtro_tipo|urlencode }}">{{ num }}</a>
+  {% endif %}
+  {% endfor %}
+  {% if descargas.has_next %}
+  <a href="?page_descargas={{ descargas.next_page_number }}&estado={{ filtro_estado|urlencode }}&tipo_accion={{ filtro_tipo|urlencode }}">Siguiente &raquo;</a>
+  {% else %}
+  <span class="disabled">Siguiente &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endif %}
 
 {% if planillas %}
@@ -468,6 +490,28 @@
   {% endif %}
 </div>
 {% endfor %}
+
+{% if planillas.has_other_pages %}
+<nav class="pagination" aria-label="Paginación de planillas">
+  {% if planillas.has_previous %}
+  <a href="?page_planillas={{ planillas.previous_page_number }}&estado={{ filtro_estado|urlencode }}&tipo_accion={{ filtro_tipo|urlencode }}">&laquo; Anterior</a>
+  {% else %}
+  <span class="disabled">&laquo; Anterior</span>
+  {% endif %}
+  {% for num in planillas.paginator.page_range %}
+  {% if planillas.number == num %}
+  <span class="current">{{ num }}</span>
+  {% elif num > planillas.number|add:'-3' and num < planillas.number|add:'3' %}
+  <a href="?page_planillas={{ num }}&estado={{ filtro_estado|urlencode }}&tipo_accion={{ filtro_tipo|urlencode }}">{{ num }}</a>
+  {% endif %}
+  {% endfor %}
+  {% if planillas.has_next %}
+  <a href="?page_planillas={{ planillas.next_page_number }}&estado={{ filtro_estado|urlencode }}&tipo_accion={{ filtro_tipo|urlencode }}">Siguiente &raquo;</a>
+  {% else %}
+  <span class="disabled">Siguiente &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endif %}
 
 {% if not solicitudes and not descargas and not planillas %}

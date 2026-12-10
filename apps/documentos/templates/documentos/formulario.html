@@ -229,9 +229,9 @@
               </div>
                 {% elif field.name != 'procedimientos' and field.name != 'departamentos_afectados' and field.name != 'documentos_relacionados' and field.name != 'responsables' and field.name != 'participantes' and field.name != 'afecta_todos' %}
               <div class="form-group {% if field.field.widget.input_type == 'textarea' or field.field.widget.input_type == 'file' %}form-group-full{% endif %}">
-                <label class="form-label">{{ field.label }}{% if field.help_text %}<span class="form-label-help" data-tooltip="{{ field.help_text }}" data-tooltip-position="right" tabindex="0" aria-label="{{ field.help_text }}"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>{% endif %}</label>
+                <label class="form-label">{{ field.label }}{% if field.help_text %}<span class="form-label-help" data-tooltip="{{ field.help_text }}" data-tooltip-position="right" tabindex="0" aria-label="{{ field.help_text }}"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>{% elif field.name == 'archivo' %}<span class="form-label-help" data-tooltip="Archivo principal del documento que pasará por revisión y aprobación." data-tooltip-position="right" tabindex="0" aria-label="Archivo principal del documento que pasará por revisión y aprobación."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>{% endif %}</label>
                 {% if field.field.widget.input_type == 'file' %}
-                {% include 'documentos/_file_upload_field.html' with field=field %}
+                {% include 'documentos/_file_upload_field.html' with field=field descripcion='Sube el borrador o versión oficial del documento (basado en la plantilla elegida si aplica). Quedará registrado como el archivo de esta versión.' %}
                 {% else %}
                 {{ field }}
                 {% endif %}

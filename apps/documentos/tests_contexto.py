@@ -16,8 +16,10 @@ from pypdf import PdfReader
 from tests_base import BaseDocumentosTest, MONGO_PATCH_TARGET
 
 from documentos.models import (
+    AccesoApartado,
     AnalisisContextoAnual,
     DelegacionJefatura,
+    Departamento,
     EvaluacionRiesgo,
     FactorContexto,
     PlanTratamientoContexto,
@@ -1021,3 +1023,342 @@ class SeguimientoGerenciaGeneralTest(BaseContextoTest):
             self.client.get(reverse('documentos:contexto_descargar', args=[a_ti.uuid, 'xlsx'])).status_code,
             404,
         )
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class AccesosNominalesContextoTest(BaseContextoTest):
+    """Pruebas de concesiones nominales (ver/editar, global/por depto) en Contexto Anual."""
+
+    def test_solo_admin_gestiona_accesos_y_ve_boton_y_auditoria(self):
+        # Trabajador/coordinador bloqueados sin acceso
+        for usr in (self.user_trabajador, self.user_coordinador):
+            self.client.force_login(usr)
+            r_get = self.client.get(reverse('documentos:contexto_accesos'))
+            self.assertEqual(r_get.status_code, 302)
+            r_post = self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_trabajador.id,
+                'nivel': 'ver',
+                'departamento_id': '',
+            })
+            self.assertEqual(r_post.status_code, 302)
+            self.assertEqual(AccesoApartado.objects.count(), 0)
+
+        # Jefes (TI y GG) tampoco ven el botón ni acceden a contexto_accesos
+        for usr in (self.user_jefe_ti, self.user_jefe_gg):
+            self.client.force_login(usr)
+            r_lista = self.client.get(reverse('documentos:contexto_lista'))
+            self.assertEqual(r_lista.status_code, 200)
+            self.assertNotContains(r_lista, reverse('documentos:contexto_accesos'))
+            self.assertRedirects(
+                self.client.get(reverse('documentos:contexto_accesos')),
+                reverse('documentos:contexto_lista'),
+                fetch_redirect_response=False,
+            )
+
+        # Admin sí ve botón, otorga, actualiza nivel y revoca con auditoría ISO
+        self.client.force_login(self.user_admin)
+        r_adm_lista = self.client.get(reverse('documentos:contexto_lista'))
+        self.assertContains(r_adm_lista, reverse('documentos:contexto_accesos'))
+
+        r_adm_get = self.client.get(reverse('documentos:contexto_accesos'))
+        self.assertEqual(r_adm_get.status_code, 200)
+
+        # Rechaza asignar a un administrador
+        self.client.post(reverse('documentos:contexto_accesos'), {
+            'usuario_id': self.user_admin.id,
+            'nivel': 'ver',
+            'departamento_id': '',
+        })
+        self.assertEqual(AccesoApartado.objects.count(), 0)
+
+        # Otorga (ver, Todos) a user_trabajador
+        with patch('documentos.views_contexto.registrar_log_iso') as mock_audit:
+            r_grant = self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_trabajador.id,
+                'nivel': 'ver',
+                'departamento_id': '',
+            })
+        self.assertRedirects(r_grant, reverse('documentos:contexto_accesos'))
+        mock_audit.assert_called_once()
+        self.assertEqual(mock_audit.call_args.kwargs['accion_tipo'], 'contexto_acceso_otorgado')
+
+        acc = AccesoApartado.objects.get(
+            apartado=AccesoApartado.APARTADO_CONTEXTO_ANUAL,
+            usuario=self.user_trabajador,
+            departamento__isnull=True,
+        )
+        self.assertTrue(acc.activo)
+        self.assertEqual(acc.nivel, 'ver')
+
+        # Actualizar mismo usuario+alcance reutiliza fila (sin duplicar)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_trabajador.id,
+                'nivel': 'editar',
+                'departamento_id': '',
+            })
+        self.assertEqual(AccesoApartado.objects.count(), 1)
+        acc.refresh_from_db()
+        self.assertEqual(acc.nivel, 'editar')
+
+        # Revocar conserva la traza en BD con activo=False y audita
+        with patch('documentos.views_contexto.registrar_log_iso') as mock_rev:
+            r_rev = self.client.post(
+                reverse('documentos:contexto_acceso_revocar', args=[acc.id]),
+            )
+        self.assertRedirects(r_rev, reverse('documentos:contexto_accesos'))
+        mock_rev.assert_called_once()
+        self.assertEqual(mock_rev.call_args.kwargs['accion_tipo'], 'contexto_acceso_revocado')
+        acc.refresh_from_db()
+        self.assertFalse(acc.activo)
+
+    def test_usuario_nominal_ver_global_y_acotado_por_departamento(self):
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        a_th = self._poblar_analisis_ejemplo(self.depto_th, anio=2026, usuario=self.user_jefe_th)
+
+        # 1. Trabajador con (ver, Todos) ve sidebar, KPIs, todos los deptos y descarga XLSX sin poder editar
+        self.client.force_login(self.user_admin)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_trabajador.id,
+                'nivel': 'ver',
+                'departamento_id': '',
+            })
+        acc_global = AccesoApartado.objects.get(usuario=self.user_trabajador, departamento__isnull=True)
+
+        self.client.force_login(self.user_trabajador)
+        r_home = self.client.get(reverse('documentos:mis_documentos'))
+        self.assertContains(r_home, reverse('documentos:contexto_lista'))
+
+        r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertTrue(r_lista.context['ve_todos_deptos'])
+        self.assertEqual(r_lista.context['departamentos'], [])
+        self.assertContains(r_lista, 'TI-FOR-022')
+        self.assertContains(r_lista, 'TH-FOR-022')
+
+        r_ws_ti = self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid]))
+        self.assertEqual(r_ws_ti.status_code, 200)
+        self.assertFalse(r_ws_ti.context['puede_editar'])
+        self.assertNotContains(r_ws_ti, 'id="btn-guardar-activo"')
+
+        r_xlsx = self.client.get(reverse('documentos:contexto_descargar', args=[a_ti.uuid, 'xlsx']))
+        self.assertEqual(r_xlsx.status_code, 200)
+        b''.join(r_xlsx.streaming_content)
+        r_xlsx.close()
+
+        # Bloqueado de iniciar, guardar API o enviar/aprobar
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_gg.id,
+            'anio': 2026,
+        })
+        self.assertFalse(AnalisisContextoAnual.objects.filter(departamento=self.depto_gg, anio=2026).exists())
+
+        r_api = self.client.post(
+            reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
+            data=json.dumps({'factores': []}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_api.status_code, 403)
+
+        for accion in ('enviar', 'aprobar'):
+            self.client.post(
+                reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+                {'accion': accion},
+            )
+            a_ti.refresh_from_db()
+            self.assertEqual(a_ti.estado, 'borrador')
+
+        # 2. Revocar global y conceder (ver, solo TI) -> ve TI, no ve TH
+        self.client.force_login(self.user_admin)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_acceso_revocar', args=[acc_global.id]))
+            self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_trabajador.id,
+                'nivel': 'ver',
+                'departamento_id': str(self.depto_ti.id),
+            })
+
+        self.client.force_login(self.user_trabajador)
+        r_lista_ti = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertEqual(r_lista_ti.status_code, 200)
+        self.assertFalse(r_lista_ti.context['ve_todos_deptos'])
+        self.assertContains(r_lista_ti, 'TI-FOR-022')
+        self.assertNotContains(r_lista_ti, 'TH-FOR-022')
+
+        self.assertEqual(
+            self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid])).status_code,
+            200,
+        )
+        self.assertRedirects(
+            self.client.get(reverse('documentos:contexto_workspace', args=[a_th.uuid])),
+            reverse('documentos:contexto_lista'),
+            fetch_redirect_response=False,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
+                data=json.dumps({'factores': []}),
+                content_type='application/json',
+            ).status_code,
+            403,
+        )
+
+    def test_usuario_nominal_editar_por_depto_y_global_respeta_aprobacion_admin(self):
+        # 1. Coordinador con (editar, TI) inicia y edita TI, pero no ve TH ni puede aprobar
+        self.client.force_login(self.user_admin)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_coordinador.id,
+                'nivel': 'editar',
+                'departamento_id': str(self.depto_ti.id),
+            })
+
+        self.client.force_login(self.user_coordinador)
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_ti.id,
+            'anio': 2026,
+        })
+        a_ti = AnalisisContextoAnual.objects.get(departamento=self.depto_ti, anio=2026)
+
+        r_fac = self.client.post(
+            reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
+            data=json.dumps({'factores': [{
+                'herramienta': 'porter',
+                'dimension': 'nuevos_competidores',
+                'clasificacion': 'F',
+                'descripcion': 'Factor editado por delegado nominal',
+            }]}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_fac.status_code, 200)
+
+        # Enviar a revisión permitido; aprobar bloqueado; ya en revisión no puede editar
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+            {'accion': 'enviar'},
+        )
+        a_ti.refresh_from_db()
+        self.assertEqual(a_ti.estado, 'en_revision')
+
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+            {'accion': 'aprobar'},
+        )
+        a_ti.refresh_from_db()
+        self.assertEqual(a_ti.estado, 'en_revision')
+
+        self.assertEqual(
+            self.client.post(
+                reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
+                data=json.dumps({'factores': []}),
+                content_type='application/json',
+            ).status_code,
+            403,
+        )
+
+        # TH sigue bloqueado
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_th.id,
+            'anio': 2026,
+        })
+        self.assertFalse(AnalisisContextoAnual.objects.filter(departamento=self.depto_th, anio=2026).exists())
+
+        # 2. Concesión (editar, Todos) habilita iniciar/editar/enviar en TH, sigue sin aprobar
+        self.client.force_login(self.user_admin)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_coordinador.id,
+                'nivel': 'editar',
+                'departamento_id': '',
+            })
+
+        self.client.force_login(self.user_coordinador)
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_th.id,
+            'anio': 2026,
+        })
+        a_th = AnalisisContextoAnual.objects.get(departamento=self.depto_th, anio=2026)
+
+        r_fac_th = self.client.post(
+            reverse('documentos:api_contexto_guardar_factores', args=[a_th.uuid]),
+            data=json.dumps({'factores': [{
+                'herramienta': 'porter',
+                'dimension': 'nuevos_competidores',
+                'clasificacion': 'O',
+                'descripcion': 'Factor TH editado con permiso global',
+            }]}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_fac_th.status_code, 200)
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_th.uuid]),
+            {'accion': 'enviar'},
+        )
+        a_th.refresh_from_db()
+        self.assertEqual(a_th.estado, 'en_revision')
+
+        # Admin aprueba y coordinador ya no edita
+        self.client.force_login(self.user_admin)
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_th.uuid]),
+            {'accion': 'aprobar'},
+        )
+        a_th.refresh_from_db()
+        self.assertEqual(a_th.estado, 'aprobado')
+
+        self.client.force_login(self.user_coordinador)
+        r_ws_ap = self.client.get(reverse('documentos:contexto_workspace', args=[a_th.uuid]))
+        self.assertFalse(r_ws_ap.context['puede_editar'])
+
+    def test_regla_aditiva_jefe_ti_con_ver_global_y_revocacion_inmediata(self):
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        a_th = self._poblar_analisis_ejemplo(self.depto_th, anio=2026, usuario=self.user_jefe_th)
+
+        # Jefe TI con permiso adicional (ver, Todos) ve todo pero solo edita TI
+        self.client.force_login(self.user_admin)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_accesos'), {
+                'usuario_id': self.user_jefe_ti.id,
+                'nivel': 'ver',
+                'departamento_id': '',
+            })
+        acc = AccesoApartado.objects.get(usuario=self.user_jefe_ti, departamento__isnull=True)
+
+        self.client.force_login(self.user_jefe_ti)
+        r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertTrue(r_lista.context['ve_todos_deptos'])
+        self.assertContains(r_lista, 'TI-FOR-022')
+        self.assertContains(r_lista, 'TH-FOR-022')
+
+        r_ws_ti = self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid]))
+        self.assertTrue(r_ws_ti.context['puede_editar'])
+
+        r_ws_th = self.client.get(reverse('documentos:contexto_workspace', args=[a_th.uuid]))
+        self.assertEqual(r_ws_th.status_code, 200)
+        self.assertFalse(r_ws_th.context['puede_editar'])
+
+        self.assertEqual(
+            self.client.post(
+                reverse('documentos:api_contexto_guardar_factores', args=[a_th.uuid]),
+                data=json.dumps({'factores': []}),
+                content_type='application/json',
+            ).status_code,
+            403,
+        )
+
+        # Revocar deja a Jefe TI nuevamente aislado solo a su propio departamento TI
+        self.client.force_login(self.user_admin)
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            self.client.post(reverse('documentos:contexto_acceso_revocar', args=[acc.id]))
+
+        self.client.force_login(self.user_jefe_ti)
+        r_lista_post = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertFalse(r_lista_post.context['ve_todos_deptos'])
+        self.assertNotContains(r_lista_post, 'TH-FOR-022')
+        self.assertRedirects(
+            self.client.get(reverse('documentos:contexto_workspace', args=[a_th.uuid])),
+            reverse('documentos:contexto_lista'),
+            fetch_redirect_response=False,
+        )
+

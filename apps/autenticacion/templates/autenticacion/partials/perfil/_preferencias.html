@@ -1,0 +1,92 @@
+<section class="form-card profile-section-card" id="preferencias-navegacion">
+  <div class="form-card-header profile-card-header-row">
+    <div>
+      <h3><i class="fa-solid fa-sliders" aria-hidden="true"></i> Interfaz, perfil y menú lateral</h3>
+      <p class="profile-section-subtitle">Elige la distribución visual de Mi Perfil y cómo se organizan las opciones del menú izquierdo.</p>
+    </div>
+  </div>
+
+  {% with perfil_estilo_actual=sidebar_form.perfil_estilo.value|default:perfil.perfil_estilo estilo_actual=sidebar_form.sidebar_estilo.value|default:perfil.sidebar_estilo acordeon_actual=sidebar_form.sidebar_acordeon.value|default:perfil.sidebar_acordeon %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="accion" value="guardar_sidebar">
+
+    <div class="form-card-body profile-form profile-form--spacious">
+      <div class="sidebar-pref-section">
+        <label class="form-label">Diseño de Mi Perfil</label>
+        <div class="profile-layout-grid">
+          {% for layout in perfil_estilos_meta %}
+          <label class="sidebar-pref-option">
+            <input type="radio" name="perfil_estilo" value="{{ layout.id }}"
+                   {% if perfil_estilo_actual == layout.id %}checked{% endif %}>
+            <div class="sidebar-pref-content">
+              <div class="sidebar-pref-title-row">
+                <span class="sidebar-pref-title">{{ layout.titulo }}</span>
+                {% if layout.badge %}
+                <span class="sidebar-pref-badge">{{ layout.badge }}</span>
+                {% endif %}
+              </div>
+              <span class="sidebar-pref-desc">{{ layout.descripcion }}</span>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% if sidebar_form.perfil_estilo.errors %}
+        <p class="profile-field-error">{{ sidebar_form.perfil_estilo.errors.0 }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sidebar-pref-section">
+        <label class="form-label">Organización del menú lateral</label>
+        <div class="sidebar-pref-grid">
+          {% for estilo in sidebar_estilos_meta %}
+          <label class="sidebar-pref-option">
+            <input type="radio" name="sidebar_estilo" value="{{ estilo.id }}"
+                   {% if estilo_actual == estilo.id %}checked{% endif %}>
+            <div class="sidebar-pref-content">
+              <div class="sidebar-pref-title-row">
+                <span class="sidebar-pref-title">{{ estilo.titulo }}</span>
+                {% if estilo.badge %}
+                <span class="sidebar-pref-badge">{{ estilo.badge }}</span>
+                {% endif %}
+              </div>
+              <span class="sidebar-pref-desc">{{ estilo.descripcion }}</span>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% if sidebar_form.sidebar_estilo.errors %}
+        <p class="profile-field-error">{{ sidebar_form.sidebar_estilo.errors.0 }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sidebar-pref-section">
+        <label class="form-label">Comportamiento de los grupos del menú</label>
+        <div class="sidebar-pref-accordion-grid">
+          {% for opcion in sidebar_acordeon_meta %}
+          <label class="sidebar-pref-option">
+            <input type="radio" name="sidebar_acordeon" value="{{ opcion.id }}"
+                   {% if acordeon_actual == opcion.id %}checked{% endif %}>
+            <div class="sidebar-pref-content">
+              <div class="sidebar-pref-title-row">
+                <span class="sidebar-pref-title">{{ opcion.titulo }}</span>
+              </div>
+              <span class="sidebar-pref-desc">{{ opcion.descripcion }}</span>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% if sidebar_form.sidebar_acordeon.errors %}
+        <p class="profile-field-error">{{ sidebar_form.sidebar_acordeon.errors.0 }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="form-card-footer">
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-check" aria-hidden="true"></i> Guardar preferencias
+      </button>
+    </div>
+  </form>
+  {% endwith %}
+</section>

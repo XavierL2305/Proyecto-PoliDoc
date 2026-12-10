@@ -257,9 +257,14 @@ def dashboard_view(request):
     perfil = getattr(user, 'perfil', None)
 
     mis_documentos_qs = Documento.objects.filter(propietario=user)
-    total_mis_documentos = mis_documentos_qs.count()
-    total_activos = mis_documentos_qs.filter(estado='activo').count()
-    total_borradores = mis_documentos_qs.filter(estado='borrador').count()
+    resumen_docs = mis_documentos_qs.aggregate(
+        total=Count('id'),
+        activos=Count('id', filter=Q(estado='activo')),
+        borradores=Count('id', filter=Q(estado='borrador')),
+    )
+    total_mis_documentos = resumen_docs['total'] or 0
+    total_activos = resumen_docs['activos'] or 0
+    total_borradores = resumen_docs['borradores'] or 0
 
     # Solicitudes de descarga pendientes (para jefes, delegados y admins)
     solicitudes_pendientes = 0
@@ -269,7 +274,9 @@ def dashboard_view(request):
             documento__departamento=perfil.departamento
         ).count()
 
-    notificaciones_no_leidas = Notificacion.objects.filter(usuario=user, leida=False).count()
+    from .api import conteo_no_leidas
+
+    notificaciones_no_leidas = conteo_no_leidas(user)
 
     # Panel de vigencia del departamento (jefes y delegados; el mismo cálculo
     # que la página de Documentos por Departamento, reutilizado desde services).
@@ -278,7 +285,12 @@ def dashboard_view(request):
         conteos_vigencia = calcular_conteos_vigencia([perfil.departamento], '', user)
 
     ultimos_documentos = mis_documentos_qs.select_related('departamento').order_by('-fecha_modificacion')[:10]
-    ultimas_versiones = VersionDocumento.objects.filter(creado_por=user).select_related('documento')[:5]
+    ultimas_versiones = (
+        VersionDocumento.objects
+        .filter(creado_por=user)
+        .select_related('documento')
+        .defer('datos_organigrama', 'datos_dpr')[:5]
+    )
     logs_recientes = obtener_logs(usuario=user.username, limite=5)
 
     context = {
@@ -404,6 +416,7 @@ def _confirmar_cedula(request, perfil):
 
     from .services.rrhh_sync import validar_y_limpiar_cedula
 
+    request.session['perfil_tab_activo'] = 'cedula'
     pendiente = request.session.pop('cedula_pendiente_rrhh', None)
     if not pendiente:
         messages.error(
@@ -450,9 +463,20 @@ def perfil_usuario(request):
     """Ver y editar perfil del usuario, incluida la cédula verificada en RRHH."""
     from django.contrib import messages
 
-    from .forms import CedulaForm, EditarPerfilForm
+    from .forms import (
+        CedulaForm,
+        EditarPerfilForm,
+        FotoPerfilForm,
+        PreferenciasSidebarForm,
+    )
     from .services.rrhh_sync import (
         RRHHConexionError, consultar_empleado_por_cedula, rrhh_habilitado,
+    )
+    from .services.sidebar_nav import (
+        ESTILOS_PERFIL,
+        ESTILOS_SIDEBAR,
+        OPCIONES_ACORDEON,
+        PERFIL_ESTILOS_VALIDOS,
     )
 
     perfil, _ = PerfilUsuario.objects.get_or_create(
@@ -463,22 +487,62 @@ def perfil_usuario(request):
     )
     form = EditarPerfilForm(instance=perfil)
     cedula_form = CedulaForm(instance=perfil)
+    sidebar_form = PreferenciasSidebarForm(instance=perfil)
     cedula_pendiente = request.session.get('cedula_pendiente_rrhh')
+    tab_forzado = ''
 
     if request.method == 'POST':
         accion = request.POST.get('accion', '')
 
         if accion == 'cancelar_cedula':
             request.session.pop('cedula_pendiente_rrhh', None)
+            request.session['perfil_tab_activo'] = 'cedula'
             messages.info(request, 'Verificación de cédula cancelada.')
             return redirect('autenticacion:perfil')
 
         if accion == 'confirmar_cedula':
             return _confirmar_cedula(request, perfil)
 
-        if accion == 'buscar_cedula':
+        if accion == 'guardar_foto':
+            anterior_storage = perfil.foto_perfil.storage if perfil.foto_perfil else None
+            anterior_nombre = perfil.foto_perfil.name if perfil.foto_perfil else ''
+            foto_form = FotoPerfilForm(request.POST, request.FILES, instance=perfil)
+            if 'foto_perfil' not in request.FILES:
+                messages.warning(request, 'Selecciona una imagen para actualizar tu foto.')
+            elif foto_form.is_valid():
+                foto_form.save()
+                actual_nombre = perfil.foto_perfil.name if perfil.foto_perfil else ''
+                if (
+                    anterior_nombre
+                    and anterior_nombre != actual_nombre
+                    and anterior_storage
+                    and anterior_storage.exists(anterior_nombre)
+                ):
+                    anterior_storage.delete(anterior_nombre)
+                messages.success(request, 'Foto de perfil actualizada correctamente.')
+            else:
+                error_msg = next(
+                    iter(foto_form.errors.get('foto_perfil', [])),
+                    'No se pudo actualizar la foto de perfil.',
+                )
+                messages.error(request, error_msg)
+            return redirect('autenticacion:perfil')
+
+        if accion == 'guardar_sidebar':
+            sidebar_form = PreferenciasSidebarForm(request.POST, instance=perfil)
+            if sidebar_form.is_valid():
+                sidebar_form.save()
+                request.session['perfil_tab_activo'] = 'preferencias'
+                messages.success(
+                    request, 'Preferencias de interfaz y menú lateral guardadas.',
+                )
+                return redirect('autenticacion:perfil')
+            tab_forzado = 'preferencias'
+        elif accion == 'buscar_cedula':
+            tab_forzado = 'cedula'
             cedula_form = CedulaForm(request.POST, instance=perfil)
             if cedula_form.fields['cedula_identidad'].disabled:
+                request.session['perfil_tab_activo'] = 'cedula'
                 messages.info(
                     request,
                     'Tu cédula ya está verificada; solo un administrador '
@@ -493,6 +557,7 @@ def perfil_usuario(request):
                     _guardar_cedula(
                         request, perfil, cedula, {}, verificado=False,
                     )
+                    request.session['perfil_tab_activo'] = 'cedula'
                     messages.success(
                         request,
                         'Cédula registrada (RRHH no configurado).',
@@ -504,6 +569,7 @@ def perfil_usuario(request):
                     _guardar_cedula(
                         request, perfil, cedula, {}, verificado=False,
                     )
+                    request.session['perfil_tab_activo'] = 'cedula'
                     messages.warning(
                         request,
                         'Cédula guardada. No se pudo validar contra RRHH en '
@@ -536,25 +602,31 @@ def perfil_usuario(request):
                         cedula_pendiente
                     )
         else:
+            anterior_storage = perfil.foto_perfil.storage if perfil.foto_perfil else None
+            anterior_nombre = perfil.foto_perfil.name if perfil.foto_perfil else ''
             form = EditarPerfilForm(
                 request.POST, request.FILES, instance=perfil,
             )
             if form.is_valid():
-                if 'foto_perfil' in request.FILES:
-                    foto_anterior = perfil.foto_perfil
-                    if (
-                        foto_anterior
-                        and foto_anterior.storage.exists(foto_anterior.name)
-                    ):
-                        foto_anterior.delete(save=False)
-
                 form.save()
+                actual_nombre = perfil.foto_perfil.name if perfil.foto_perfil else ''
+                if (
+                    'foto_perfil' in request.FILES
+                    and anterior_nombre
+                    and anterior_nombre != actual_nombre
+                    and anterior_storage
+                    and anterior_storage.exists(anterior_nombre)
+                ):
+                    anterior_storage.delete(anterior_nombre)
+
                 request.user.email = form.cleaned_data.get('email') or ''
                 request.user.save(update_fields=['email'])
+                request.session['perfil_tab_activo'] = 'cuenta'
                 messages.success(
                     request, 'Perfil actualizado correctamente.',
                 )
                 return redirect('autenticacion:perfil')
+            tab_forzado = 'cuenta'
 
     total_docs = Documento.objects.filter(propietario=request.user).count()
 
@@ -574,11 +646,33 @@ def perfil_usuario(request):
         activa=True
     ).count()
 
+    perfil_estilo = (
+        perfil.perfil_estilo
+        if perfil.perfil_estilo in PERFIL_ESTILOS_VALIDOS
+        else 'hero_tabs'
+    )
+    tab_activo = (
+        tab_forzado
+        or ('cedula' if cedula_pendiente else '')
+        or request.session.pop('perfil_tab_activo', '')
+        or 'cuenta'
+    )
+    if tab_activo == 'cedula' and perfil_estilo in ('hero_tabs', 'minimal'):
+        tab_activo = 'cuenta'
+    elif tab_activo == 'actividad' and perfil_estilo == 'minimal':
+        tab_activo = 'cuenta'
+
     from documentos.services.firmas import obtener_credencial
 
     return render(request, 'autenticacion/perfil.html', {
         'form': form,
         'cedula_form': cedula_form,
+        'sidebar_form': sidebar_form,
+        'sidebar_estilos_meta': ESTILOS_SIDEBAR,
+        'sidebar_acordeon_meta': OPCIONES_ACORDEON,
+        'perfil_estilo': perfil_estilo,
+        'perfil_estilos_meta': ESTILOS_PERFIL,
+        'tab_activo': tab_activo,
         'cedula_pendiente': cedula_pendiente,
         'cedula_bloqueada': cedula_form.fields['cedula_identidad'].disabled,
         'perfil': perfil,
@@ -603,6 +697,7 @@ def firmar_pin_perfil(request):
 
     if request.method != 'POST':
         return redirect('autenticacion:perfil')
+    request.session['perfil_tab_activo'] = 'firma'
     try:
         firmas.establecer_pin(
             request.user,
@@ -654,7 +749,11 @@ def gestionar_usuarios(request):
     filtro_estado = request.GET.get('estado', '')
     filtro_depto = request.GET.get('departamento', '')
 
-    usuarios = User.objects.select_related('perfil', 'perfil__departamento').all()
+    usuarios = (
+        User.objects
+        .select_related('perfil', 'perfil__departamento')
+        .order_by('username')
+    )
 
     if buscar:
         usuarios = usuarios.filter(
@@ -682,11 +781,23 @@ def gestionar_usuarios(request):
     page = request.GET.get('page', 1)
     usuarios_page = paginator.get_page(page)
 
-    departamentos = Departamento.objects.filter(activo=True).order_by('nombre')
+    from documentos.cache_utils import departamentos_activos
 
-    total_usuarios = User.objects.count()
-    sin_departamento = PerfilUsuario.objects.filter(departamento__isnull=True).count()
-    sin_cedula_count = PerfilUsuario.objects.filter(cedula_identidad='').count()
+    departamentos = sorted(
+        departamentos_activos(),
+        key=lambda d: (d.nombre or '').lower(),
+    )
+
+    if not buscar and not filtro_estado and not filtro_depto:
+        total_usuarios = paginator.count
+    else:
+        total_usuarios = User.objects.count()
+    resumen_perfiles = PerfilUsuario.objects.aggregate(
+        sin_departamento=Count('id', filter=Q(departamento__isnull=True)),
+        sin_cedula=Count('id', filter=Q(cedula_identidad='')),
+    )
+    sin_departamento = resumen_perfiles['sin_departamento'] or 0
+    sin_cedula_count = resumen_perfiles['sin_cedula'] or 0
 
     return render(request, 'autenticacion/gestionar_usuarios.html', {
         'usuarios': usuarios_page,

@@ -63,6 +63,18 @@
     background: var(--color-bg-alt);
     border-bottom: 1px solid var(--color-border);
   }
+  details.hub-grupo-card > summary.hub-grupo-header {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    border-bottom: none;
+  }
+  details.hub-grupo-card[open] > summary.hub-grupo-header {
+    border-bottom: 1px solid var(--color-border);
+  }
+  details.hub-grupo-card > summary.hub-grupo-header::-webkit-details-marker { display: none; }
+  .hub-grupo-chev { color: var(--color-muted); font-size: 0.75rem; transition: transform 0.2s ease; }
+  details.hub-grupo-card[open] .hub-grupo-chev { transform: rotate(90deg); }
   .hub-grupo-header h2 {
     margin: 0;
     font-size: 0.95rem;
@@ -73,6 +85,29 @@
     gap: 0.5rem;
   }
   .hub-wrap-cell { white-space: normal; overflow-wrap: anywhere; }
+  .hub-filtros {
+    padding: 1rem;
+    margin-bottom: 1rem;
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    align-items: flex-end;
+  }
+  .hub-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    font-size: 0.85rem;
+    color: var(--color-muted);
+  }
+  .hub-toolbar__actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  @media (max-width: 639px) {
+    .hub-filtros .form-group { flex: 1 1 100% !important; }
+    .hub-filtros .btn { width: 100%; justify-content: center; }
+  }
 </style>
 {% endblock %}
 
@@ -135,6 +170,9 @@
            placeholder="Título o código del formato">
   </div>
   <button type="submit" class="btn btn--primary">Filtrar</button>
+  {% if hay_filtros_todos %}
+  <a href="?apartado=todos" class="btn btn--ghost"><i class="fa-solid fa-xmark"></i> Quitar filtros</a>
+  {% endif %}
 </form>
 
 <div class="form-card">
@@ -201,13 +239,68 @@
 
 {% else %}
 <!-- Nivel 2: Catálogo del área seleccionada agrupado por procedimiento -->
+{% if total_formatos_area > 0 or hay_filtros_area %}
+<form method="get" class="form-card hub-filtros" id="hub-filtros-form">
+  <input type="hidden" name="apartado" value="{{ apartado_activo }}">
+  <div class="form-group" style="margin:0;flex:2 1 280px;">
+    <label class="form-label" for="id_hub_q">Buscar</label>
+    <input type="search" name="q" id="id_hub_q" value="{{ q }}" class="form-input"
+           placeholder="Buscar por código, formulario o procedimiento..." autocomplete="off">
+  </div>
+  <div class="form-group" style="margin:0;flex:1 1 170px;">
+    <label class="form-label" for="id_hub_modo">Modo</label>
+    <select name="modo" id="id_hub_modo" class="form-input form-select" onchange="this.form.submit()">
+      <option value="">Todos los modos</option>
+      {% for valor, etiqueta in modos_registro %}
+      <option value="{{ valor }}" {% if filtro_modo == valor %}selected{% endif %}>{{ etiqueta }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="margin:0;flex:1 1 170px;">
+    <label class="form-label" for="id_hub_frecuencia">Frecuencia</label>
+    <select name="frecuencia" id="id_hub_frecuencia" class="form-input form-select" onchange="this.form.submit()">
+      <option value="">Todas las frecuencias</option>
+      {% for valor, etiqueta in frecuencias %}
+      <option value="{{ valor }}" {% if filtro_frecuencia == valor %}selected{% endif %}>{{ etiqueta }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="margin:0;flex:1 1 170px;">
+    <label class="form-label" for="id_hub_con_registros">Registros</label>
+    <select name="con_registros" id="id_hub_con_registros" class="form-input form-select" onchange="this.form.submit()">
+      <option value="">Todos</option>
+      <option value="si" {% if filtro_con_registros == 'si' %}selected{% endif %}>Con registros</option>
+      <option value="no" {% if filtro_con_registros == 'no' %}selected{% endif %}>Sin registros</option>
+    </select>
+  </div>
+  <button type="submit" class="btn btn--primary"><i class="fa-solid fa-filter"></i> Filtrar</button>
+  {% if hay_filtros_area %}
+  <a href="?apartado={{ apartado_activo|urlencode }}" class="btn btn--ghost"><i class="fa-solid fa-xmark"></i> Quitar filtros</a>
+  {% endif %}
+</form>
+
+<div class="hub-toolbar">
+  <span>Mostrando <strong id="hub-vis-count">{{ total_formatos_filtrados }}</strong> de <strong>{{ total_formatos_area }}</strong> formulario(s)</span>
+  <div class="hub-toolbar__actions">
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-hub-expand-all">
+      <i class="fa-solid fa-angles-down"></i> Expandir todo
+    </button>
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-hub-collapse-all">
+      <i class="fa-solid fa-angles-up"></i> Colapsar todo
+    </button>
+  </div>
+</div>
+{% endif %}
+
 {% if grupos_procedimiento %}
   {% for grupo in grupos_procedimiento %}
-  <section class="hub-grupo-card">
-    <div class="hub-grupo-header">
+  <details class="hub-grupo-card"{% if auto_expandir_grupos %} open{% endif %}>
+    <summary class="hub-grupo-header">
       <h2>
+        <i class="fa-solid fa-chevron-right hub-grupo-chev" aria-hidden="true"></i>
         <i class="fa-solid fa-folder-open" style="color:var(--color-primary);"></i>
         {{ grupo.titulo }}
+        <span class="badge badge--secondary hub-grupo-count">{{ grupo.formatos|length }}</span>
       </h2>
       {% if grupo.documento_procedimiento %}
       <a href="{% url 'documentos:detalle' tipo=grupo.documento_procedimiento.tipo_id documento_id=grupo.documento_procedimiento.uuid %}"
@@ -215,7 +308,7 @@
         <i class="fa-solid fa-file-lines"></i> Ver procedimiento
       </a>
       {% endif %}
-    </div>
+    </summary>
     <div class="table-container" style="border:none;border-radius:0;">
       <table class="table table--hover">
         <thead>
@@ -230,7 +323,7 @@
         <tbody>
           {% for item in grupo.formatos %}
           {% with f=item.formato %}
-          <tr>
+          <tr class="hub-fila-formato" data-search="{{ f.codigo|lower }} {{ f.nombre|lower }} {{ grupo.titulo|lower }}">
             <td style="white-space:nowrap;">
               <a href="{% url 'documentos:registro_formato_lista' codigo=f.codigo %}">
                 <strong>{{ f.codigo }}</strong>
@@ -292,11 +385,19 @@
         </tbody>
       </table>
     </div>
-  </section>
+  </details>
   {% endfor %}
+  <div id="hub-live-empty" class="hub-grupo-card" hidden style="padding:2rem;text-align:center;color:var(--color-muted);">
+    Ningún formulario coincide con la búsqueda escrita.
+  </div>
 {% else %}
 <div class="hub-grupo-card" style="padding:2rem;text-align:center;color:var(--color-muted);">
+  {% if hay_filtros_area %}
+  <p style="margin:0 0 1rem;">Ningún formulario coincide con los filtros seleccionados.</p>
+  <a href="?apartado={{ apartado_activo|urlencode }}" class="btn btn--ghost btn--sm"><i class="fa-solid fa-xmark"></i> Quitar filtros</a>
+  {% else %}
   No hay formularios habilitados para ti en esta área.
+  {% endif %}
 </div>
 {% endif %}
 
@@ -353,4 +454,57 @@
 </section>
 {% endif %}
 {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var grupos = Array.prototype.slice.call(document.querySelectorAll('details.hub-grupo-card'));
+  var btnExpand = document.getElementById('btn-hub-expand-all');
+  var btnCollapse = document.getElementById('btn-hub-collapse-all');
+  if (btnExpand) {
+    btnExpand.addEventListener('click', function () {
+      grupos.forEach(function (g) { if (!g.hidden) g.open = true; });
+    });
+  }
+  if (btnCollapse) {
+    btnCollapse.addEventListener('click', function () {
+      grupos.forEach(function (g) { g.open = false; });
+    });
+  }
+
+  var input = document.getElementById('id_hub_q');
+  var contador = document.getElementById('hub-vis-count');
+  var vacio = document.getElementById('hub-live-empty');
+  if (!input || !grupos.length) return;
+
+  var filas = Array.prototype.slice.call(document.querySelectorAll('tr.hub-fila-formato'));
+  var contadorInicial = contador ? contador.textContent : '';
+
+  function aplicarFiltroVivo() {
+    var texto = (input.value || '').trim().toLowerCase();
+    var visibles = 0;
+    filas.forEach(function (fila) {
+      var coincide = !texto || (fila.getAttribute('data-search') || '').indexOf(texto) !== -1;
+      fila.hidden = !coincide;
+      if (coincide) visibles += 1;
+    });
+    grupos.forEach(function (g) {
+      var total = 0;
+      g.querySelectorAll('tr.hub-fila-formato').forEach(function (fila) {
+        if (!fila.hidden) total += 1;
+      });
+      g.hidden = total === 0;
+      var badge = g.querySelector('.hub-grupo-count');
+      if (badge) badge.textContent = total;
+      if (texto && total > 0) g.open = true;
+    });
+    if (contador) contador.textContent = texto ? visibles : contadorInicial;
+    if (vacio) vacio.hidden = !(texto && visibles === 0);
+  }
+
+  input.addEventListener('input', aplicarFiltroVivo);
+  if ((input.value || '').trim()) aplicarFiltroVivo();
+})();
+</script>
 {% endblock %}

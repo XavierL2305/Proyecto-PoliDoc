@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
@@ -16,9 +17,11 @@ from pypdf import PdfReader
 
 from tests_base import BaseDocumentosTest, MONGO_PATCH_TARGET
 
+from documentos.cache_utils import invalidar_departamentos, invalidar_empresas
 from documentos.models import (
     DelegacionJefatura,
     Documento,
+    Empresa,
     Formato,
     Indicador,
     IndicadorDPR,
@@ -484,6 +487,57 @@ class DPRDigitalFlujoCompletoTest(BaseDocumentosTest):
         self.assertNotIn('IND-', texto)
         self.assertIn('COPIA NO CONTROLADA', texto)
 
+    def test_generador_pdf_sgc_for_017_no_filtra_etiquetas_html_literales(self):
+        doc_tmp = Documento(
+            tipo_id='descripcion_procesos',
+            nombre='Satisfacción & Mejora',
+            codigo='FS-DPR-013',
+            empresa='FS',
+            version_actual='1',
+            revision='1',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        datos, errores = validar_datos_dpr(
+            _payload_dpr_completo([self.indicadores[0].id]),
+            parcial=False,
+        )
+        self.assertEqual(errores, [])
+        datos['objetivo_general'] = 'Garantizar calidad & trazabilidad <ISO>\nSegunda línea'
+        datos['alcance'] = 'Desde A & B\nHasta Z'
+        datos['recursos'] = 'Equipos & Software'
+        datos['interaccion_procesos'] = 'Riesgos <2026> & SGC'
+        datos['firmas'] = {
+            'elaborado_nombre': 'Ana & Pérez',
+            'elaborado_cargo': 'Coord <SGC>',
+            'elaborado_fecha': '04/12/2026',
+            'revisado_nombre': 'Luis Díaz',
+            'revisado_cargo': 'Jefe',
+            'revisado_firma': 'Firmado',
+            'revisado_fecha': '04/12/2026',
+            'aprobado_nombre': 'María Gómez',
+            'aprobado_cargo': 'Gerente',
+            'aprobado_firma': 'Firmado',
+            'aprobado_fecha': '04/12/2026',
+        }
+        ctx = construir_contexto_pdf_dpr(doc_tmp, datos)
+        pdf_bytes = generar_pdf_dpr(ctx)
+
+        texto = '\n'.join(
+            p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf_bytes)).pages
+        )
+        for etiqueta in ('<b>', '</b>', '<br/>', '<br>'):
+            self.assertNotIn(etiqueta, texto)
+        self.assertIn('OBJETIVO GENERAL', texto)
+        self.assertIn('Garantizar calidad & trazabilidad <ISO>', texto)
+        self.assertIn('ALCANCE', texto)
+        self.assertIn('Desde A & B', texto)
+        self.assertIn('Nombre y Apellido: Ana & Pérez', texto)
+        self.assertIn('Cargo: Coord <SGC>', texto)
+        self.assertIn('Firma: Firmado', texto)
+        self.assertIn('Fecha: 04/12/2026', texto)
+
     def test_flujo_completo_dpr_crear_aprobar_y_modificar_via_planilla(self):
         # Documento referenciado existente + referencia pendiente
         doc_ref = Documento.objects.create(
@@ -797,3 +851,283 @@ class DPRsOficialesFSTest(BaseDocumentosTest):
         out_idem = io.StringIO()
         call_command('cargar_dprs_oficiales', empresa='FS', stdout=out_idem)
         self.assertIn('0 creados, 0 actualizados, 13 omitidos', out_idem.getvalue())
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class IndicadoresAgrupadosYAlcanceGGTest(BaseDocumentosTest):
+    """Pruebas de agrupación Empresa -> Departamento, vista tabla y seguimiento global de GG."""
+
+    def setUp(self):
+        super().setUp()
+        self._mongo = patch(MONGO_PATCH_TARGET, return_value=MagicMock())
+        self._mongo.start()
+        self.addCleanup(self._mongo.stop)
+        self.addCleanup(invalidar_empresas)
+        self.addCleanup(invalidar_departamentos)
+        self.client = Client()
+
+        self.emp_corp = Empresa.objects.get(codigo='CORP')
+        self.emp_pth = Empresa.objects.get(codigo='PTH')
+        self.emp_fs = Empresa.objects.get(codigo='FS')
+
+        self.depto_gg.empresa = self.emp_corp
+        self.depto_gg.save(update_fields=['empresa'])
+        self.depto_ti.empresa = self.emp_pth
+        self.depto_ti.save(update_fields=['empresa'])
+        # self.depto_th permanece sin empresa asignada (huérfano) para probar el bloque fallback
+
+        self.ind_gg = Indicador.objects.create(
+            nombre='Indicador Estratégico GG',
+            objetivo='Medir cumplimiento estratégico',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Objetivos logrados',
+            etiqueta_denominador='Total objetivos',
+            departamento=self.depto_gg,
+            creado_por=self.user_jefe_gg,
+        )
+        self.ind_ti = Indicador.objects.create(
+            nombre='Indicador Disponibilidad TI',
+            objetivo='Medir uptime infraestructura',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Horas online',
+            etiqueta_denominador='Horas totales',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.ind_th_huerfano = Indicador.objects.create(
+            nombre='Indicador Clima TH',
+            objetivo='Medir clima laboral',
+            tipo_calculo='valor_directo',
+            etiqueta_numerador='Puntaje promedio',
+            departamento=self.depto_th,
+            creado_por=self.user_jefe_th,
+        )
+
+    @staticmethod
+    def _tags_emp_group(html):
+        return re.findall(r'<details\b[^>]*class="[^"]*ind-emp-group[^"]*"[^>]*>', html)
+
+    def test_agrupacion_empresa_depto_acordeon_filtros_y_paginacion_tabla(self):
+        # 1. Admin sin filtros: empresas colapsadas por defecto, bloques por empresa + huérfano
+        self.client.force_login(self.user_admin)
+        r_adm = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_adm.status_code, 200)
+        self.assertEqual(r_adm.context['vista'], 'agrupado')
+        self.assertFalse(r_adm.context['auto_expandir'])
+        self.assertTrue(r_adm.context['ve_todos_deptos'])
+
+        tags_adm = self._tags_emp_group(r_adm.content.decode('utf-8'))
+        self.assertEqual(len(tags_adm), 3)  # CORP (GG), PTH (TI), Sin empresa (TH)
+        self.assertFalse(any(re.search(r'\bopen\b', t) for t in tags_adm))
+
+        # Bloque huérfano visible para admin con enlace a asignar empresa
+        self.assertContains(r_adm, 'Indicador Clima TH')
+        self.assertContains(r_adm, 'Asignar empresa')
+        self.assertContains(r_adm, reverse('documentos:empresas_lista'))
+
+        # 2. Al filtrar o buscar (q, empresa, departamento) el acordeón auto-expande
+        r_q = self.client.get(reverse('documentos:indicadores_lista') + '?q=PTH')
+        self.assertEqual(r_q.status_code, 200)
+        self.assertTrue(r_q.context['auto_expandir'])
+        self.assertContains(r_q, 'Indicador Disponibilidad TI')
+        self.assertNotContains(r_q, 'Indicador Estratégico GG')
+        tags_q = self._tags_emp_group(r_q.content.decode('utf-8'))
+        self.assertEqual(len(tags_q), 1)
+        self.assertTrue(all(re.search(r'\bopen\b', t) for t in tags_q))
+
+        r_emp = self.client.get(
+            reverse('documentos:indicadores_lista') + f'?empresa={self.emp_corp.id}',
+        )
+        self.assertEqual(r_emp.status_code, 200)
+        self.assertTrue(r_emp.context['auto_expandir'])
+        self.assertContains(r_emp, 'Indicador Estratégico GG')
+        self.assertNotContains(r_emp, 'Indicador Disponibilidad TI')
+
+        r_huerf = self.client.get(reverse('documentos:indicadores_lista') + '?empresa=sin_empresa')
+        self.assertEqual(r_huerf.status_code, 200)
+        self.assertContains(r_huerf, 'Indicador Clima TH')
+        self.assertNotContains(r_huerf, 'Indicador Disponibilidad TI')
+
+        r_depto = self.client.get(
+            reverse('documentos:indicadores_lista') + f'?departamento={self.depto_ti.id}',
+        )
+        self.assertEqual(r_depto.status_code, 200)
+        self.assertContains(r_depto, 'Indicador Disponibilidad TI')
+        self.assertNotContains(r_depto, 'Indicador Clima TH')
+
+        # 3. Jefe TI solo ve su departamento -> acordeón abierto automáticamente, sin enlace "Asignar empresa"
+        self.client.force_login(self.user_jefe_ti)
+        r_ti = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_ti.status_code, 200)
+        self.assertFalse(r_ti.context['ve_todos_deptos'])
+        self.assertTrue(r_ti.context['auto_expandir'])
+        self.assertContains(r_ti, 'Indicador Disponibilidad TI')
+        self.assertNotContains(r_ti, 'Indicador Estratégico GG')
+        self.assertNotContains(r_ti, 'Asignar empresa')
+        tags_ti = self._tags_emp_group(r_ti.content.decode('utf-8'))
+        self.assertEqual(len(tags_ti), 1)
+        self.assertTrue(re.search(r'\bopen\b', tags_ti[0]))
+
+        # 4. Vista tabla con paginación conserva ?vista=tabla, empresa y departamento
+        self.client.force_login(self.user_admin)
+        for i in range(1, 25):
+            Indicador.objects.create(
+                nombre=f'Indicador Extra TI {i:02d}',
+                objetivo='Volumen para paginación',
+                tipo_calculo='valor_directo',
+                etiqueta_numerador='Conteo',
+                departamento=self.depto_ti,
+                creado_por=self.user_admin,
+            )
+
+        url_tabla = (
+            reverse('documentos:indicadores_lista')
+            + f'?vista=tabla&empresa={self.emp_pth.id}&departamento={self.depto_ti.id}'
+        )
+        r_p1 = self.client.get(url_tabla)
+        self.assertEqual(r_p1.status_code, 200)
+        self.assertEqual(r_p1.context['vista'], 'tabla')
+        self.assertGreater(r_p1.context['page_obj'].paginator.num_pages, 1)
+        html_p1 = r_p1.content.decode('utf-8')
+        self.assertIn('vista=tabla', html_p1)
+        self.assertIn(f'empresa={self.emp_pth.id}', html_p1)
+        self.assertIn(f'departamento={self.depto_ti.id}', html_p1)
+        self.assertIn('page=2', html_p1)
+
+        r_p2 = self.client.get(url_tabla + '&page=2')
+        self.assertEqual(r_p2.status_code, 200)
+        self.assertEqual(r_p2.context['page_obj'].number, 2)
+
+    def test_jefe_gg_seguimiento_global_solo_lectura_y_delegacion_aislada(self):
+        # 1. Jefe natural de GG ve todas las empresas/departamentos en lista, API y detalle
+        self.client.force_login(self.user_jefe_gg)
+        r_gg = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_gg.status_code, 200)
+        self.assertTrue(r_gg.context['ve_todos_deptos'])
+        self.assertFalse(r_gg.context['auto_expandir'])
+        self.assertContains(r_gg, 'Indicador Estratégico GG')
+        self.assertContains(r_gg, 'Indicador Disponibilidad TI')
+        self.assertContains(r_gg, 'Indicador Clima TH')
+        # GG no ve link administrativo "Asignar empresa"
+        self.assertNotContains(r_gg, 'Asignar empresa')
+
+        # En grupos, solo el indicador propio (GG) es editable por jefe_gg
+        grupos = r_gg.context['grupos_empresas']
+        mapa_edit = {
+            ind.id: getattr(ind, 'puede_editar_usuario', None)
+            for grp in grupos
+            for dep in grp['departamentos']
+            for ind in dep['indicadores']
+        }
+        self.assertTrue(mapa_edit[self.ind_gg.id])
+        self.assertFalse(mapa_edit[self.ind_ti.id])
+        self.assertFalse(mapa_edit[self.ind_th_huerfano.id])
+
+        # El botón de editar aparece para ind_gg y no para ind_ti
+        html_gg = r_gg.content.decode('utf-8')
+        self.assertIn(reverse('documentos:indicador_editar', args=[self.ind_gg.uuid]), html_gg)
+        self.assertNotIn(reverse('documentos:indicador_editar', args=[self.ind_ti.uuid]), html_gg)
+
+        # API de búsqueda devuelve los 3 indicadores para jefe_gg
+        r_api_gg = self.client.get(reverse('documentos:api_indicadores_buscar'))
+        self.assertEqual(r_api_gg.status_code, 200)
+        ids_api = {item['id'] for item in r_api_gg.json()['indicadores']}
+        self.assertEqual(ids_api, {self.ind_gg.id, self.ind_ti.id, self.ind_th_huerfano.id})
+
+        # Detalle de indicador externo permitido en solo lectura
+        r_det_ti = self.client.get(reverse('documentos:indicador_detalle', args=[self.ind_ti.uuid]))
+        self.assertEqual(r_det_ti.status_code, 200)
+        self.assertFalse(r_det_ti.context['puede_gestionar'])
+        self.assertNotIn(
+            reverse('documentos:indicador_editar', args=[self.ind_ti.uuid]),
+            r_det_ti.content.decode('utf-8'),
+        )
+
+        # Edición o creación sobre departamento ajeno (TI) bloqueada para jefe_gg
+        r_edit_ti_forbid = self.client.get(
+            reverse('documentos:indicador_editar', args=[self.ind_ti.uuid]),
+        )
+        self.assertRedirects(
+            r_edit_ti_forbid,
+            reverse('documentos:indicadores_lista'),
+            fetch_redirect_response=False,
+        )
+
+        r_api_crear_ti = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': 'Intento Externo GG',
+                'objetivo': 'No permitido fuera de GG',
+                'tipo_calculo': 'valor_directo',
+                'etiqueta_numerador': 'N',
+                'departamento': self.depto_ti.id,
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_api_crear_ti.status_code, 400)
+        self.assertFalse(Indicador.objects.filter(nombre='Intento Externo GG').exists())
+
+        r_html_crear_ti = self.client.post(
+            reverse('documentos:indicador_crear'),
+            {
+                'nombre': 'Intento HTML Externo GG',
+                'objetivo': 'No permitido fuera de GG',
+                'tipo_calculo': 'valor_directo',
+                'etiqueta_numerador': 'N',
+                'departamento': self.depto_ti.id,
+            },
+        )
+        self.assertEqual(r_html_crear_ti.status_code, 200)
+        self.assertFalse(Indicador.objects.filter(nombre='Intento HTML Externo GG').exists())
+
+        # Creación y edición dentro de GG sí permitida para jefe_gg
+        with patch('documentos.views_indicadores.registrar_log_iso'):
+            r_api_crear_gg = self.client.post(
+                reverse('documentos:api_indicador_crear'),
+                data=json.dumps({
+                    'nombre': 'Nuevo Indicador Propio GG',
+                    'objetivo': 'Permitido en GG',
+                    'tipo_calculo': 'valor_directo',
+                    'etiqueta_numerador': 'N',
+                }),
+                content_type='application/json',
+            )
+        self.assertEqual(r_api_crear_gg.status_code, 201)
+        ind_nuevo_gg = Indicador.objects.get(id=r_api_crear_gg.json()['indicador']['id'])
+        self.assertEqual(ind_nuevo_gg.departamento_id, self.depto_gg.id)
+
+        r_edit_gg = self.client.get(reverse('documentos:indicador_editar', args=[self.ind_gg.uuid]))
+        self.assertEqual(r_edit_gg.status_code, 200)
+
+        # 2. Delegado temporal de GG NO hereda visibilidad global de TI/TH
+        hoy = date.today()
+        DelegacionJefatura.objects.create(
+            jefe=self.user_jefe_gg,
+            delegado=self.user_coordinador,
+            departamento=self.depto_gg,
+            fecha_inicio=hoy - timedelta(days=1),
+            fecha_fin=hoy + timedelta(days=2),
+            activa=True,
+        )
+        self.client.force_login(self.user_coordinador)
+        r_del = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_del.status_code, 200)
+        self.assertFalse(r_del.context['ve_todos_deptos'])
+        self.assertTrue(r_del.context['auto_expandir'])
+        self.assertContains(r_del, 'Indicador Estratégico GG')
+        self.assertNotContains(r_del, 'Indicador Disponibilidad TI')
+        self.assertNotContains(r_del, 'Indicador Clima TH')
+
+        r_del_api = self.client.get(reverse('documentos:api_indicadores_buscar'))
+        self.assertEqual(r_del_api.status_code, 200)
+        ids_del = {item['id'] for item in r_del_api.json()['indicadores']}
+        self.assertNotIn(self.ind_ti.id, ids_del)
+        self.assertNotIn(self.ind_th_huerfano.id, ids_del)
+        self.assertIn(self.ind_gg.id, ids_del)
+
+        self.assertRedirects(
+            self.client.get(reverse('documentos:indicador_detalle', args=[self.ind_ti.uuid])),
+            reverse('documentos:indicadores_lista'),
+            fetch_redirect_response=False,
+        )
+

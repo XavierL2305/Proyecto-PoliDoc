@@ -1,141 +1,34 @@
-{% load static %}
-{% with url_name=request.resolver_match.url_name|default:'' %}
-      <a href="{% url 'autenticacion:dashboard' %}" class="sidebar-item {% if url_name == 'dashboard' %}active{% endif %}"{% if url_name == 'dashboard' %} aria-current="page"{% endif %}>
-        <i class="fa-solid fa-chart-pie" aria-hidden="true"></i><span>Inicio</span>
+{% load sidebar_tags %}
+{% obtener_sidebar_nav as nav %}
+{% for item in nav.fijos %}
+      <a href="{{ item.url }}" class="sidebar-item{% if item.primario %} sidebar-item--primary{% endif %}{% if item.activo %} active{% endif %}"{% if item.aria_current %} aria-current="page"{% endif %}>
+        <i class="{{ item.icono }}" aria-hidden="true"></i><span>{{ item.titulo }}</span>
       </a>
+{% endfor %}
 
-      <a href="{% url 'documentos:seleccionar_tipo' %}" class="sidebar-item sidebar-item--primary {% if url_name == 'seleccionar_tipo' %}active{% endif %}"{% if url_name == 'seleccionar_tipo' %} aria-current="page"{% endif %}>
-        <i class="fa-solid fa-plus-circle" aria-hidden="true"></i><span>Nuevo Documento</span>
-      </a>
-
-      {# === Grupo: Documentación === #}
-      <div class="sidebar-group is-open{% if sidebar_grupo_activo == 'documentacion' %} has-active{% endif %}" data-group="documentacion">
-        <button type="button" class="sidebar-item sidebar-group-toggle"
-                aria-expanded="true" aria-controls="sidebar-group-documentacion"
-                >
-          <i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Documentación</span>
-          <i class="fa-solid fa-chevron-down sidebar-group-chevron" aria-hidden="true"></i>
-        </button>
-        <div class="sidebar-group-body" id="sidebar-group-documentacion">
-          <div class="sidebar-group-inner">
-            <a href="{% url 'documentos:catalogo' %}" class="sidebar-item sidebar-item--child {% if url_name == 'catalogo' %}active{% endif %}"{% if url_name == 'catalogo' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-file-circle-check" aria-hidden="true"></i><span>Plantillas</span>
-            </a>
-            <a href="{% url 'documentos:mis_documentos' %}" class="sidebar-item sidebar-item--child {% if url_name == 'mis_documentos' %}active{% endif %}"{% if url_name == 'mis_documentos' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>Mis Documentos</span>
-            </a>
-            {% if nav_docs_personales %}
-            <a href="{% url 'documentos:documentos_personales' %}" class="sidebar-item sidebar-item--child {% if url_name == 'documentos_personales' %}active{% endif %}"{% if url_name == 'documentos_personales' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-user-lock" aria-hidden="true"></i><span>Mis documentos personales</span>
-            </a>
-            {% endif %}
-            {% if nav_docs_sgc_sin_codigo %}
-            <a href="{% url 'documentos:documentos_sgc_sin_codigo' %}" class="sidebar-item sidebar-item--child {% if url_name == 'documentos_sgc_sin_codigo' %}active{% endif %}"{% if url_name == 'documentos_sgc_sin_codigo' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>Documentos sin código</span>
-            </a>
-            {% endif %}
-            {% if nav_lista_maestra %}
-            <a href="{% url 'documentos:lista_maestra' %}" class="sidebar-item sidebar-item--child {% if 'lista_maestra' in url_name %}active{% endif %}"{% if url_name == 'lista_maestra' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Lista Maestra</span>
-            </a>
-            {% endif %}
-            {% if nav_programa_revision %}
-            <a href="{% url 'documentos:programa_revision' %}" class="sidebar-item sidebar-item--child {% if 'programa_revision' in url_name %}active{% endif %}"{% if url_name == 'programa_revision' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-calendar-days" aria-hidden="true"></i><span>Programa de Revisión</span>
-            </a>
-            {% endif %}
-            {% if nav_minutas %}
-            <a href="{% url 'documentos:minutas_lista' %}" class="sidebar-item sidebar-item--child {% if 'minuta' in url_name %}active{% endif %}"{% if url_name == 'minutas_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-people-group" aria-hidden="true"></i><span>Minutas</span>
-            </a>
-            {% endif %}
-            {% if nav_organigrama %}
-            <a href="{% url 'documentos:organigrama_index' %}" class="sidebar-item sidebar-item--child {% if 'organigrama' in url_name %}active{% endif %}"{% if 'organigrama' in url_name %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-sitemap" aria-hidden="true"></i><span>Organigrama</span>
-            </a>
-            {% endif %}
-            {% if nav_mapa_procesos %}
-            <a href="{% url 'documentos:mapa_procesos_index' %}" class="sidebar-item sidebar-item--child {% if 'mapa_procesos' in url_name %}active{% endif %}"{% if 'mapa_procesos' in url_name %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-diagram-project" aria-hidden="true"></i><span>Mapa de Procesos</span>
-            </a>
-            {% endif %}
-            <a href="{% url 'documentos:registros_lista' %}" class="sidebar-item sidebar-item--child {% if 'registro' in url_name or url_name == 'formato_descargar_plantilla' %}active{% endif %}"{% if 'registro' in url_name or url_name == 'formato_descargar_plantilla' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-clipboard-check" aria-hidden="true"></i><span>Formularios y Registros</span>
-            </a>
-            {% if user.perfil.ejerce_jefatura or user.perfil.es_administrador %}
-            <a href="{% url 'documentos:indicadores_lista' %}" class="sidebar-item sidebar-item--child {% if 'indicador' in url_name %}active{% endif %}"{% if 'indicador' in url_name %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-chart-line" aria-hidden="true"></i><span>Indicadores</span>
-            </a>
-            {% if nav_contexto_anual %}
-            <a href="{% url 'documentos:contexto_lista' %}" class="sidebar-item sidebar-item--child {% if 'contexto_' in url_name %}active{% endif %}"{% if 'contexto_' in url_name %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-compass" aria-hidden="true"></i><span>Contexto Anual</span>
-            </a>
-            {% endif %}
-            <a href="{% url 'documentos:bandeja_aprobaciones' %}" class="sidebar-item sidebar-item--child {% if url_name == 'bandeja_aprobaciones' %}active{% endif %}"{% if url_name == 'bandeja_aprobaciones' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-stamp" aria-hidden="true"></i><span>Bandeja de aprobaciones</span>
-            </a>
-            <a href="{% url 'documentos:documentos_departamento' %}" class="sidebar-item sidebar-item--child {% if url_name == 'documentos_departamento' %}active{% endif %}"{% if url_name == 'documentos_departamento' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-building" aria-hidden="true"></i><span>Departamento</span>
-            </a>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-
-      {% if user.perfil.es_administrador or user.perfil.es_jefe %}
-      {# === Grupo: Configuración === #}
+{% for grupo in nav.grupos %}
+      {% if grupo.divider_before %}
       <div class="sidebar-divider"></div>
-      <div class="sidebar-group{% if sidebar_grupo_activo == 'configuracion' %} is-open has-active{% endif %}" data-group="configuracion">
+      {% endif %}
+      <div class="sidebar-group{% if grupo.abierto %} is-open{% endif %}{% if grupo.tiene_activo %} has-active{% endif %}" data-group="{{ grupo.id }}">
         <button type="button" class="sidebar-item sidebar-group-toggle"
-                aria-expanded="{% if sidebar_grupo_activo == 'configuracion' %}true{% else %}false{% endif %}"
-                aria-controls="sidebar-group-configuracion"
-                >
-          <i class="fa-solid fa-gear" aria-hidden="true"></i><span>Configuración</span>
+                aria-expanded="{% if grupo.abierto %}true{% else %}false{% endif %}"
+                aria-controls="sidebar-group-{{ grupo.id }}">
+          <i class="{{ grupo.icono }}" aria-hidden="true"></i><span>{{ grupo.titulo }}</span>
           <i class="fa-solid fa-chevron-down sidebar-group-chevron" aria-hidden="true"></i>
         </button>
-        <div class="sidebar-group-body" id="sidebar-group-configuracion">
+        <div class="sidebar-group-body" id="sidebar-group-{{ grupo.id }}">
           <div class="sidebar-group-inner">
-            <a href="{% url 'documentos:configuracion' %}" class="sidebar-item sidebar-item--child {% if url_name == 'configuracion' %}active{% endif %}"{% if url_name == 'configuracion' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-gauge-high" aria-hidden="true"></i><span>Panel</span>
+            {% for entrada in grupo.entradas %}
+              {% if entrada.tipo == 'label' %}
+            <div class="sidebar-group-label">{{ entrada.titulo }}</div>
+              {% else %}
+            <a href="{{ entrada.url }}" class="sidebar-item sidebar-item--child{% if entrada.activo %} active{% endif %}"{% if entrada.aria_current %} aria-current="page"{% endif %}>
+              <i class="{{ entrada.icono }}" aria-hidden="true"></i><span>{{ entrada.titulo }}</span>
             </a>
-            <a href="{% url 'documentos:formatos_lista' %}" class="sidebar-item sidebar-item--child {% if url_name == 'formatos_lista' or url_name == 'formato_crear' or url_name == 'formato_editar' or url_name == 'formato_constructor' or url_name == 'formato_preview' or 'seccion_' in url_name or 'campo_' in url_name %}active{% endif %}"{% if url_name == 'formatos_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-file-circle-plus" aria-hidden="true"></i><span>Formatos / Formularios</span>
-            </a>
-            <a href="{% url 'documentos:tipos_documento_lista' %}" class="sidebar-item sidebar-item--child {% if url_name == 'tipos_documento_lista' or 'tipo_documento_' in url_name %}active{% endif %}"{% if url_name == 'tipos_documento_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-tags" aria-hidden="true"></i><span>Tipos de Documento</span>
-            </a>
-            <a href="{% url 'documentos:periodos_lista' %}" class="sidebar-item sidebar-item--child {% if url_name == 'periodos_lista' or 'periodo_' in url_name %}active{% endif %}"{% if url_name == 'periodos_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-clock" aria-hidden="true"></i><span>Períodos</span>
-            </a>
-            <a href="{% url 'documentos:ciclo_vida' %}" class="sidebar-item sidebar-item--child {% if url_name == 'ciclo_vida' %}active{% endif %}"{% if url_name == 'ciclo_vida' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-arrows-spin" aria-hidden="true"></i><span>Ciclo de Vida</span>
-            </a>
-            <a href="{% url 'documentos:delegaciones_jefatura' %}" class="sidebar-item sidebar-item--child {% if url_name == 'delegaciones_jefatura' %}active{% endif %}"{% if url_name == 'delegaciones_jefatura' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-user-shield" aria-hidden="true"></i><span>Delegaciones de Jefatura</span>
-            </a>
-            <a href="{% url 'documentos:transferencia_masiva' %}" class="sidebar-item sidebar-item--child {% if url_name == 'transferencia_masiva' %}active{% endif %}"{% if url_name == 'transferencia_masiva' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-plane-departure" aria-hidden="true"></i><span>Transferencia Masiva</span>
-            </a>
-            <a href="{% url 'documentos:auditoria_lista' %}" class="sidebar-item sidebar-item--child {% if url_name == 'auditoria_lista' or url_name == 'auditoria_detalle' %}active{% endif %}"{% if url_name == 'auditoria_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i><span>Auditoría</span>
-            </a>
-            <a href="{% url 'documentos:roles_permisos' %}" class="sidebar-item sidebar-item--child {% if url_name == 'roles_permisos' %}active{% endif %}"{% if url_name == 'roles_permisos' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Roles y Permisos</span>
-            </a>
-            {% if user.perfil.es_administrador %}
-            <div class="sidebar-group-label">Administración</div>
-            <a href="{% url 'documentos:departamentos_lista' %}" class="sidebar-item sidebar-item--child {% if url_name == 'departamentos_lista' or 'departamento_' in url_name %}active{% endif %}"{% if url_name == 'departamentos_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-building" aria-hidden="true"></i><span>Departamentos</span>
-            </a>
-            <a href="{% url 'autenticacion:gestionar_usuarios' %}" class="sidebar-item sidebar-item--child {% if url_name == 'gestionar_usuarios' or url_name == 'ver_usuario' %}active{% endif %}"{% if url_name == 'gestionar_usuarios' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-users" aria-hidden="true"></i><span>Usuarios</span>
-            </a>
-            <a href="{% url 'documentos:auditoria_reportes_lista' %}" class="sidebar-item sidebar-item--child {% if url_name == 'auditoria_reportes_lista' or url_name == 'auditoria_reporte_descarga' %}active{% endif %}"{% if url_name == 'auditoria_reportes_lista' %} aria-current="page"{% endif %}>
-              <i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>Reportes de Auditoría</span>
-            </a>
-            {% endif %}
+              {% endif %}
+            {% endfor %}
           </div>
         </div>
       </div>
-      {% endif %}
-{% endwith %}
+{% endfor %}

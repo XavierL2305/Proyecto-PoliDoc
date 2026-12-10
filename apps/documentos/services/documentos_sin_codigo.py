@@ -265,11 +265,31 @@ def tiene_sgc(usuario):
 
 def context_menu(usuario):
     """Banderas para la barra lateral (sin exponer datos de documentos)."""
+    puede_personal = puede_crear(usuario, AMBITO_PERSONAL)
+    puede_sgc = puede_crear(usuario, AMBITO_SGC)
+    if (
+        usuario is not None
+        and getattr(usuario, 'is_authenticated', False)
+        and not es_administrador(usuario)
+        and not es_jefe(usuario)
+    ):
+        ambitos = set(
+            DocumentoSinCodigo.objects
+            .filter(propietario=usuario, activo=True)
+            .values_list('ambito', flat=True)
+            .distinct()
+        )
+        return {
+            'nav_docs_personales': AMBITO_PERSONAL in ambitos,
+            'nav_docs_sgc_sin_codigo': AMBITO_SGC in ambitos,
+            'nav_puede_crear_personal': puede_personal,
+            'nav_puede_crear_sgc': puede_sgc,
+        }
     return {
         'nav_docs_personales': tiene_personales(usuario),
         'nav_docs_sgc_sin_codigo': tiene_sgc(usuario),
-        'nav_puede_crear_personal': puede_crear(usuario, AMBITO_PERSONAL),
-        'nav_puede_crear_sgc': puede_crear(usuario, AMBITO_SGC),
+        'nav_puede_crear_personal': puede_personal,
+        'nav_puede_crear_sgc': puede_sgc,
     }
 
 

@@ -4,6 +4,7 @@
 {% block title %}{% if edicion %}Editar{% else %}Nuevo{% endif %} registro - POLIDOC{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/components/file-upload.css' %}">
 <style>
   .via-selector {
     display: flex;
@@ -77,40 +78,54 @@
       {% endif %}
 
       <div class="form-group">
-        <label class="form-label" for="{{ form.titulo.id_for_label }}">Título <span style="color:var(--color-danger);">*</span></label>
+        <label class="form-label" for="{{ form.titulo.id_for_label }}">
+          Título <span style="color:var(--color-danger);">*</span><span class="form-label-help" data-tooltip="Nombre breve que identifica este registro en listados, búsquedas y reportes." data-tooltip-position="right" tabindex="0" aria-label="Nombre breve que identifica este registro en listados, búsquedas y reportes."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+        </label>
         {{ form.titulo }}
         {% if form.titulo.errors %}<p class="form-error">{{ form.titulo.errors|join:', ' }}</p>{% endif %}
       </div>
       <div class="form-group">
-        <label class="form-label" for="{{ form.descripcion.id_for_label }}">Descripción</label>
+        <label class="form-label" for="{{ form.descripcion.id_for_label }}">
+          Descripción<span class="form-label-help" data-tooltip="Notas u observaciones generales sobre este registro (no sustituye los campos del formato)." data-tooltip-position="right" tabindex="0" aria-label="Notas u observaciones generales sobre este registro (no sustituye los campos del formato)."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+        </label>
         {{ form.descripcion }}
       </div>
-      <div style="display:flex;gap:1rem;flex-wrap:wrap;">
-        <div class="form-group" style="flex:1 1 200px;">
-          <label class="form-label" for="{{ form.fecha.id_for_label }}">Fecha</label>
-          {{ form.fecha }}
-        </div>
-        <div class="form-group" style="flex:2 1 280px;">
-          <label class="form-label" for="{{ form.archivo.id_for_label }}">
-            Archivo
-            <span id="etiqueta-archivo-req" {% if formato.modo_registro != 'archivo' and via_registro != 'archivo' %}hidden{% endif %} style="color:var(--color-danger);">*</span>
-            <span id="etiqueta-archivo-opt" {% if formato.modo_registro == 'archivo' or via_registro == 'archivo' %}hidden{% endif %}>(opcional)</span>
-          </label>
-          {{ form.archivo }}
-          {% if edicion and registro.archivo %}
-          <p style="font-size:0.75rem;color:var(--color-muted);margin:0.3rem 0 0;">
-            Actual: <a href="{% url 'documentos:registro_descargar_archivo' registro_uuid=registro.uuid %}">Descargar adjunto actual</a>
-          </p>
-          {% endif %}
-          {% if form.archivo.errors %}<p class="form-error">{{ form.archivo.errors|join:', ' }}</p>{% endif %}
-        </div>
+      <div class="form-group" style="max-width: 240px;">
+        <label class="form-label" for="{{ form.fecha.id_for_label }}">
+          Fecha<span class="form-label-help" data-tooltip="Fecha de elaboración o período al que corresponde el registro." data-tooltip-position="right" tabindex="0" aria-label="Fecha de elaboración o período al que corresponde el registro."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+        </label>
+        {{ form.fecha }}
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="{{ form.archivo.id_for_label }}">
+          Archivo
+          <span id="etiqueta-archivo-req" {% if formato.modo_registro != 'archivo' and via_registro != 'archivo' %}hidden{% endif %} style="color:var(--color-danger);">*</span>
+          <span id="etiqueta-archivo-opt" {% if formato.modo_registro == 'archivo' or via_registro == 'archivo' %}hidden{% endif %}>(opcional)</span>
+        </label>
+        {% if formato.modo_registro == 'archivo' or via_registro == 'archivo' %}
+        {% include 'documentos/_file_upload_field.html' with field=form.archivo hint='Solo XLSX o PDF — Máximo 10MB' %}
+        {% else %}
+        {% include 'documentos/_file_upload_field.html' with field=form.archivo hint='PDF, XLSX, XLS, DOC, DOCX, JPG, PNG — Máximo 10MB' %}
+        {% endif %}
+        <p class="form-hint" id="desc-archivo-web" {% if formato.modo_registro == 'archivo' or via_registro == 'archivo' %}hidden{% endif %}>
+          <strong>Opcional.</strong> Adjunta solo evidencia o soporte adicional (fotos, actas o anexos). El archivo oficial del registro se genera automáticamente con las respuestas del formulario.
+        </p>
+        <p class="form-hint" id="desc-archivo-adjunto" {% if formato.modo_registro != 'archivo' and via_registro != 'archivo' %}hidden{% endif %}>
+          <strong>Obligatorio.</strong> Descarga la plantilla oficial, llénala fuera de línea y sube aquí el archivo terminado (solo <code>.xlsx</code> o <code>.pdf</code>).
+        </p>
+        {% if edicion and registro.archivo %}
+        <p style="font-size:0.75rem;color:var(--color-muted);margin:0.4rem 0 0;">
+          Actual: <a href="{% url 'documentos:registro_descargar_archivo' registro_uuid=registro.uuid %}">Descargar adjunto actual</a>
+        </p>
+        {% endif %}
+        {% if form.archivo.errors %}<p class="form-error">{{ form.archivo.errors|join:', ' }}</p>{% endif %}
       </div>
 
       {% if formato.modo_registro != 'archivo' %}
       <div id="bloque-formulario-web" {% if formato.modo_registro == 'hibrido' and via_registro == 'archivo' %}hidden{% endif %}>
         <fieldset id="fieldset-formulario-web" style="border:0;padding:0;margin:0;min-width:0;" {% if formato.modo_registro == 'hibrido' and via_registro == 'archivo' %}disabled{% endif %}>
           <hr style="margin:1.25rem 0;">
-          {% include 'documentos/_formato_dinamico.html' with formato=formato respuestas=respuestas read_only=False %}
+          {% include 'documentos/_formato_dinamico.html' with formato=formato respuestas=respuestas read_only=False sugerencias_recientes=sugerencias_recientes %}
         </fieldset>
       </div>
       {% endif %}
@@ -138,27 +153,53 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if formato.modo_registro == 'hibrido' %}
+<script src="{% static 'js/file-upload.js' %}" defer></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-  var radios = document.querySelectorAll('input[name="via_registro"]');
+  var fileInput = document.getElementById('{{ form.archivo.id_for_label }}');
+  var hintArchivo = document.getElementById('hint-{{ form.archivo.id_for_label }}');
+  var descWeb = document.getElementById('desc-archivo-web');
+  var descAdjunto = document.getElementById('desc-archivo-adjunto');
   var bloqueWeb = document.getElementById('bloque-formulario-web');
   var fieldsetWeb = document.getElementById('fieldset-formulario-web');
   var reqTag = document.getElementById('etiqueta-archivo-req');
   var optTag = document.getElementById('etiqueta-archivo-opt');
-  if (!radios.length || !bloqueWeb) return;
+  var modoFormato = '{{ formato.modo_registro|escapejs }}';
 
-  var syncVia = function () {
-    var sel = document.querySelector('input[name="via_registro"]:checked');
-    var esArchivo = sel && sel.value === 'archivo';
-    bloqueWeb.hidden = esArchivo;
-    if (fieldsetWeb) fieldsetWeb.disabled = esArchivo;
-    if (reqTag) reqTag.hidden = !esArchivo;
-    if (optTag) optTag.hidden = esArchivo;
+  var aplicarEstadoArchivo = function (esArchivo) {
+    if (descWeb) descWeb.hidden = esArchivo;
+    if (descAdjunto) descAdjunto.hidden = !esArchivo;
+    if (hintArchivo) {
+      hintArchivo.textContent = esArchivo
+        ? 'Solo XLSX o PDF — Máximo 10MB'
+        : 'PDF, XLSX, XLS, DOC, DOCX, JPG, PNG — Máximo 10MB';
+    }
+    if (fileInput) {
+      fileInput.setAttribute(
+        'accept',
+        esArchivo ? '.xlsx,.pdf' : '.pdf,.xlsx,.xls,.doc,.docx,.jpg,.jpeg,.png'
+      );
+    }
   };
-  radios.forEach(function (r) { r.addEventListener('change', syncVia); });
-  syncVia();
+
+  if (modoFormato === 'hibrido') {
+    var radios = document.querySelectorAll('input[name="via_registro"]');
+    if (radios.length && bloqueWeb) {
+      var syncVia = function () {
+        var sel = document.querySelector('input[name="via_registro"]:checked');
+        var esArchivo = Boolean(sel && sel.value === 'archivo');
+        bloqueWeb.hidden = esArchivo;
+        if (fieldsetWeb) fieldsetWeb.disabled = esArchivo;
+        if (reqTag) reqTag.hidden = !esArchivo;
+        if (optTag) optTag.hidden = esArchivo;
+        aplicarEstadoArchivo(esArchivo);
+      };
+      radios.forEach(function (r) { r.addEventListener('change', syncVia); });
+      syncVia();
+      return;
+    }
+  }
+  aplicarEstadoArchivo(modoFormato === 'archivo');
 });
 </script>
-{% endif %}
 {% endblock %}

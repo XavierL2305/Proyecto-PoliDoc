@@ -1,0 +1,78 @@
+<section class="detail-card profile-section-card" id="mis-solicitudes">
+  <div class="detail-header profile-card-header-row">
+    <div>
+      <h3><i class="fa-solid fa-inbox" aria-hidden="true"></i> Mis solicitudes de descarga</h3>
+      <p class="profile-section-subtitle">Seguimiento reciente de las descargas que has solicitado.</p>
+    </div>
+    <a href="{% url 'documentos:mis_solicitudes' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Ver todas
+    </a>
+  </div>
+
+  <div class="detail-body">
+    {% if mis_solicitudes_descarga %}
+    <div class="profile-solicitudes-list">
+      {% for solicitud in mis_solicitudes_descarga %}
+      <article class="profile-solicitud-item">
+        <div class="profile-solicitud-top">
+          <div class="profile-solicitud-doc">
+            {% if solicitud.documento %}
+            <a href="{% url 'documentos:detalle' tipo=solicitud.documento.tipo_id documento_id=solicitud.documento.uuid %}">
+              {{ solicitud.documento.nombre }}
+            </a>
+            <span class="profile-solicitud-code">{{ solicitud.documento.codigo }}</span>
+            {% else %}
+            <span>Documento no disponible</span>
+            {% endif %}
+          </div>
+          <div class="profile-solicitud-status">
+            {% if solicitud.estado == 'pendiente' %}
+            <span class="badge badge--warning"><i class="fa-solid fa-clock" aria-hidden="true"></i> Pendiente</span>
+            {% elif solicitud.estado == 'aprobada' %}
+            <span class="badge badge--success"><i class="fa-solid fa-check" aria-hidden="true"></i> Aprobada</span>
+            {% elif solicitud.estado == 'rechazada' %}
+            <span class="badge badge--danger"><i class="fa-solid fa-xmark" aria-hidden="true"></i> Rechazada</span>
+            {% endif %}
+            <span class="profile-solicitud-date">{{ solicitud.fecha_solicitud|date:"d/m/Y H:i" }}</span>
+          </div>
+        </div>
+
+        <div class="profile-solicitud-meta">
+          {% if solicitud.motivo %}
+          <div><strong>Motivo:</strong> {{ solicitud.motivo }}</div>
+          {% endif %}
+          {% if solicitud.estado == 'pendiente' %}
+          <div>
+            En trámite desde el {{ solicitud.fecha_solicitud|date:"d/m/Y" }}.{% if solicitud.aprobaciones.all %} Faltan por resolver:
+            {% for aprobacion in solicitud.aprobaciones.all %}{% if aprobacion.estado == 'pendiente' %}{{ aprobacion.get_rol_aprobador_display }}{% if not forloop.last %}, {% endif %}{% endif %}{% endfor %}.{% endif %}
+          </div>
+          {% else %}
+          <div>
+            {% if solicitud.fecha_resolucion %}Resuelta el {{ solicitud.fecha_resolucion|date:"d/m/Y H:i" }}{% if solicitud.resuelto_por %} por {{ solicitud.resuelto_por.get_full_name|default:solicitud.resuelto_por.username }}{% endif %}.{% endif %}
+            {% if solicitud.resolucion_observaciones %} <strong>Motivo:</strong> {{ solicitud.resolucion_observaciones }}{% endif %}
+            {% if solicitud.estado == 'aprobada' and solicitud.fecha_expiracion %}
+              Autorización {% if solicitud.esta_vigente %}vigente{% else %}vencida{% endif %}
+              hasta el {{ solicitud.fecha_expiracion|date:"d/m/Y H:i" }} (versión {{ solicitud.version_aprobada|default:"—" }}).
+            {% endif %}
+          </div>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+
+    {% if mas_solicitudes_descarga %}
+    <div class="profile-solicitudes-more">
+      <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+      <span>Solo se muestran las 3 más recientes.</span>
+      <a href="{% url 'documentos:mis_solicitudes' %}">Ver todas tus solicitudes</a>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="profile-empty-state">
+      <i class="fa-solid fa-inbox" aria-hidden="true"></i>
+      <p>Aún no tienes solicitudes de descarga registradas.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>

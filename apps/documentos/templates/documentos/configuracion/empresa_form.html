@@ -1,0 +1,56 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}{{ accion }} Empresa — Configuración{% endblock %}
+
+{% block extra_css %}
+<style>
+  .page-content { display: flex; justify-content: center; align-items: flex-start; }
+  .form-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); max-width: 600px; width: 100%; }
+  .form-card-header { padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--color-border); }
+  .form-card-header h3 { font-size: 1rem; font-weight: 600; color: var(--color-text); margin: 0; }
+  .form-card-body { padding: 1.5rem; }
+  .form-card-footer { padding: 1rem 1.5rem; border-top: 1px solid var(--color-border); display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem; }
+  .form-group { margin-bottom: 1rem; }
+  .form-label { display: block; font-size: 0.875rem; font-weight: 500; color: var(--color-text); margin-bottom: 0.45rem; }
+  .checkbox-item { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--color-text); cursor: pointer; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="form-card">
+  <div class="form-card-header">
+    <h3>{{ accion }} Empresa</h3>
+  </div>
+  <form method="post">
+    {% csrf_token %}
+    <div class="form-card-body">
+      {% if form.non_field_errors %}
+      <div class="alert alert--danger" style="margin-bottom: 1rem;">
+        <span class="alert-icon"><i class="fa-solid fa-triangle-exclamation"></i></span>
+        <div class="alert-content">{{ form.non_field_errors.0 }}</div>
+      </div>
+      {% endif %}
+
+      {% for field in form %}
+      {% if field.name == 'activo' or field.name == 'es_corporativo' %}
+      <div class="form-group">
+        <label class="checkbox-item">{{ field }} {{ field.label }}</label>
+        {% if field.errors %}<span class="form-error">{{ field.errors.0 }}</span>{% endif %}
+      </div>
+      {% else %}
+      <div class="form-group">
+        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {% if field.errors %}<span class="form-error">{{ field.errors.0 }}</span>{% endif %}
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+    <div class="form-card-footer">
+      <a href="{% url 'documentos:empresas_lista' %}" class="btn btn--ghost">Cancelar</a>
+      <button type="submit" class="btn btn--primary">{{ accion }}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

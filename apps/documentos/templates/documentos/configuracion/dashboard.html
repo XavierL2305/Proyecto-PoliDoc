@@ -138,6 +138,14 @@
 
   {% if request.user.perfil.es_administrador %}
   {# --- Administración (solo admin; coincide con las vistas) --- #}
+  <a href="{% url 'documentos:empresas_lista' %}" class="config-card">
+    <div class="config-card-icon config-card-icon--primary">
+      <i class="fa-solid fa-sitemap"></i>
+    </div>
+    <h3 class="config-card-title">Empresas</h3>
+    <p class="config-card-desc">Organizar empresas del grupo y asignar departamentos interactivamente.</p>
+  </a>
+
   <a href="{% url 'documentos:departamentos_lista' %}" class="config-card">
     <div class="config-card-icon config-card-icon--primary">
       <i class="fa-solid fa-building"></i>

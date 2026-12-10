@@ -148,7 +148,12 @@
       <div class="detail-grid">
         <div class="detail-item">
           <label>Tipo</label>
-          <span>{{ log.accion.tipo }}</span>
+          <span>
+            {{ log.accion_etiqueta|default:log.accion.tipo }}
+            {% if log.accion_etiqueta and log.accion_etiqueta != log.accion.tipo %}
+            <small style="color: var(--color-muted);">({{ log.accion.tipo }})</small>
+            {% endif %}
+          </span>
         </div>
         <div class="detail-item">
           <label>Categoría</label>
@@ -166,10 +171,38 @@
             {% else %}
             <span class="badge badge--danger">Fallido</span>
             {% endif %}
+            {% if log.resultado.mensaje and log.resultado.mensaje != log.accion.tipo %}
+            <small style="color: var(--color-muted); margin-left: 0.35rem;">{{ log.resultado.mensaje }}</small>
+            {% endif %}
           </span>
         </div>
       </div>
     </div>
+
+    {% if log.acceso_info or detalles_items %}
+    <!-- Detalles del Evento / Acceso -->
+    <div class="detail-section">
+      <h3>{% if log.es_acceso %}Detalle de Acceso{% else %}Detalles del Evento{% endif %}</h3>
+      <div class="detail-grid">
+        {% if log.es_acceso %}
+        <div class="detail-item">
+          <label>{% if log.es_acceso_revocado %}Revocado / Rechazado por{% else %}Otorgado / Aprobado por{% endif %}</label>
+          <span>{{ log.usuario.nombre_completo|default:log.usuario.username }}{% if log.usuario.nombre_completo %} ({{ log.usuario.username }}){% endif %}</span>
+        </div>
+        <div class="detail-item">
+          <label>Vista / Recurso</label>
+          <span>{{ log.recurso.nombre|default:log.recurso.tipo|default:"-" }}{% if log.recurso.codigo %} ({{ log.recurso.codigo }}){% endif %}</span>
+        </div>
+        {% endif %}
+        {% for etiqueta, valor in detalles_items %}
+        <div class="detail-item">
+          <label>{{ etiqueta }}</label>
+          <span>{{ valor }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
 
     <!-- Recurso -->
     {% if log.recurso.tipo %}

@@ -64,21 +64,64 @@ document.addEventListener('DOMContentLoaded', function () {
             .catch(function () { });
     });
 
-    // Cargar inicialmente y cada 30s (pausar si pestaña oculta)
-    loadNotifications();
-    var notifInterval = setInterval(function () {
-        if (!document.hidden) loadNotifications();
-    }, 30000);
+    var lastKnownUnread = null;
+    var notifInterval = null;
 
-    // Limpiar interval si la pestaña se oculta largo rato
+    function updateBadge(count) {
+        var total = Number(count) || 0;
+        notifCount.textContent = total;
+        notifCount.style.display = total > 0 ? 'flex' : 'none';
+    }
+
+    function startPolling() {
+        if (notifInterval !== null) return;
+        notifInterval = setInterval(function () {
+            if (!document.hidden) loadNotificationCount();
+        }, 30000);
+    }
+
+    function stopPolling() {
+        if (notifInterval !== null) {
+            clearInterval(notifInterval);
+            notifInterval = null;
+        }
+    }
+
+    // Cargar solo el contador al inicio y pausar completamente en segundo plano
+    if (!document.hidden) {
+        loadNotificationCount();
+        startPolling();
+    }
+
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) {
-            clearInterval(notifInterval);
-            notifInterval = setInterval(function () {
-                if (!document.hidden) loadNotifications();
-            }, 60000);
+            stopPolling();
+        } else {
+            loadNotificationCount();
+            startPolling();
         }
     });
+
+    function loadNotificationCount() {
+        fetch('/api/notificaciones/?solo_conteo=1')
+            .then(function (r) {
+                if (!r.ok) throw new Error(r.status);
+                return r.json();
+            })
+            .then(function (data) {
+                var nuevoConteo = Number(data.no_leidas) || 0;
+                updateBadge(nuevoConteo);
+                if (
+                    dropdown.classList.contains('active') &&
+                    lastKnownUnread !== null &&
+                    nuevoConteo !== lastKnownUnread
+                ) {
+                    loadNotifications();
+                }
+                lastKnownUnread = nuevoConteo;
+            })
+            .catch(function () { });
+    }
 
     // ── Cargar notificaciones ──
     function loadNotifications() {
@@ -88,8 +131,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 return r.json();
             })
             .then(function (data) {
-                notifCount.textContent = data.no_leidas;
-                notifCount.style.display = data.no_leidas > 0 ? 'flex' : 'none';
+                updateBadge(data.no_leidas);
+                lastKnownUnread = Number(data.no_leidas) || 0;
 
                 var listEl = document.getElementById('notifications-list');
                 if (!listEl) return;

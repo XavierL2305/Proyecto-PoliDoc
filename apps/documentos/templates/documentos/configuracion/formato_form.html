@@ -150,13 +150,15 @@
       </div>
 
       <div class="form-group form-group-full">
-        <label class="form-label" for="{{ form.instructivo_html.id_for_label }}">Instructivo (HTML)</label>
+        <label class="form-label" for="{{ form.instructivo_html.id_for_label }}">
+          Instructivo (HTML)<span class="form-label-help" data-tooltip="Instrucciones breves que verá el usuario al llenar el formato (opcional, admite HTML básico)." data-tooltip-position="right" tabindex="0" aria-label="Instrucciones breves que verá el usuario al llenar el formato (opcional, admite HTML básico)."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+        </label>
         {{ form.instructivo_html }}
       </div>
 
       <div class="form-group form-group-full">
         <label class="form-label">Plantilla Excel (.xlsx)</label>
-        {% include 'documentos/_file_upload_field.html' with field=form.plantilla_xlsx hint='Solo .xlsx — máximo 10MB' prefijo_actual='Plantilla actual:' %}
+        {% include 'documentos/_file_upload_field.html' with field=form.plantilla_xlsx hint='Solo .xlsx — máximo 10MB' prefijo_actual='Plantilla actual:' descripcion='Archivo Excel oficial en blanco (.xlsx). Se usa para descargas y como base para generar automáticamente el XLSX/PDF al guardar registros digitales.' %}
         {% if formato.plantilla_xlsx %}
         <p class="help-text" style="margin-top:0.5rem;">
           <a href="{% url 'documentos:formato_descargar_plantilla' formato_id=formato.id tipo='xlsx' %}">

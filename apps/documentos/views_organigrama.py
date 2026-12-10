@@ -12,7 +12,9 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from auditoria.middleware import get_client_ip
-from auditoria.services import registrar_consulta, registrar_descarga, registrar_log_iso
+from auditoria.services import (
+    detalles_acceso_usuario, registrar_consulta, registrar_descarga, registrar_log_iso,
+)
 
 from .cache_utils import departamentos_activos
 from .models import Documento, VersionDocumento
@@ -648,10 +650,14 @@ def _gestionar_acceso_diagrama(request, tipo_key):
                 nivel=acceso_formato.NIVEL_EDITAR,
                 otorgado_por=request.user,
             )
-            _auditar_acceso_diagrama(request, tipo_obj, f'{tipo_key}_acceso_otorgado', {
-                'usuario_id': usuario.id,
-                'nivel': acceso_formato.NIVEL_EDITAR,
-            })
+            _auditar_acceso_diagrama(
+                request,
+                tipo_obj,
+                f'{tipo_key}_acceso_otorgado',
+                detalles_acceso_usuario(
+                    usuario, nivel=acceso_formato.NIVEL_EDITAR,
+                ),
+            )
             messages.success(
                 request,
                 f'Permiso de edición en {titulo} otorgado a '
@@ -688,9 +694,12 @@ def _revocar_acceso_diagrama(request, tipo_key, usuario_id):
     tipo_obj, _ = _asegurar_tipo_soporte(tipo_key)
     usuario = get_object_or_404(User, pk=usuario_id)
     if acceso_formato.revocar_tipo(usuario, tipo_key):
-        _auditar_acceso_diagrama(request, tipo_obj, f'{tipo_key}_acceso_revocado', {
-            'usuario_id': usuario.id,
-        })
+        _auditar_acceso_diagrama(
+            request,
+            tipo_obj,
+            f'{tipo_key}_acceso_revocado',
+            detalles_acceso_usuario(usuario),
+        )
         messages.success(
             request,
             f'Permiso de edición en {titulo} revocado a '

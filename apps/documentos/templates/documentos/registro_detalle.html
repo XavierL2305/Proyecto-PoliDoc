@@ -15,9 +15,26 @@
         (ed. {{ registro.formato_edicion }}, v{{ registro.formato_version }})
       </p>
     </div>
-    <span class="badge badge--{% if registro.estado == 'aprobado' %}success{% elif registro.estado == 'rechazado' %}danger{% elif registro.estado == 'en_revision' %}warning{% elif registro.estado == 'obsoleto' %}secondary{% else %}info{% endif %}">
-      {{ registro.get_estado_display }}
-    </span>
+    <div style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;">
+      {% if puede_exportar_xlsx %}
+      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_xlsx' registro_uuid=registro.uuid %}" title="Descargar registro en Excel (.xlsx)">
+        <i class="fa-solid fa-file-excel" style="color:var(--color-success);" aria-hidden="true"></i> XLSX
+      </a>
+      {% endif %}
+      {% if puede_ver_pdf %}
+      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_pdf' registro_uuid=registro.uuid %}" title="Descargar registro en PDF">
+        <i class="fa-solid fa-file-pdf" style="color:var(--color-danger);" aria-hidden="true"></i> PDF
+      </a>
+      {% endif %}
+      {% if registro.archivo %}
+      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_descargar_archivo' registro_uuid=registro.uuid %}" title="Descargar archivo adjunto">
+        <i class="fa-solid fa-paperclip" aria-hidden="true"></i> Adjunto
+      </a>
+      {% endif %}
+      <span class="badge badge--{% if registro.estado == 'aprobado' %}success{% elif registro.estado == 'rechazado' %}danger{% elif registro.estado == 'en_revision' %}warning{% elif registro.estado == 'obsoleto' %}secondary{% else %}info{% endif %}">
+        {{ registro.get_estado_display }}
+      </span>
+    </div>
   </div>
 
   <div class="form-card-body">
@@ -83,20 +100,6 @@
     <p style="font-size:.875rem;color:var(--color-muted);">Registro respaldado mediante archivo adjunto.</p>
     {% endif %}
 
-    <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.25rem;">
-      {% if registro.archivo %}
-      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_descargar_archivo' registro_uuid=registro.uuid %}">
-        <i class="fa-solid fa-paperclip"></i> Archivo adjunto
-      </a>
-      {% endif %}
-      {% if puede_exportar_xlsx %}
-      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_xlsx' registro_uuid=registro.uuid %}">XLSX</a>
-      {% endif %}
-      {% if puede_ver_pdf %}
-      <a class="btn btn--ghost btn--sm" href="{% url 'documentos:registro_pdf' registro_uuid=registro.uuid %}">PDF</a>
-      {% endif %}
-    </div>
-
     {% if firmas %}
     <hr style="margin:1.25rem 0;">
     <span class="detail-label">Firmas electrónicas</span>
@@ -113,7 +116,12 @@
 
     <hr style="margin:1.25rem 0;">
     <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center;">
-      <span class="detail-label">Distribución y acuses</span>
+      <div>
+        <span class="detail-label">Distribución y acuses</span>
+        <p class="form-hint" style="margin:.2rem 0 0;">
+          Evidencia de entrega y acuse de este registro operativo (genera Constancia PDF/XLSX/CSV; distinta de la planilla SGC-FOR-002 de documentos controlados).
+        </p>
+      </div>
       {% if distribuciones %}
       <span style="font-size:.75rem;color:var(--color-muted);display:flex;gap:.5rem;flex-wrap:wrap;">
         Constancia:
@@ -161,8 +169,10 @@
                       enctype="multipart/form-data" style="display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin-bottom:.35rem;">
                   {% csrf_token %}
                   <input type="file" name="acuse" accept=".pdf,.jpg,.jpeg,.png" required
-                         style="font-size:.7rem;max-width:150px;">
+                         title="Constancia firmada escaneada de la entrega impresa (PDF, JPG o PNG)"
+                         class="form-input form-file-sm" style="max-width:220px;">
                   <button type="submit" class="btn btn--ghost btn--sm">Subir acuse</button>
+                  <small class="form-hint" style="width:100%;margin-top:0.15rem;">Acuse firmado escaneado (PDF, JPG o PNG).</small>
                 </form>
                 {% endif %}
                 {% if not d.revocado %}

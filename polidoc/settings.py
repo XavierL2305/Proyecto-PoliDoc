@@ -155,10 +155,14 @@ WSGI_APPLICATION = 'polidoc.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+_db_engine = os.getenv('DB_ENGINE', 'django.db.backends.sqlite3')
+
 DATABASES = {
     'default': {
-        'ENGINE': os.getenv('DB_ENGINE', 'django.db.backends.sqlite3'),
+        'ENGINE': _db_engine,
         'NAME': os.getenv('DB_NAME', str(BASE_DIR / 'db.sqlite3')),
+        'CONN_MAX_AGE': int(os.getenv('DB_CONN_MAX_AGE', '0' if 'sqlite' in _db_engine else '60')),
+        'CONN_HEALTH_CHECKS': True,
         'OPTIONS': {
             'timeout': 30,
         },
@@ -166,7 +170,7 @@ DATABASES = {
 }
 
 # SQLite timeout for concurrency (WAL mode DISABLED - causes corruption with Docker bind mounts)
-if 'sqlite' in os.getenv('DB_ENGINE', 'django.db.backends.sqlite3'):
+if 'sqlite' in _db_engine:
     from django.db.backends.signals import connection_created
 
     def enable_sqlite_options(sender, connection, **kwargs):
@@ -552,6 +556,9 @@ CACHES = {
     }
 }
 
+SESSION_ENGINE = os.getenv('SESSION_ENGINE', 'django.contrib.sessions.backends.cached_db')
+NAV_MENU_CACHE_TTL = int(os.getenv('NAV_MENU_CACHE_TTL', '120'))
+
 # Horas sin respuesta antes de escalar una aprobación a administración
 APROBACION_ESCALADO_HORAS = int(os.getenv('APROBACION_ESCALADO_HORAS', '48'))
 
@@ -626,7 +633,7 @@ LOGGING = {
     },
     'loggers': {
         'django_auth_ldap': {
-            'level': 'DEBUG',
+            'level': os.getenv('LDAP_LOG_LEVEL', 'DEBUG' if DEBUG else 'WARNING'),
             'handlers': ['console'],
         },
     },

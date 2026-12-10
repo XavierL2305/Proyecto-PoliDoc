@@ -171,7 +171,7 @@
 {% if tipos_documento %}
 <div class="accordion-group">
   {% for tipo in tipos_documento %}
-  <div class="accordion{% if forloop.first %} active{% endif %}" data-accordion>
+  <div class="accordion" data-accordion>
     <button class="accordion-header" onclick="toggleAccordion(this)">
       <span class="accordion-icon accordion-icon--{{ tipo.color }}"><i class="fa-solid fa-{{ tipo.icono }}"></i></span>
       <span class="accordion-title">{{ tipo.nombre }}</span>

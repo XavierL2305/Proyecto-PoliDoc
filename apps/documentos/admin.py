@@ -1,23 +1,30 @@
 from django.contrib import admin
 from .models import (
-    Departamento, SubArea, TipoDocumento, Documento, Periodo,
+    Empresa, Departamento, SubArea, TipoDocumento, Documento, Periodo,
     VersionDocumento, AsignacionDocumento, SolicitudDescarga,
     AprobacionDescarga, SolicitudAccesoDocumento, PlanillaCambios,
     AprobacionPlanilla, DocumentoAsociadoPlanilla,
     DistribucionDocumento, SolicitudAprobacionDocumento,
     ReferenciaDocumento, Formato, SeccionFormato, CampoFormato,
     SolicitudCambio, RegistroFormato, DistribucionRegistro,
-    DocumentoSinCodigo, ActaDesincorporacion, AccesoFormato,
+    DocumentoSinCodigo, ActaDesincorporacion, AccesoFormato, AccesoApartado,
     VersionRegistroFormato, Indicador, IndicadorDPR, MedicionIndicador,
     AnalisisContextoAnual, FactorContexto, EvaluacionRiesgo,
     PlanTratamientoContexto,
 )
 
 
+@admin.register(Empresa)
+class EmpresaAdmin(admin.ModelAdmin):
+    list_display = ['codigo', 'nombre', 'es_corporativo', 'orden', 'activo']
+    list_filter = ['activo', 'es_corporativo']
+    search_fields = ['codigo', 'nombre']
+
+
 @admin.register(Departamento)
 class DepartamentoAdmin(admin.ModelAdmin):
-    list_display = ['codigo', 'nombre', 'jefe', 'activo']
-    list_filter = ['activo']
+    list_display = ['codigo', 'nombre', 'empresa', 'jefe', 'activo']
+    list_filter = ['activo', 'empresa']
     search_fields = ['nombre', 'codigo']
 
 
@@ -221,6 +228,16 @@ class AccesoFormatoAdmin(admin.ModelAdmin):
         'usuario__username', 'formato__codigo',
         'tipo_documento__codigo', 'tipo_documento__key',
     ]
+
+
+@admin.register(AccesoApartado)
+class AccesoApartadoAdmin(admin.ModelAdmin):
+    list_display = [
+        'usuario', 'apartado', 'departamento', 'nivel', 'activo',
+        'creado_por', 'fecha_creacion',
+    ]
+    list_filter = ['apartado', 'nivel', 'activo', 'departamento']
+    search_fields = ['usuario__username', 'usuario__first_name', 'usuario__last_name', 'departamento__codigo']
 
 
 @admin.register(VersionRegistroFormato)

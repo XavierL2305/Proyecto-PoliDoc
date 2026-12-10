@@ -1,12 +1,13 @@
 import logging
 from django.contrib.auth.signals import user_logged_in, user_logged_out
 from django.dispatch import receiver
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.contrib.auth.models import User
 
 from auditoria.services import registrar_login, registrar_logout
 from auditoria.middleware import get_client_ip
-from .models import PerfilUsuario
+from .models import Notificacion, PerfilUsuario
+from documentos.cache_utils import invalidar_conteo_notificaciones
 from documentos.models import Departamento
 
 logger = logging.getLogger(__name__)
@@ -113,3 +114,11 @@ def sync_departamento_jefe_from_profile(sender, instance, **kwargs):
         instance,
         propagate_errors=bool(getattr(instance, '_propagar_error_jefatura', False)),
     )
+
+
+def _invalidar_cache_notificaciones(sender, instance, **kwargs):
+    invalidar_conteo_notificaciones(getattr(instance, 'usuario_id', None))
+
+
+post_save.connect(_invalidar_cache_notificaciones, sender=Notificacion, weak=False)
+post_delete.connect(_invalidar_cache_notificaciones, sender=Notificacion, weak=False)

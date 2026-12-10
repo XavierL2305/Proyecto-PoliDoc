@@ -417,14 +417,17 @@ def puede_construir_mapa_procesos(user, documento=None):
     )
 
 
-def puede_ver_organigrama(user, documento, requerir_aprobada=False):
+def puede_ver_organigrama(user, documento, requerir_aprobada=False, *, es_editor=None):
     """Editores asignados/admins ven siempre; el resto según visibilidad del documento."""
     if not user or not getattr(user, 'is_authenticated', False) or documento is None:
         return False
-    from . import acceso_formato
-
-    if acceso_formato.puede_editar_tipo(user, documento.tipo_id):
+    if es_editor is True:
         return True
+    if es_editor is None:
+        from . import acceso_formato
+
+        if acceso_formato.puede_editar_tipo(user, documento.tipo_id):
+            return True
     from ..permissions import puede_ver_documento
     return puede_ver_documento(user, documento, requerir_aprobada=requerir_aprobada)
 

@@ -116,9 +116,13 @@
         {% elif campo.tipo == 'tabla' %}
         <div class="campo-ejemplo tabla-ejemplo" style="display:block;">
           <table class="formato-tabla" style="width:100%;margin:0;">
-            <thead><tr>{% for col in campo.config_tabla.columnas %}<th>{{ col.etiqueta }}</th>{% empty %}<th>Col 1</th><th>Col 2</th><th>Col 3</th>{% endfor %}</tr></thead>
+            <thead><tr>{% for col in campo.config_tabla.columnas %}<th>{{ col.etiqueta }}{% if col.min_valor != '' and col.min_valor is not None or col.max_valor != '' and col.max_valor is not None or col.sugerencias_recientes %}<small style="display:block;font-weight:400;color:var(--color-muted);">{% if col.min_valor != '' and col.min_valor is not None or col.max_valor != '' and col.max_valor is not None %}{% if col.min_valor != '' and col.min_valor is not None %}{{ col.min_valor }}{% else %}−∞{% endif %}..{% if col.max_valor != '' and col.max_valor is not None %}{{ col.max_valor }}{% else %}+∞{% endif %}{% endif %}{% if col.sugerencias_recientes %}{% if col.min_valor != '' and col.min_valor is not None or col.max_valor != '' and col.max_valor is not None %} · {% endif %}recientes{% endif %}</small>{% endif %}</th>{% empty %}<th>Col 1</th><th>Col 2</th><th>Col 3</th>{% endfor %}</tr></thead>
             <tbody><tr>{% for col in campo.config_tabla.columnas %}<td>...</td>{% empty %}<td>...</td><td>...</td><td>...</td>{% endfor %}</tr></tbody>
           </table>
+        </div>
+        {% elif campo.tipo == 'entero' or campo.tipo == 'numero' %}
+        <div class="campo-ejemplo">
+          {{ campo.ayuda|default:"0" }}{% if campo.config_tabla.min_valor != '' and campo.config_tabla.min_valor is not None or campo.config_tabla.max_valor != '' and campo.config_tabla.max_valor is not None %} (rango {% if campo.config_tabla.min_valor != '' and campo.config_tabla.min_valor is not None %}{{ campo.config_tabla.min_valor }}{% else %}−∞{% endif %}..{% if campo.config_tabla.max_valor != '' and campo.config_tabla.max_valor is not None %}{{ campo.config_tabla.max_valor }}{% else %}+∞{% endif %}){% endif %}
         </div>
         {% else %}
         <div class="campo-ejemplo">{{ campo.ayuda|default:"Ejemplo..." }}</div>

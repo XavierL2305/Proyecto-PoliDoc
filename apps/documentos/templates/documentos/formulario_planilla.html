@@ -115,8 +115,11 @@
             </div>
             {% endif %}
             <div class="form-group form-group-full">
-              <label class="form-label">Archivo Propuesto</label>
-              {% include 'documentos/_file_upload_field.html' with field=form.archivo_propuesto %}
+              <label class="form-label">
+                Archivo Propuesto
+                <span class="form-label-help" data-tooltip="Adjunta una nueva versión únicamente si la solicitud modifica el contenido del archivo actual." data-tooltip-position="right" tabindex="0" aria-label="Adjunta una nueva versión únicamente si la solicitud modifica el contenido del archivo actual."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+              </label>
+              {% include 'documentos/_file_upload_field.html' with field=form.archivo_propuesto descripcion='Opcional si el cambio es solo de metadatos o responsables. Si lo dejas vacío, se conservará el archivo vigente del documento.' %}
             </div>
           </div>
         </div>

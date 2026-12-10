@@ -120,6 +120,30 @@
   .filter-checks { display: flex; gap: .75rem 1.25rem; flex-wrap: wrap; margin-top: .35rem; }
   .filter-check { display: inline-flex; align-items: center; gap: .45rem; font-size: .85rem; color: var(--color-text); cursor: pointer; }
   .filter-check .form-checkbox { margin-top: 0; }
+  .audit-action-badge {
+    display: inline-block;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .audit-action-badge--grant {
+    background: var(--color-success-light);
+    color: var(--color-success);
+  }
+  .audit-action-badge--revoke {
+    background: var(--color-danger-light);
+    color: var(--color-danger);
+  }
+  .audit-access-meta {
+    font-size: 0.78rem;
+    color: var(--color-muted);
+    margin-top: 0.2rem;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
 </style>
 {% endblock %}
 
@@ -164,6 +188,10 @@
   <div class="stat-card">
     <p class="stat-value">{{ total_descargas }}</p>
     <p class="stat-label">Descargas</p>
+  </div>
+  <div class="stat-card">
+    <p class="stat-value">{{ total_accesos|default:0 }}</p>
+    <p class="stat-label">Accesos</p>
   </div>
   <div class="stat-card">
     <p class="stat-value">{{ logs.paginator.count }}</p>
@@ -241,9 +269,25 @@
       <tr>
         <td><strong>{{ log.log_id }}</strong></td>
         <td>{{ log.timestamp|date:"d/m/Y H:i" }}</td>
-        <td>{{ log.usuario.username }}</td>
-        <td>{{ log.accion.tipo }}</td>
-        <td>{{ log.recurso.nombre|default:"-" }}</td>
+        <td{% if log.usuario.nombre_completo %} title="{{ log.usuario.nombre_completo }}"{% endif %}>{{ log.usuario.username }}</td>
+        <td>
+          {% if log.es_acceso %}
+            <span class="audit-action-badge {% if log.es_acceso_revocado %}audit-action-badge--revoke{% else %}audit-action-badge--grant{% endif %}">
+              {{ log.accion_etiqueta|default:log.accion.tipo }}
+            </span>
+          {% else %}
+            {{ log.accion_etiqueta|default:log.accion.tipo }}
+          {% endif %}
+        </td>
+        <td>
+          {{ log.recurso.nombre|default:"-" }}
+          {% if log.acceso_info and log.acceso_info.resumen %}
+          <div class="audit-access-meta">
+            <i class="fa-solid fa-user-shield" aria-hidden="true"></i>
+            <span>{{ log.acceso_info.resumen }}</span>
+          </div>
+          {% endif %}
+        </td>
         <td>{{ log.contexto.ip_address|default:"-" }}</td>
         <td>
           {% if log.resultado.exitoso %}

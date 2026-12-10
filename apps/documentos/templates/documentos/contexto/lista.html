@@ -34,16 +34,23 @@
       Metodología SGC-IDL-001 a 004: análisis estratégico anual por departamento / empresa, matriz FODA, riesgos y planes PTR/PAO.
     </p>
   </div>
-  <form method="get" style="display:flex; align-items:flex-end; gap:.5rem;">
-    <div class="form-group" style="margin:0;">
-      <label class="form-label" for="id_anio_filtro">Año</label>
-      <select id="id_anio_filtro" name="anio" class="form-input form-select" onchange="this.form.submit()">
-        {% for a in anios_opciones %}
-        <option value="{{ a }}" {% if a == anio_sel %}selected{% endif %}>{{ a }}</option>
-        {% endfor %}
-      </select>
-    </div>
-  </form>
+  <div style="display:flex; align-items:flex-end; gap:.5rem; flex-wrap:wrap;">
+    {% if es_admin %}
+    <a class="btn btn--ghost btn--sm" href="{% url 'documentos:contexto_accesos' %}" title="Gestionar usuarios con acceso al Contexto Anual">
+      <i class="fa-solid fa-user-shield"></i> Accesos
+    </a>
+    {% endif %}
+    <form method="get" style="display:flex; align-items:flex-end; gap:.5rem;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="id_anio_filtro">Año</label>
+        <select id="id_anio_filtro" name="anio" class="form-input form-select" onchange="this.form.submit()">
+          {% for a in anios_opciones %}
+          <option value="{{ a }}" {% if a == anio_sel %}selected{% endif %}>{{ a }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </form>
+  </div>
 </div>
 
 {% if ve_todos_deptos %}

@@ -203,6 +203,24 @@ def etiqueta_celda_tabla(fila, col):
     return str(valor)
 
 
+@register.filter(name='modo_excel_tabla')
+def modo_excel_tabla(respuestas, clave):
+    """Retorna 'valor' o 'punto' para una tabla ``matriz_puntos`` guardada."""
+    if not isinstance(respuestas, dict) or not clave:
+        return 'punto'
+    raw = str(respuestas.get(f'{clave}__modo_excel') or '').strip().lower()
+    return 'valor' if raw == 'valor' else 'punto'
+
+
+@register.filter(name='sugerencias_campo')
+def sugerencias_campo(sugerencias_recientes, clave):
+    """Retorna el dict de sugerencias recientes por columna para ``clave``."""
+    if not isinstance(sugerencias_recientes, dict) or not clave:
+        return {}
+    val = sugerencias_recientes.get(clave)
+    return val if isinstance(val, dict) else {}
+
+
 @register.simple_tag(takes_context=True, name='formato_visible_edicion')
 def formato_visible_edicion(context, formato):
     """True si el Formato aporta algún campo visible al llenar el formulario."""

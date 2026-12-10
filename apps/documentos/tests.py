@@ -1,5 +1,6 @@
 from django.test import TestCase, Client, override_settings
 from django.contrib.auth.models import User
+from django.urls import reverse
 from django.utils import timezone
 from django.core.files.uploadedfile import SimpleUploadedFile
 from datetime import date, timedelta
@@ -8,12 +9,14 @@ from unittest.mock import patch, MagicMock
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
 from tests_base import BaseDocumentosTest
+from documentos.cache_utils import invalidar_departamentos, invalidar_empresas
 from documentos.models import (
-    Departamento, SubArea, TipoDocumento, Documento,
+    Departamento, Empresa, SubArea, TipoDocumento, Documento,
     VersionDocumento, AsignacionDocumento, SolicitudDescarga,
     AprobacionDescarga, SolicitudAccesoDocumento, PlanillaCambios,
     AprobacionPlanilla, DistribucionDocumento, SolicitudAprobacionDocumento,
@@ -1641,6 +1644,137 @@ class VistasCatalogoTest(BaseDocumentosTest):
             general_ajeno.codigo,
             {d.codigo for t in resp.context['generales'] for d in t['documentos']},
         )
+
+    def test_documentos_departamento_cards_colapsables_busqueda_y_filtros(self):
+        self.addCleanup(invalidar_departamentos)
+        self.addCleanup(invalidar_empresas)
+
+        emp_pth = Empresa.objects.get(codigo='PTH')
+        self.depto_ti.empresa = emp_pth
+        self.depto_ti.save(update_fields=['empresa'])
+        invalidar_departamentos()
+
+        Documento.objects.create(
+            tipo=self.tipo_procedimiento, nombre='Manual Colapsable TI',
+            codigo='TI-PRG-888', estado='activo',
+            propietario=self.user_trabajador, departamento=self.depto_ti,
+            version_actual='1.0',
+        )
+        doc_general = Documento.objects.create(
+            tipo=self.tipo_formulario, nombre='Manual Corporativo General',
+            codigo='GG-MAP-888', estado='activo',
+            propietario=self.user_jefe_gg, departamento=self.depto_gg,
+            clasificacion='publico', afecta_todos=True, version_actual='1.0',
+        )
+
+        # 1. Jefe TI: su card de departamento inicia abierta y muestra tipos colapsables
+        self.client.login(username='jefe_ti', password='testpass123')
+        r_jefe = self.client.get(reverse('documentos:documentos_departamento'))
+        self.assertEqual(r_jefe.status_code, 200)
+        self.assertTrue(r_jefe.context['auto_expandir_deptos'])
+        self.assertFalse(r_jefe.context['auto_expandir_tipos'])
+        html_jefe = r_jefe.content.decode('utf-8')
+        dept_tags_jefe = re.findall(r'<details\b[^>]*class="[^"]*dept-card[^"]*"[^>]*>', html_jefe)
+        tipo_tags_jefe = re.findall(r'<details\b[^>]*class="[^"]*tipo-card[^"]*"[^>]*>', html_jefe)
+        self.assertEqual(len(dept_tags_jefe), 1)
+        self.assertTrue(re.search(r'\bopen\b', dept_tags_jefe[0]))
+        self.assertGreaterEqual(len(tipo_tags_jefe), 2)
+        self.assertFalse(any(re.search(r'\bopen\b', t) for t in tipo_tags_jefe))
+        self.assertContains(r_jefe, 'id="btn-dept-expand-all"')
+        self.assertContains(r_jefe, 'id="btn-dept-collapse-all"')
+        self.assertContains(r_jefe, reverse('documentos:seleccionar_tipo'))
+        self.assertContains(r_jefe, 'PTH')
+
+        # Búsqueda por código o propietario auto-expande la card de tipo
+        r_q = self.client.get(reverse('documentos:documentos_departamento'), {'q': 'TI-PRG-888'})
+        self.assertEqual(r_q.status_code, 200)
+        self.assertTrue(r_q.context['auto_expandir_tipos'])
+        self.assertEqual(r_q.context['total_documentos'], 1)
+        self.assertContains(r_q, 'Manual Colapsable TI')
+        tipo_tags_q = re.findall(
+            r'<details\b[^>]*class="[^"]*tipo-card[^"]*"[^>]*>',
+            r_q.content.decode('utf-8'),
+        )
+        self.assertEqual(len(tipo_tags_q), 1)
+        self.assertTrue(re.search(r'\bopen\b', tipo_tags_q[0]))
+
+        r_owner = self.client.get(
+            reverse('documentos:documentos_departamento'),
+            {'q': self.user_trabajador.username},
+        )
+        self.assertContains(r_owner, 'Manual Colapsable TI')
+
+        # Filtro por tipo excluye otros tipos
+        r_tipo = self.client.get(
+            reverse('documentos:documentos_departamento'),
+            {'tipo': self.tipo_formulario.key},
+        )
+        self.assertEqual(r_tipo.status_code, 200)
+        self.assertNotContains(r_tipo, 'Manual Colapsable TI')
+
+        # 2. Administrador: departamentos colapsados sin filtro; al filtrar empresa/depto auto-abre y oculta generales
+        self.client.logout()
+        self.client.login(username='admin01', password='testpass123')
+        r_adm = self.client.get(reverse('documentos:documentos_departamento'))
+        self.assertEqual(r_adm.status_code, 200)
+        self.assertFalse(r_adm.context['auto_expandir_deptos'])
+        dept_tags_adm = re.findall(
+            r'<details\b[^>]*class="[^"]*dept-card[^"]*"[^>]*>',
+            r_adm.content.decode('utf-8'),
+        )
+        self.assertGreaterEqual(len(dept_tags_adm), 3)
+        self.assertFalse(any(re.search(r'\bopen\b', t) for t in dept_tags_adm))
+        self.assertContains(r_adm, doc_general.codigo)
+        self.assertContains(r_adm, 'name="empresa"')
+        self.assertContains(r_adm, 'name="departamento"')
+
+        r_emp = self.client.get(
+            reverse('documentos:documentos_departamento'),
+            {'empresa': str(emp_pth.id)},
+        )
+        self.assertEqual(r_emp.status_code, 200)
+        self.assertTrue(r_emp.context['auto_expandir_deptos'])
+        self.assertContains(r_emp, 'TI-PRG-888')
+        self.assertNotContains(r_emp, 'TH-FOR-001')
+        self.assertNotContains(r_emp, doc_general.codigo)
+        self.assertContains(r_emp, f'vigencia=vencido&empresa={emp_pth.id}')
+
+        r_huerf = self.client.get(
+            reverse('documentos:documentos_departamento'),
+            {'empresa': 'sin_empresa'},
+        )
+        self.assertEqual(r_huerf.status_code, 200)
+        self.assertNotContains(r_huerf, 'TI-PRG-888')
+        self.assertNotContains(r_huerf, doc_general.codigo)
+
+        r_depto = self.client.get(
+            reverse('documentos:documentos_departamento'),
+            {'departamento': str(self.depto_ti.id)},
+        )
+        self.assertEqual(r_depto.status_code, 200)
+        self.assertContains(r_depto, 'TI-PRG-888')
+        self.assertNotContains(r_depto, doc_general.codigo)
+
+    def test_documentos_departamento_alerta_solicitudes_y_estado_vacio_filtros(self):
+        SolicitudDescarga.objects.create(
+            documento=self.doc_activo,
+            solicitado_por=self.user_trabajador,
+            motivo='Solicitud de prueba',
+            estado='pendiente',
+        )
+        self.client.login(username='jefe_ti', password='testpass123')
+        r_pend = self.client.get(reverse('documentos:documentos_departamento'))
+        self.assertEqual(r_pend.status_code, 200)
+        self.assertContains(r_pend, 'Revisar en Bandeja')
+        self.assertContains(r_pend, reverse('documentos:bandeja_aprobaciones'))
+
+        r_vacio = self.client.get(
+            reverse('documentos:documentos_departamento'),
+            {'q': 'CODIGO_INEXISTENTE_XYZ_999'},
+        )
+        self.assertEqual(r_vacio.status_code, 200)
+        self.assertContains(r_vacio, 'Ningún documento coincide con los filtros seleccionados')
+        self.assertContains(r_vacio, 'Quitar filtros')
 
     def test_documentos_departamento_tercero_redirigido(self):
         resp = self.client.get('/documentos/departamento/')

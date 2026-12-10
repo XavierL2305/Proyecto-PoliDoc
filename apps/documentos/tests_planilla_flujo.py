@@ -196,6 +196,40 @@ class BandejaPlanillasTest(BasePlanillaAprobacionTest):
         resp = self._bandeja('jefe_ti', estado='aprobada')
         self.assertContains(resp, 'PC-TEST-0001')
 
+    def test_bandeja_pagina_descargas_y_planillas(self):
+        from django.core.paginator import Page
+        from documentos.models import AprobacionDescarga, SolicitudDescarga
+
+        for i in range(21):
+            sol = SolicitudDescarga.objects.create(
+                documento=self.doc_activo,
+                solicitado_por=self.user_trabajador,
+                motivo=f'Solicitud {i}',
+                estado='pendiente',
+            )
+            AprobacionDescarga.objects.create(
+                solicitud=sol,
+                aprobador=self.user_jefe_ti,
+                rol_aprobador='jefe',
+                estado='pendiente',
+            )
+
+        resp_p1 = self._bandeja('jefe_ti')
+        self.assertIsInstance(resp_p1.context['descargas'], Page)
+        self.assertIsInstance(resp_p1.context['planillas'], Page)
+        self.assertEqual(resp_p1.context['total_pendientes_descarga'], 21)
+        self.assertEqual(len(resp_p1.context['descargas']), 20)
+        self.assertContains(resp_p1, 'aria-label="Paginación de descargas"')
+        self.assertContains(resp_p1, 'page_descargas=2')
+
+        resp_p2 = self._bandeja('jefe_ti', page_descargas=2)
+        self.assertEqual(len(resp_p2.context['descargas']), 1)
+
+        # Con otro filtro de estado, total_pendientes_* sigue reflejando los pendientes.
+        resp_aprob = self._bandeja('jefe_ti', estado='aprobada')
+        self.assertEqual(resp_aprob.context['total_pendientes_descarga'], 21)
+        self.assertEqual(resp_aprob.context['total_pendientes_planilla'], 1)
+
 
 # =============================================================================
 # B3: el detalle de la planilla muestra el botón a quien tiene paso pendiente

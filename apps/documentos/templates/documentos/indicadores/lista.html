@@ -5,10 +5,30 @@
 
 {% block extra_css %}
 <style>
-  .ind-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem; }
+  .ind-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.1rem; }
   .ind-header h1 { font-size:1.45rem; font-weight:700; margin:0; }
   .ind-sub { font-size:.875rem; color:var(--color-muted); margin:.25rem 0 0; }
-  .ind-filters { display:flex; gap:.65rem; flex-wrap:wrap; align-items:flex-end; margin-bottom:1.25rem; background:var(--color-surface); padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-lg); }
+  .ind-filters { display:flex; gap:.65rem; flex-wrap:wrap; align-items:flex-end; margin-bottom:.9rem; background:var(--color-surface); padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-lg); }
+  .ind-view-bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.65rem; margin-bottom:.95rem; }
+  .ind-view-meta { font-size:.84rem; color:var(--color-muted); font-weight:600; }
+  .ind-view-actions { display:flex; gap:.45rem; flex-wrap:wrap; align-items:center; }
+
+  .ind-emp-group { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); margin-bottom:1rem; overflow:hidden; }
+  .ind-emp-summary { list-style:none; cursor:pointer; padding:.9rem 1.05rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.75rem; background:var(--color-bg); }
+  .ind-emp-summary::-webkit-details-marker { display:none; }
+  .ind-emp-title { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; font-weight:700; font-size:1rem; color:var(--color-text); }
+  .ind-emp-chevron { transition:transform .15s ease; color:var(--color-muted); font-size:.85rem; }
+  .ind-emp-group[open] > .ind-emp-summary .ind-emp-chevron { transform:rotate(90deg); }
+  .ind-emp-badges { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
+  .ind-emp-body { padding:.85rem 1rem; border-top:1px solid var(--color-border); display:flex; flex-direction:column; gap:.75rem; }
+
+  .ind-depto-group { border:1px solid var(--color-border); border-radius:var(--radius); overflow:hidden; background:var(--color-surface); }
+  .ind-depto-summary { list-style:none; cursor:pointer; padding:.65rem .9rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem; background:var(--color-bg); font-weight:600; font-size:.9rem; }
+  .ind-depto-summary::-webkit-details-marker { display:none; }
+  .ind-depto-chevron { transition:transform .15s ease; color:var(--color-muted); font-size:.78rem; }
+  .ind-depto-group[open] > .ind-depto-summary .ind-depto-chevron { transform:rotate(90deg); }
+  .ind-depto-body { border-top:1px solid var(--color-border); }
+
   .ind-table { width:100%; table-layout:fixed; min-width:960px; }
   .ind-table th { white-space:nowrap; }
   .ind-table td { white-space:normal; vertical-align:top; overflow-wrap:anywhere; }
@@ -24,8 +44,9 @@
   <div>
     <h1><i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i> Indicadores de Gestión</h1>
     <p class="ind-sub">
-      {% if es_admin %}
-        Catálogo reutilizable entre Descripciones de Procesos (DPR) y base para métricas ({{ total_activos }} activos).
+      {% if ve_todos_deptos %}
+        Catálogo agrupado por empresa y departamento ({{ total_activos }} activos).
+        {% if not es_admin %}<span class="badge badge--info" style="margin-left:.35rem;">Seguimiento global GG</span>{% endif %}
       {% else %}
         Indicadores de tu departamento ({% for d in departamentos_visibles %}{{ d.codigo }}{% if not forloop.last %}, {% endif %}{% endfor %} · {{ total_activos }} activos).
       {% endif %}
@@ -39,11 +60,33 @@
 </div>
 
 <form method="get" class="ind-filters">
-  <div class="form-group" style="margin:0; flex:1 1 240px;">
+  <input type="hidden" name="vista" value="{{ vista }}">
+  <div class="form-group" style="margin:0; flex:1 1 220px;">
     <label class="form-label" for="id_q">Buscar</label>
-    <input id="id_q" type="text" name="q" value="{{ q }}" class="form-input" placeholder="Nombre, objetivo, responsable o código de DPR…">
+    <input id="id_q" type="text" name="q" value="{{ q }}" class="form-input" placeholder="Nombre, objetivo, responsable, depto, empresa o DPR…">
   </div>
-  <div class="form-group" style="margin:0; flex:0 1 160px;">
+  {% if ve_todos_deptos %}
+  <div class="form-group" style="margin:0; flex:0 1 190px;">
+    <label class="form-label" for="id_empresa_filter">Empresa</label>
+    <select id="id_empresa_filter" name="empresa" class="form-input form-select">
+      <option value="">Todas las empresas</option>
+      {% for emp in empresas_disponibles %}
+      <option value="{{ emp.id }}" {% if empresa_filter == emp.id|stringformat:'s' %}selected{% endif %}>{{ emp.codigo }} — {{ emp.nombre }}</option>
+      {% endfor %}
+      <option value="sin_empresa" {% if empresa_filter == 'sin_empresa' %}selected{% endif %}>Sin empresa asignada</option>
+    </select>
+  </div>
+  <div class="form-group" style="margin:0; flex:0 1 200px;">
+    <label class="form-label" for="id_depto_filter">Departamento</label>
+    <select id="id_depto_filter" name="departamento" class="form-input form-select">
+      <option value="">Todos</option>
+      {% for d in departamentos_visibles %}
+      <option value="{{ d.id }}" data-empresa-id="{{ d.empresa_id|default:'' }}" {% if depto_filter == d.id|stringformat:'s' %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <div class="form-group" style="margin:0; flex:0 1 145px;">
     <label class="form-label" for="id_frecuencia">Frecuencia</label>
     <select id="id_frecuencia" name="frecuencia" class="form-input form-select">
       <option value="">Todas</option>
@@ -52,7 +95,7 @@
       {% endfor %}
     </select>
   </div>
-  <div class="form-group" style="margin:0; flex:0 1 190px;">
+  <div class="form-group" style="margin:0; flex:0 1 175px;">
     <label class="form-label" for="id_tipo">Tipo cálculo</label>
     <select id="id_tipo" name="tipo_calculo" class="form-input form-select">
       <option value="">Todos</option>
@@ -61,7 +104,7 @@
       {% endfor %}
     </select>
   </div>
-  <div class="form-group" style="margin:0; flex:0 1 130px;">
+  <div class="form-group" style="margin:0; flex:0 1 125px;">
     <label class="form-label" for="id_estado">Estado</label>
     <select id="id_estado" name="estado" class="form-input form-select">
       <option value="activos" {% if estado_filter == 'activos' %}selected{% endif %}>Activos</option>
@@ -69,100 +112,268 @@
       <option value="todos" {% if estado_filter == 'todos' %}selected{% endif %}>Todos</option>
     </select>
   </div>
-  {% if es_admin %}
-  <div class="form-group" style="margin:0; flex:0 1 200px;">
-    <label class="form-label" for="id_depto_filter">Departamento</label>
-    <select id="id_depto_filter" name="departamento" class="form-input form-select">
-      <option value="">Todos</option>
-      {% for d in departamentos_visibles %}
-      <option value="{{ d.id }}" {% if depto_filter == d.id|stringformat:'s' %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  {% endif %}
   <button type="submit" class="btn btn--primary btn--sm"><i class="fa-solid fa-filter"></i> Filtrar</button>
-  {% if q or frecuencia_filter or tipo_filter or depto_filter or estado_filter != 'activos' %}
-  <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">Limpiar</a>
+  {% if hay_filtros %}
+  <a href="{% url 'documentos:indicadores_lista' %}?vista={{ vista }}" class="btn btn--ghost btn--sm">Limpiar</a>
   {% endif %}
 </form>
 
-<div class="table-container">
-  <div class="table-wrapper">
-    {% if indicadores %}
-    <table class="table table--hover ind-table">
-      <colgroup>
-        <col style="width:28%;">
-        <col style="width:25%;">
-        <col style="width:9%;">
-        <col style="width:14%;">
-        <col style="width:7%;">
-        <col style="width:10%;">
-        <col style="width:7%;">
-      </colgroup>
-      <thead>
-        <tr>
-          <th>Indicador y objetivo</th>
-          <th>Fórmula</th>
-          <th>Frecuencia</th>
-          <th>Responsable</th>
-          <th>Meta</th>
-          <th>DPRs que lo respaldan</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for ind in indicadores %}
-        <tr>
-          <td>
-            <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
-            {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
-            <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
-          </td>
-          <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
-          <td class="ind-nowrap">{{ ind.get_frecuencia_display }}</td>
-          <td>{{ ind.responsable_cargo|default:"—" }}</td>
-          <td class="ind-nowrap">{{ ind.meta_display|default:"—" }}</td>
-          <td>
-            {% with usos=ind.usos_dpr.all %}
-              {% if usos %}
-                <div style="display:flex; flex-wrap:wrap; gap:.3rem;">
-                  {% for u in usos %}
-                  <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--info" style="text-decoration:none;">{{ u.documento.codigo }}</a>
-                  {% endfor %}
-                </div>
-              {% else %}
-                <span style="color:var(--color-muted); font-size:.8rem;">Sin vincular</span>
-              {% endif %}
-            {% endwith %}
-          </td>
-          <td class="ind-nowrap" style="text-align:right;">
-            <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
-            {% if puede_gestionar %}
-            <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <div style="padding:2.5rem; text-align:center; color:var(--color-muted);">
-      <i class="fa-solid fa-chart-line" style="font-size:2rem; margin-bottom:.5rem;"></i>
-      <p style="margin:0;">No hay indicadores que coincidan con tu búsqueda.</p>
-    </div>
+<div class="ind-view-bar">
+  <div class="ind-view-meta">
+    {{ total_resultados }} indicador{{ total_resultados|pluralize:"es" }} encontrado{{ total_resultados|pluralize:"s" }}
+    {% if vista == 'agrupado' and grupos_empresas %}
+      · {{ grupos_empresas|length }} bloque{{ grupos_empresas|length|pluralize:"s" }}
     {% endif %}
+  </div>
+  <div class="ind-view-actions">
+    {% if vista == 'agrupado' and grupos_empresas %}
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-ind-expand-all">
+      <i class="fa-solid fa-angles-down"></i> Expandir todo
+    </button>
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-ind-collapse-all">
+      <i class="fa-solid fa-angles-up"></i> Colapsar todo
+    </button>
+    {% endif %}
+    <a class="btn btn--sm {% if vista == 'agrupado' %}btn--primary{% else %}btn--ghost{% endif %}"
+       href="?vista=agrupado&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">
+      <i class="fa-solid fa-sitemap"></i> Agrupado
+    </a>
+    <a class="btn btn--sm {% if vista == 'tabla' %}btn--primary{% else %}btn--ghost{% endif %}"
+       href="?vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">
+      <i class="fa-solid fa-table-list"></i> Tabla plana
+    </a>
   </div>
 </div>
 
-{% if page_obj.has_other_pages %}
-<div style="display:flex; justify-content:center; gap:.5rem; margin-top:1rem;">
-  {% if page_obj.has_previous %}
-  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&q={{ q|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Anterior</a>
+{% if vista == 'agrupado' %}
+  {% if grupos_empresas %}
+    {% for grupo in grupos_empresas %}
+    <details class="ind-emp-group" {% if auto_expandir %}open{% endif %} style="border-top:4px solid {{ grupo.color }};">
+      <summary class="ind-emp-summary">
+        <div class="ind-emp-title">
+          <i class="fa-solid fa-chevron-right ind-emp-chevron"></i>
+          {% if grupo.es_sin_empresa %}
+            <span class="badge badge--warning">Sin empresa</span>
+          {% else %}
+            <span class="badge" style="background:{{ grupo.color }}; color:#fff;">{{ grupo.codigo }}</span>
+          {% endif %}
+          <span>{{ grupo.nombre }}</span>
+        </div>
+        <div class="ind-emp-badges">
+          {% if grupo.es_sin_empresa and es_admin %}
+          <a href="{% url 'documentos:empresas_lista' %}" class="btn btn--ghost btn--sm" onclick="event.stopPropagation();">
+            <i class="fa-solid fa-sitemap"></i> Asignar empresa
+          </a>
+          {% endif %}
+          <span class="badge badge--secondary">{{ grupo.total_departamentos }} dpto{{ grupo.total_departamentos|pluralize:"s" }}</span>
+          <span class="badge badge--info">{{ grupo.total_indicadores }} indicador{{ grupo.total_indicadores|pluralize:"es" }}</span>
+        </div>
+      </summary>
+      <div class="ind-emp-body">
+        {% for depto_blk in grupo.departamentos %}
+        <details class="ind-depto-group" {% if auto_expandir or grupo.departamentos|length <= 2 %}open{% endif %}>
+          <summary class="ind-depto-summary">
+            <span style="display:inline-flex; align-items:center; gap:.45rem; flex-wrap:wrap;">
+              <i class="fa-solid fa-chevron-right ind-depto-chevron"></i>
+              <span class="badge badge--secondary">{{ depto_blk.codigo }}</span>
+              <span>{{ depto_blk.nombre }}</span>
+            </span>
+            <span class="badge badge--secondary">{{ depto_blk.indicadores|length }} indicador{{ depto_blk.indicadores|length|pluralize:"es" }}</span>
+          </summary>
+          <div class="ind-depto-body">
+            <div class="table-wrapper">
+              <table class="table table--hover ind-table">
+                <colgroup>
+                  <col style="width:28%;">
+                  <col style="width:25%;">
+                  <col style="width:9%;">
+                  <col style="width:14%;">
+                  <col style="width:7%;">
+                  <col style="width:10%;">
+                  <col style="width:7%;">
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>Indicador y objetivo</th>
+                    <th>Fórmula</th>
+                    <th>Frecuencia</th>
+                    <th>Responsable</th>
+                    <th>Meta</th>
+                    <th>DPRs que lo respaldan</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for ind in depto_blk.indicadores %}
+                  <tr>
+                    <td>
+                      <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+                      {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
+                      <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
+                    </td>
+                    <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
+                    <td class="ind-nowrap">{{ ind.get_frecuencia_display }}</td>
+                    <td>{{ ind.responsable_cargo|default:"—" }}</td>
+                    <td class="ind-nowrap">{{ ind.meta_display|default:"—" }}</td>
+                    <td>
+                      {% with usos=ind.usos_dpr.all %}
+                        {% if usos %}
+                          <div style="display:flex; flex-wrap:wrap; gap:.3rem;">
+                            {% for u in usos %}
+                            <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--info" style="text-decoration:none;">{{ u.documento.codigo }}</a>
+                            {% endfor %}
+                          </div>
+                        {% else %}
+                          <span style="color:var(--color-muted); font-size:.8rem;">Sin vincular</span>
+                        {% endif %}
+                      {% endwith %}
+                    </td>
+                    <td class="ind-nowrap" style="text-align:right;">
+                      <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
+                      {% if ind.puede_editar_usuario %}
+                      <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
+                      {% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
+  {% else %}
+    <div class="table-container" style="padding:2.5rem; text-align:center; color:var(--color-muted);">
+      <i class="fa-solid fa-chart-line" style="font-size:2rem; margin-bottom:.5rem;"></i>
+      <p style="margin:0;">No hay indicadores que coincidan con tu búsqueda.</p>
+    </div>
   {% endif %}
-  <span style="align-self:center; font-size:.85rem; color:var(--color-muted);">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
-  {% if page_obj.has_next %}
-  <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&q={{ q|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Siguiente</a>
+{% else %}
+  <div class="table-container">
+    <div class="table-wrapper">
+      {% if indicadores %}
+      <table class="table table--hover ind-table">
+        <colgroup>
+          <col style="width:28%;">
+          <col style="width:25%;">
+          <col style="width:9%;">
+          <col style="width:14%;">
+          <col style="width:7%;">
+          <col style="width:10%;">
+          <col style="width:7%;">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Indicador y objetivo</th>
+            <th>Fórmula</th>
+            <th>Frecuencia</th>
+            <th>Responsable</th>
+            <th>Meta</th>
+            <th>DPRs que lo respaldan</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ind in indicadores %}
+          <tr>
+            <td>
+              <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+              {% if ind.departamento %}
+              <div style="font-size:.75rem; color:var(--color-muted); margin-top:.15rem;">
+                {% if ind.departamento.empresa %}{{ ind.departamento.empresa.codigo }} · {% endif %}{{ ind.departamento.codigo }}
+              </div>
+              {% endif %}
+              {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
+              <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
+            </td>
+            <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
+            <td class="ind-nowrap">{{ ind.get_frecuencia_display }}</td>
+            <td>{{ ind.responsable_cargo|default:"—" }}</td>
+            <td class="ind-nowrap">{{ ind.meta_display|default:"—" }}</td>
+            <td>
+              {% with usos=ind.usos_dpr.all %}
+                {% if usos %}
+                  <div style="display:flex; flex-wrap:wrap; gap:.3rem;">
+                    {% for u in usos %}
+                    <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--info" style="text-decoration:none;">{{ u.documento.codigo }}</a>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span style="color:var(--color-muted); font-size:.8rem;">Sin vincular</span>
+                {% endif %}
+              {% endwith %}
+            </td>
+            <td class="ind-nowrap" style="text-align:right;">
+              <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
+              {% if ind.puede_editar_usuario %}
+              <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div style="padding:2.5rem; text-align:center; color:var(--color-muted);">
+        <i class="fa-solid fa-chart-line" style="font-size:2rem; margin-bottom:.5rem;"></i>
+        <p style="margin:0;">No hay indicadores que coincidan con tu búsqueda.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if page_obj.has_other_pages %}
+  <div style="display:flex; justify-content:center; gap:.5rem; margin-top:1rem;">
+    {% if page_obj.has_previous %}
+    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Anterior</a>
+    {% endif %}
+    <span style="align-self:center; font-size:.85rem; color:var(--color-muted);">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}
+    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Siguiente</a>
+    {% endif %}
+  </div>
   {% endif %}
-</div>
 {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var btnExp = document.getElementById('btn-ind-expand-all');
+  var btnCol = document.getElementById('btn-ind-collapse-all');
+  function setAllDetails(open) {
+    document.querySelectorAll('.ind-emp-group, .ind-depto-group').forEach(function (el) {
+      el.open = open;
+    });
+  }
+  if (btnExp) btnExp.addEventListener('click', function () { setAllDetails(true); });
+  if (btnCol) btnCol.addEventListener('click', function () { setAllDetails(false); });
+
+  var empSel = document.getElementById('id_empresa_filter');
+  var deptoSel = document.getElementById('id_depto_filter');
+  if (!empSel || !deptoSel) return;
+
+  function filtrarDeptosPorEmpresa() {
+    var empVal = empSel.value;
+    var selectedOk = false;
+    Array.prototype.forEach.call(deptoSel.options, function (opt) {
+      if (!opt.value) {
+        opt.hidden = false;
+        return;
+      }
+      var optEmp = opt.getAttribute('data-empresa-id') || '';
+      var show = !empVal || (empVal === 'sin_empresa' ? optEmp === '' : optEmp === empVal);
+      opt.hidden = !show;
+      if (show && opt.value === deptoSel.value) selectedOk = true;
+    });
+    if (deptoSel.value && !selectedOk) deptoSel.value = '';
+  }
+
+  empSel.addEventListener('change', filtrarDeptosPorEmpresa);
+  filtrarDeptosPorEmpresa();
+})();
+</script>
 {% endblock %}

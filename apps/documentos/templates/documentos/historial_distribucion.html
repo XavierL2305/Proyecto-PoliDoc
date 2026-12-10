@@ -146,11 +146,13 @@
                   enctype="multipart/form-data" style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;">
               {% csrf_token %}
               <input type="file" name="acuse" accept=".pdf,.jpg,.jpeg,.png" required
-                     style="font-size:0.7rem; max-width:150px;">
+                     title="Constancia firmada escaneada de la entrega impresa (PDF, JPG o PNG)"
+                     class="form-input form-file-sm" style="max-width:220px;">
               <button type="submit" class="btn btn--ghost btn--sm" style="font-size:0.72rem;">
                 <i class="fa-solid fa-cloud-arrow-up"></i>
                 {% if dist.acuse_archivo %}Reemplazar acuse{% else %}Subir acuse{% endif %}
               </button>
+              <small class="form-hint" style="width:100%;margin-top:0.15rem;">Acuse firmado escaneado (PDF, JPG o PNG).</small>
             </form>
             {% endif %}
             {% endif %}

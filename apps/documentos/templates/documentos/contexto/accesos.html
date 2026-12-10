@@ -1,0 +1,193 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Accesos al Contexto Anual - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 1.5rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .page-header h1 { font-size: 1.35rem; font-weight: 700; color: var(--color-text); margin: 0; }
+  .accesos-grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 380px) 1fr;
+    gap: 1.5rem;
+    align-items: flex-start;
+  }
+  .form-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+  }
+  .form-card-header { padding: 1rem 1.25rem; border-bottom: 1px solid var(--color-border); }
+  .form-card-header h3 { font-size: 0.95rem; font-weight: 600; margin: 0; color: var(--color-text); }
+  .form-card-body { padding: 1.25rem; }
+  .form-group { margin-bottom: 1rem; }
+  .form-label { display: block; font-size: 0.8125rem; font-weight: 500; margin-bottom: 0.375rem; color: var(--color-text); }
+  .rule-box {
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    padding: 0.75rem 0.9rem;
+    font-size: 0.8rem;
+    color: var(--color-muted);
+    margin-bottom: 1rem;
+    line-height: 1.45;
+  }
+  @media (max-width: 960px) { .accesos-grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="fa-solid fa-user-shield" style="color:var(--color-primary);"></i>
+      Accesos nominales — Contexto Anual
+    </h1>
+    <p style="font-size:0.875rem;color:var(--color-muted);margin:0.3rem 0 0;">
+      Los administradores tienen control total, los jefes acceden a su departamento y el jefe de GG ve todo en seguimiento.
+      Estas concesiones <strong>suman permisos</strong> para otras personas o departamentos adicionales.
+    </p>
+  </div>
+  <a href="{% url 'documentos:contexto_lista' %}" class="btn btn--ghost btn--sm">
+    <i class="fa-solid fa-arrow-left"></i> Volver al tablero
+  </a>
+</div>
+
+<div class="accesos-grid">
+  <div class="form-card">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-user-plus"></i> Otorgar o actualizar acceso</h3>
+    </div>
+    <div class="form-card-body">
+      <div class="rule-box">
+        <strong>Solo ver:</strong> consulta análisis y descarga Excel/PDF sin modificar datos.<br>
+        <strong>Editar:</strong> inicia borradores, edita Porter/PESTEL/FODA/Riesgos/Planes y envía a revisión (la aprobación final sigue siendo exclusiva del administrador).
+      </div>
+      {% if usuarios %}
+      <form method="post">
+        {% csrf_token %}
+        <div class="form-group">
+          <label class="form-label" for="id_usuario_id">Usuario *</label>
+          <select name="usuario_id" id="id_usuario_id" class="form-input form-select" required>
+            <option value="">Selecciona una persona...</option>
+            {% for u in usuarios %}
+            <option value="{{ u.id }}">
+              {{ u.get_full_name|default:u.username }} ({{ u.username }}){% if u.perfil and u.perfil.departamento %} — {{ u.perfil.departamento.codigo }}{% endif %}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="id_departamento_id">Alcance (Departamento)</label>
+          <select name="departamento_id" id="id_departamento_id" class="form-input form-select">
+            <option value="">Todos los departamentos (global)</option>
+            {% for d in departamentos %}
+            <option value="{{ d.id }}">{{ d.codigo }} — {{ d.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="id_nivel">Nivel de acceso *</label>
+          <select name="nivel" id="id_nivel" class="form-input form-select">
+            <option value="ver">Solo ver</option>
+            <option value="editar">Editar</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn--primary" style="width:100%;">
+          <i class="fa-solid fa-check"></i> Guardar acceso
+        </button>
+      </form>
+      {% else %}
+      <p style="font-size:0.85rem;color:var(--color-muted);margin:0;">
+        No hay usuarios activos disponibles para asignar.
+      </p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="form-card">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-users"></i> Personas autorizadas ({{ concesiones|length }})</h3>
+    </div>
+    <div class="form-card-body" style="padding:0;">
+      {% if concesiones %}
+      <div class="table-container" style="border:none;border-radius:0;">
+        <div class="table-wrapper">
+          <table class="table table--hover">
+            <thead>
+              <tr>
+                <th>Usuario</th>
+                <th>Depto. origen</th>
+                <th>Alcance concedido</th>
+                <th>Nivel</th>
+                <th>Otorgado por</th>
+                <th style="text-align:right;">Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for c in concesiones %}
+              <tr>
+                <td>
+                  <strong>{{ c.usuario.get_full_name|default:c.usuario.username }}</strong>
+                  <div style="font-size:0.75rem;color:var(--color-muted);">{{ c.usuario.username }}</div>
+                </td>
+                <td>
+                  {% if c.usuario.perfil and c.usuario.perfil.departamento %}
+                    {{ c.usuario.perfil.departamento.codigo }}
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+                <td>
+                  {% if c.departamento %}
+                    <span class="badge badge--secondary">{{ c.departamento.codigo }}</span>
+                    <span style="font-size:0.82rem;">{{ c.departamento.nombre }}</span>
+                  {% else %}
+                    <span class="badge badge--info">Todos los departamentos</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <form method="post" style="display:inline-flex;gap:0.35rem;align-items:center;">
+                    {% csrf_token %}
+                    <input type="hidden" name="usuario_id" value="{{ c.usuario_id }}">
+                    <input type="hidden" name="departamento_id" value="{{ c.departamento_id|default:'' }}">
+                    <select name="nivel" class="form-input form-select" style="padding:0.2rem 0.5rem;font-size:0.8rem;" onchange="this.form.submit()">
+                      <option value="ver" {% if c.nivel == 'ver' %}selected{% endif %}>Solo ver</option>
+                      <option value="editar" {% if c.nivel == 'editar' %}selected{% endif %}>Editar</option>
+                    </select>
+                  </form>
+                </td>
+                <td style="font-size:0.8rem;color:var(--color-muted);">
+                  {% if c.creado_por %}{{ c.creado_por.get_full_name|default:c.creado_por.username }}{% else %}—{% endif %}
+                </td>
+                <td style="text-align:right;">
+                  <form method="post" action="{% url 'documentos:contexto_acceso_revocar' acceso_id=c.id %}" style="display:inline;">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn--danger btn--sm" onclick="return confirm('¿Revocar esta concesión de acceso?')">
+                      <i class="fa-solid fa-user-xmark"></i> Revocar
+                    </button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% else %}
+      <div class="empty-state" style="padding:2rem;text-align:center;color:var(--color-muted);">
+        <p style="margin:0;">Aún no hay concesiones nominales adicionales; aplican las reglas estándar de jefes, GG y administración.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

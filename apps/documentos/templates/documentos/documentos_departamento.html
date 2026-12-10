@@ -5,14 +5,95 @@
 
 {% block extra_css %}
 <style>
-  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem; }
+  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem; }
   .page-header h1 { font-size: 1.5rem; font-weight: 700; color: var(--color-text); margin: 0; }
-  .section-title { font-size: 1.125rem; font-weight: 600; color: var(--color-text); margin: 1.5rem 0 1rem; }
-  .dept-header { margin: 2rem 0 0.5rem; padding-bottom: 0.5rem; border-bottom: 2px solid var(--color-border); }
-  .dept-header:first-of-type { margin-top: 0; }
-  .dept-header h2 { font-size: 1.25rem; font-weight: 700; color: var(--color-text); margin: 0; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .dept-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+  .dept-filter .dept-search { flex: 1 1 240px; min-width: 210px; }
+  .dept-filter select { max-width: 240px; flex: 0 1 auto; }
+  .dept-toolbar {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 0.75rem; margin: 0.5rem 0 1rem;
+  }
+  .dept-toolbar__info { font-size: 0.85rem; color: var(--color-muted); }
+  .dept-toolbar__actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+  /* Nivel 1: Card colapsable por Departamento */
+  .dept-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    margin-bottom: 1rem;
+    overflow: hidden;
+  }
+  .dept-card__summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 0.95rem 1.15rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    user-select: none;
+    transition: background var(--transition);
+  }
+  .dept-card__summary::-webkit-details-marker { display: none; }
+  .dept-card__summary:hover { background: var(--color-bg); }
+  .dept-card__left { display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex-wrap: wrap; }
+  .dept-card__chev { color: var(--color-muted); font-size: 0.8rem; transition: transform 0.2s ease; }
+  .dept-card[open] > .dept-card__summary .dept-card__chev { transform: rotate(90deg); }
+  .dept-card__title { font-size: 1.05rem; font-weight: 700; color: var(--color-text); margin: 0; }
+  .dept-card__meta { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--color-muted); flex-wrap: wrap; }
+  .dept-card__emp-badge {
+    font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.5rem;
+    border-radius: 999px; border: 1px solid var(--color-border); background: var(--color-bg);
+    color: var(--color-text);
+  }
+  .dept-card__body {
+    padding: 1rem 1.15rem 1.15rem;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  /* Nivel 2: Card colapsable por Tipo de Documento */
+  .tipo-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .tipo-card__summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 0.75rem 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    user-select: none;
+    transition: background var(--transition);
+  }
+  .tipo-card__summary::-webkit-details-marker { display: none; }
+  .tipo-card__summary:hover { background: var(--color-bg); }
+  .tipo-card__left { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+  .tipo-card__chev { color: var(--color-muted); font-size: 0.75rem; transition: transform 0.2s ease; }
+  .tipo-card[open] > .tipo-card__summary .tipo-card__chev { transform: rotate(90deg); }
+  .tipo-card__icon {
+    width: 30px; height: 30px; border-radius: var(--radius);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.875rem; flex-shrink: 0;
+  }
+  .section-title { font-size: 0.98rem; font-weight: 600; color: var(--color-text); margin: 0; }
+  .tipo-card__meta { display: flex; align-items: center; gap: 0.5rem; }
+  .tipo-card__body { padding: 1rem; border-top: 1px solid var(--color-border); }
+
+  /* Grid y tarjetas individuales de documento */
   .doc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
-  .doc-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 1rem; transition: all var(--transition); display: flex; flex-direction: column; }
+  .doc-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 1rem; transition: all var(--transition); display: flex; flex-direction: column; min-width: 0; }
   .doc-card:hover { box-shadow: var(--shadow-md); }
   .doc-card-header { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
   .doc-icon { width: 40px; height: 40px; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0; }
@@ -29,8 +110,13 @@
   .doc-card-acciones-toggle { justify-content: center; gap: 0.5rem; padding: 0.625rem 0.25rem; font-size: 0.8125rem; font-weight: 600; color: var(--color-muted); }
   .doc-card-acciones-toggle:hover { background: transparent; color: var(--color-primary); }
   .doc-card-acciones .accordion-body { padding: 0 0 0.75rem; }
-  .doc-card { min-width: 0; }  .dept-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1.25rem; }
-  .dept-filter select { max-width: 260px; }
+
+  @media (max-width: 639px) {
+    .dept-card__body { padding: 0.75rem; }
+    .tipo-card__body { padding: 0.75rem; }
+    .doc-grid { grid-template-columns: 1fr; }
+    .dept-filter select { max-width: none; width: 100%; }
+  }
 </style>
 {% endblock %}
 
@@ -38,11 +124,14 @@
       <div class="page-header">
         <div>
           <h1>{% if es_admin %}Documentos por Departamento{% else %}Documentos del Departamento{% endif %}</h1>
-          <p style="font-size: 0.875rem; color: var(--color-muted);">
-            {% if es_admin %}Todas las áreas{% else %}{{ departamento.nombre }}{% endif %}
+          <p style="font-size: 0.875rem; color: var(--color-muted); margin: 0.25rem 0 0;">
+            {% if es_admin %}Todas las áreas{% else %}{{ departamento.nombre }}{% if departamento.empresa %} · {{ departamento.empresa.codigo }}{% endif %}{% endif %}
           </p>
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <a href="{% url 'documentos:seleccionar_tipo' %}" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-plus"></i> Nuevo Documento
+          </a>
           {% if nav_contexto_anual %}
           <a href="{% url 'documentos:contexto_lista' %}" class="btn btn--ghost btn--sm">
             <i class="fa-solid fa-compass"></i> Contexto Anual (FODA)
@@ -60,17 +149,43 @@
       </div>
 
       {% if solicitudes_pendientes %}
-      <div class="alert alert--warning" style="margin-bottom: 1.5rem;">
+      <div class="alert alert--warning" style="margin-bottom: 1.5rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
         <span class="alert-icon"><i class="fa-solid fa-clock"></i></span>
-        <div class="alert-content">
+        <div class="alert-content" style="flex: 1 1 auto;">
           <strong>{{ solicitudes_pendientes.count }}</strong> solicitudes de descarga pendientes de revisión
         </div>
+        <a href="{% url 'documentos:bandeja_aprobaciones' %}" class="btn btn--ghost btn--sm">
+          <i class="fa-solid fa-arrow-right"></i> Revisar en Bandeja
+        </a>
       </div>
       {% endif %}
 
-      {% include 'documentos/_vigencia_panel.html' with conteos_vigencia=conteos_vigencia vigencia_filter=vigencia_filter clasificacion_filter=clasificacion_filter registro_filter=registro_filter %}
+      {% include 'documentos/_vigencia_panel.html' with conteos_vigencia=conteos_vigencia vigencia_filter=vigencia_filter clasificacion_filter=clasificacion_filter registro_filter=registro_filter q=q tipo_filter=tipo_filter empresa_filter=empresa_filter depto_filter=depto_filter %}
 
-      <form method="get" class="dept-filter">
+      <form method="get" class="dept-filter" id="dept-filter-form">
+        <input type="search" name="q" value="{{ q }}" class="form-input dept-search"
+               placeholder="Buscar por código, título o propietario..." aria-label="Buscar documentos">
+        {% if es_admin %}
+        <select name="empresa" id="id_empresa_dept" class="form-input" aria-label="Empresa">
+          <option value="">Todas las empresas</option>
+          {% for emp in empresas_disponibles %}
+          <option value="{{ emp.id }}" {% if empresa_filter == emp.id|stringformat:"s" %}selected{% endif %}>{{ emp.codigo }} — {{ emp.nombre }}</option>
+          {% endfor %}
+          <option value="sin_empresa" {% if empresa_filter == 'sin_empresa' %}selected{% endif %}>Sin empresa asignada</option>
+        </select>
+        <select name="departamento" id="id_depto_dept" class="form-input" onchange="this.form.submit()" aria-label="Departamento">
+          <option value="">Todos los departamentos</option>
+          {% for d in departamentos_filtro %}
+          <option value="{{ d.id }}" data-empresa="{{ d.empresa_id|default:'sin_empresa' }}" {% if depto_filter == d.id|stringformat:"s" %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+        <select name="tipo" class="form-input" onchange="this.form.submit()" aria-label="Tipo de documento">
+          <option value="">Todos los tipos</option>
+          {% for t in tipos_disponibles %}
+          <option value="{{ t.key }}" {% if tipo_filter == t.key %}selected{% endif %}>{{ t.nombre }}</option>
+          {% endfor %}
+        </select>
         <select name="clasificacion" class="form-input" onchange="this.form.submit()" aria-label="Clasificación">
           <option value="">Todas las clasificaciones</option>
           {% for valor, etiqueta in clasificacion_choices %}
@@ -90,54 +205,85 @@
           <option value="sin_vigencia" {% if vigencia_filter == 'sin_vigencia' %}selected{% endif %}>Sin vigencia</option>
         </select>
         <button type="submit" class="btn btn--primary btn--sm"><i class="fa-solid fa-filter"></i> Filtrar</button>
-        {% if clasificacion_filter or vigencia_filter or registro_filter and registro_filter != 'todos' %}
+        {% if hay_filtros %}
         <a href="?" class="btn btn--ghost btn--sm"><i class="fa-solid fa-xmark"></i> Quitar filtros</a>
         {% endif %}
       </form>
 
+      {% if generales or grupos %}
+      <div class="dept-toolbar">
+        <span class="dept-toolbar__info">
+          Mostrando <strong>{{ total_documentos }}</strong> documento{{ total_documentos|pluralize:"s" }}
+          {% if grupos %} en <strong>{{ grupos|length }}</strong> departamento{{ grupos|length|pluralize:"s" }}{% endif %}
+        </span>
+        <div class="dept-toolbar__actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-dept-expand-all">
+            <i class="fa-solid fa-angles-down"></i> Expandir todo
+          </button>
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-dept-collapse-all">
+            <i class="fa-solid fa-angles-up"></i> Colapsar todo
+          </button>
+        </div>
+      </div>
+      {% endif %}
+
       {% if generales %}
-      <div class="dept-header">
-        <h2>
-          <i class="fa-solid fa-layer-group"></i> Todos los departamentos
-          <span class="badge badge--secondary">General</span>
-        </h2>
-      </div>
-      {% for tipo in generales %}
-      <h3 class="section-title">{{ tipo.nombre }}</h3>
-      <div class="doc-grid">
-        {% for doc in tipo.documentos %}
-        {% include 'documentos/_doc_card_departamento.html' with doc=doc tipo=tipo %}
-        {% endfor %}
-      </div>
-      {% endfor %}
+      <details class="dept-card"{% if auto_expandir_deptos %} open{% endif %}>
+        <summary class="dept-card__summary">
+          <span class="dept-card__left">
+            <i class="fa-solid fa-chevron-right dept-card__chev" aria-hidden="true"></i>
+            <i class="fa-solid fa-layer-group" style="color: var(--color-primary);" aria-hidden="true"></i>
+            <h2 class="dept-card__title">Todos los departamentos</h2>
+            <span class="badge badge--secondary">General</span>
+          </span>
+          <span class="dept-card__meta">
+            <span>{{ total_generales }} doc(s) · {{ generales|length }} tipo{{ generales|length|pluralize:"s" }}</span>
+          </span>
+        </summary>
+        <div class="dept-card__body">
+          {% include 'documentos/_tipos_accordion_departamento.html' with tipos_lista=generales %}
+        </div>
+      </details>
       {% endif %}
 
       {% for g in grupos %}
-      <div class="dept-header">
-        <h2>
-          <i class="fa-solid fa-building"></i> {{ g.departamento.nombre }}
-          <span class="badge badge--secondary">{{ g.departamento.codigo }}</span>
-        </h2>
-      </div>
-      {% for tipo in g.tipos_documento %}
-      <h3 class="section-title">{{ tipo.nombre }}</h3>
-      <div class="doc-grid">
-        {% for doc in tipo.documentos %}
-        {% include 'documentos/_doc_card_departamento.html' with doc=doc tipo=tipo %}
-        {% endfor %}
-      </div>
-      {% endfor %}
+      <details class="dept-card"
+               {% if g.departamento.empresa and g.departamento.empresa.color %}style="border-left: 4px solid {{ g.departamento.empresa.color }};"{% endif %}
+               {% if auto_expandir_deptos %} open{% endif %}>
+        <summary class="dept-card__summary">
+          <span class="dept-card__left">
+            <i class="fa-solid fa-chevron-right dept-card__chev" aria-hidden="true"></i>
+            <i class="fa-solid fa-building" style="color: {% if g.departamento.empresa %}{{ g.departamento.empresa.color }}{% else %}var(--color-muted){% endif %};" aria-hidden="true"></i>
+            <h2 class="dept-card__title">{{ g.departamento.nombre }}</h2>
+            <span class="badge badge--secondary">{{ g.departamento.codigo }}</span>
+            {% if g.departamento.empresa %}
+            <span class="dept-card__emp-badge" style="border-color: {{ g.departamento.empresa.color }}55;">
+              {{ g.departamento.empresa.codigo }}
+            </span>
+            {% endif %}
+          </span>
+          <span class="dept-card__meta">
+            <span>{{ g.total_documentos }} doc(s) · {{ g.tipos_documento|length }} tipo{{ g.tipos_documento|length|pluralize:"s" }}</span>
+          </span>
+        </summary>
+        <div class="dept-card__body">
+          {% include 'documentos/_tipos_accordion_departamento.html' with tipos_lista=g.tipos_documento %}
+        </div>
+      </details>
       {% endfor %}
 
       {% if not generales and not grupos %}
       <div style="text-align: center; padding: 3rem; background: var(--color-surface); border: 1px dashed var(--color-border); border-radius: var(--radius-lg); color: var(--color-muted); margin-top: 1.5rem;">
         <i class="fa-solid fa-folder-open" style="font-size: 2.5rem; opacity: 0.4; display: block; margin-bottom: 1rem;"></i>
         <p style="font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem;">
-          {% if clasificacion_filter %}Ningún documento con esta clasificación{% else %}No hay documentos registrados{% endif %}
+          {% if hay_filtros %}Ningún documento coincide con los filtros seleccionados{% else %}No hay documentos registrados{% endif %}
         </p>
-        <p style="font-size: 0.875rem; margin: 0;">
-          {% if clasificacion_filter %}Prueba con otra clasificación o quita el filtro.{% elif es_admin %}Aún no hay documentos en ningún departamento.{% else %}{{ departamento.nombre }} — cuando se registren documentos aparecerán aquí.{% endif %}
+        <p style="font-size: 0.875rem; margin: 0 0 1rem;">
+          {% if hay_filtros %}Prueba ajustando la búsqueda o quita los filtros activos.{% elif es_admin %}Aún no hay documentos en ningún departamento.{% else %}{{ departamento.nombre }} — cuando se registren documentos aparecerán aquí.{% endif %}
         </p>
+        {% if hay_filtros %}
+        <a href="?" class="btn btn--ghost btn--sm"><i class="fa-solid fa-xmark"></i> Quitar filtros</a>
+        {% endif %}
       </div>
       {% endif %}
 {% endblock %}
@@ -161,5 +307,52 @@
     window.toggleAccordion(btn);
     btn.setAttribute('aria-expanded', abriendo ? 'true' : 'false');
   }
+
+  (function () {
+    const btnExpand = document.getElementById('btn-dept-expand-all');
+    const btnCollapse = document.getElementById('btn-dept-collapse-all');
+    if (btnExpand) {
+      btnExpand.addEventListener('click', function () {
+        document.querySelectorAll('.dept-card, .tipo-card').forEach(function (el) {
+          el.open = true;
+        });
+      });
+    }
+    if (btnCollapse) {
+      btnCollapse.addEventListener('click', function () {
+        document.querySelectorAll('.dept-card, .tipo-card').forEach(function (el) {
+          el.open = false;
+        });
+      });
+    }
+
+    const selEmp = document.getElementById('id_empresa_dept');
+    const selDepto = document.getElementById('id_depto_dept');
+    const form = document.getElementById('dept-filter-form');
+    if (selEmp && selDepto) {
+      const filtrarOpcionesDepto = function () {
+        const empVal = selEmp.value;
+        Array.from(selDepto.options).forEach(function (opt) {
+          if (!opt.value) {
+            opt.hidden = false;
+            opt.disabled = false;
+            return;
+          }
+          const coincide = !empVal || opt.getAttribute('data-empresa') === empVal;
+          opt.hidden = !coincide;
+          opt.disabled = !coincide;
+        });
+        const selOpt = selDepto.options[selDepto.selectedIndex];
+        if (selOpt && selOpt.value && selOpt.disabled) {
+          selDepto.value = '';
+        }
+      };
+      filtrarOpcionesDepto();
+      selEmp.addEventListener('change', function () {
+        filtrarOpcionesDepto();
+        if (form) form.submit();
+      });
+    }
+  })();
 </script>
 {% endblock %}

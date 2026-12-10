@@ -18,6 +18,76 @@
   .aviso { border-left: 4px solid var(--color-primary); background: var(--color-info-light);
            color: var(--color-info-dark); padding: .75rem .9rem; border-radius: var(--radius);
            font-size: .8rem; line-height: 1.5; }
+  /* === SELECTOR DE USUARIOS INTERNOS === */
+  .users-selector { position: relative; }
+  .users-trigger {
+    display: flex; align-items: center; gap: 0.5rem;
+    width: 100%; padding: 0.65rem 0.9rem;
+    font-size: 0.85rem; font-family: inherit;
+    color: var(--color-muted);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    cursor: pointer; transition: all 0.2s ease;
+    text-align: left;
+  }
+  .users-trigger:hover { border-color: var(--color-muted); }
+  .users-trigger.active { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(0, 90, 156, 0.12); }
+  .users-trigger.has-selection { color: var(--color-text); }
+  .users-trigger .chevron { margin-left: auto; font-size: 0.75rem; transition: transform 0.2s ease; }
+  .users-trigger.active .chevron { transform: rotate(180deg); }
+  .users-dropdown {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
+    z-index: 60; max-height: 280px;
+    opacity: 0; visibility: hidden; transform: translateY(-6px);
+    transition: all 0.15s ease;
+    display: flex; flex-direction: column;
+  }
+  .users-dropdown.open { opacity: 1; visibility: visible; transform: translateY(0); }
+  .users-search { padding: 0.5rem; border-bottom: 1px solid var(--color-border); }
+  .users-list { overflow-y: auto; max-height: 220px; padding: 0.25rem; }
+  .user-option {
+    display: flex; align-items: flex-start; gap: 0.6rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer; transition: background 0.15s ease;
+    font-size: 0.8125rem; color: var(--color-text);
+  }
+  .user-option:hover { background: var(--color-bg-alt, var(--color-bg)); }
+  .user-option.selected { background: var(--color-primary-light); }
+  .user-option input[type="checkbox"] {
+    width: 16px; height: 16px; margin-top: 0.15rem; flex: 0 0 auto;
+    cursor: pointer; accent-color: var(--color-primary);
+  }
+  .user-option-info { display: flex; flex-direction: column; min-width: 0; }
+  .user-option-name { font-weight: 500; word-break: break-word; }
+  .user-option-dept { font-size: 0.6875rem; color: var(--color-muted); word-break: break-word; }
+  .users-empty { padding: 0.85rem; text-align: center; color: var(--color-muted); font-size: 0.8rem; }
+  .selected-tags { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.65rem; }
+  .selected-tags:empty { display: none; }
+  .user-tag {
+    display: inline-flex; align-items: center; gap: 0.375rem;
+    padding: 0.28rem 0.6rem;
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+    border-radius: 50px;
+    font-size: 0.75rem; font-weight: 500;
+  }
+  .user-tag-remove {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; padding: 0;
+    background: var(--color-primary); color: #fff;
+    border: none; border-radius: 50%; cursor: pointer;
+    font-size: 0.65rem; line-height: 1; transition: background 0.15s ease;
+  }
+  .user-tag-remove:hover { background: var(--color-danger); }
+  [data-theme="dark"] .user-tag { background: #1E3A5F; color: #60A5FA; }
+  [data-theme="dark"] .user-tag-remove { background: #60A5FA; color: #1E3A5F; }
+  [data-theme="dark"] .user-tag-remove:hover { background: var(--color-danger); color: #fff; }
 </style>
 {% endblock %}
 
@@ -36,6 +106,13 @@
     {% csrf_token %}
     <div class="form-card-body">
 
+      <div class="aviso" role="note">
+        <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+        <strong>Distribución de registro operativo (constancia de entrega y acuse):</strong>
+        esta acción registra a quién se entrega esta evidencia y recaba su acuse de recibo (firma electrónica o acuse impreso escaneado), generando una <strong>Constancia descargable en PDF, XLSX o CSV</strong> desde la ficha del registro.
+        <strong>No genera la planilla SGC-FOR-002</strong>, que aplica solo a la distribución de documentos controlados (procedimientos, manuales, políticas, DPR, etc.).
+      </div>
+
       {% if form.non_field_errors %}
       <div class="alerta alerta--error" style="background:var(--color-danger-light);color:var(--color-danger);padding:.75rem .9rem;border-radius:var(--radius);font-size:.85rem;">
         {{ form.non_field_errors.0 }}
@@ -44,13 +121,46 @@
 
       <div class="dest-grid">
         <div class="form-group" style="margin:0;">
-          <label class="form-label">Destinatarios internos</label>
-          <select name="usuarios" multiple size="8" class="form-input" style="height:auto;">
-            {% for u in usuarios %}
-            <option value="{{ u.pk }}">{{ u.get_full_name|default:u.username }}{% if u.email %} — {{ u.email }}{% endif %}</option>
-            {% endfor %}
-          </select>
-          <p class="help-text">Mantén pulsado Ctrl/Cmd para seleccionar varios.</p>
+          <label class="form-label" for="users-trigger">Destinatarios internos</label>
+          <div class="users-selector" id="users-selector">
+            <button type="button" class="users-trigger" id="users-trigger" aria-expanded="false" aria-controls="users-dropdown">
+              <i class="fa-solid fa-users" aria-hidden="true"></i>
+              <span id="trigger-text">Seleccionar usuarios...</span>
+              <i class="fa-solid fa-chevron-down chevron" aria-hidden="true"></i>
+            </button>
+            <div class="users-dropdown" id="users-dropdown" role="region" aria-label="Selector de destinatarios internos">
+              <div class="users-search">
+                <input type="text" class="form-input" placeholder="Buscar por nombre, área o correo..." id="user-search" autocomplete="off">
+              </div>
+              <div class="users-list" id="users-list">
+                {% for u in usuarios %}
+                <label class="user-option"
+                       data-user-id="{{ u.pk }}"
+                       data-user-name="{{ u.get_full_name|default:u.username }}"
+                       data-user-email="{{ u.email|default:'' }}"
+                       data-user-dept="{% if u.perfil and u.perfil.departamento %}{{ u.perfil.departamento.nombre }}{% endif %}">
+                  <input type="checkbox" value="{{ u.pk }}">
+                  <div class="user-option-info">
+                    <span class="user-option-name">{{ u.get_full_name|default:u.username }}</span>
+                    <span class="user-option-dept">
+                      {% if u.perfil and u.perfil.departamento %}{{ u.perfil.departamento.nombre }}{% else %}Sin departamento{% endif %}
+                      {% if u.email %} · {{ u.email }}{% endif %}
+                    </span>
+                  </div>
+                </label>
+                {% empty %}
+                <div class="users-empty">No hay usuarios internos activos.</div>
+                {% endfor %}
+                <div class="users-empty" id="users-empty-search" style="display:none;">Sin coincidencias.</div>
+              </div>
+            </div>
+          </div>
+          <div class="selected-tags" id="selected-tags"></div>
+          <p class="help-text">Busca y marca uno o varios usuarios internos.</p>
+          {{ form.usuarios }}
+          {% if form.usuarios.errors %}
+          <p class="help-text" style="color:var(--color-danger);">{{ form.usuarios.errors.0 }}</p>
+          {% endif %}
         </div>
 
         <div class="form-group" style="margin:0;">
@@ -108,6 +218,131 @@
 
 <script>
 (function () {
+  // === SELECTOR MODERNO DE USUARIOS INTERNOS ===
+  const selector = document.getElementById('users-selector');
+  const trigger = document.getElementById('users-trigger');
+  const triggerText = document.getElementById('trigger-text');
+  const dropdown = document.getElementById('users-dropdown');
+  const searchInput = document.getElementById('user-search');
+  const emptySearch = document.getElementById('users-empty-search');
+  const tagsContainer = document.getElementById('selected-tags');
+  const hiddenUsuarios = document.getElementById('id_usuarios');
+  const selectedUsers = new Map();
+  let dropdownOpen = false;
+
+  function setDropdown(open) {
+    dropdownOpen = open;
+    if (dropdown) dropdown.classList.toggle('open', open);
+    if (trigger) {
+      trigger.classList.toggle('active', open);
+      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (open && searchInput) {
+      window.setTimeout(() => searchInput.focus(), 40);
+    }
+  }
+
+  function syncUsuariosUI() {
+    const ids = Array.from(selectedUsers.keys());
+    if (hiddenUsuarios) hiddenUsuarios.value = ids.join(',');
+
+    if (triggerText) {
+      triggerText.textContent = ids.length > 0
+        ? `${ids.length} usuario(s) seleccionado(s)`
+        : 'Seleccionar usuarios...';
+    }
+    if (trigger) trigger.classList.toggle('has-selection', ids.length > 0);
+
+    if (tagsContainer) {
+      tagsContainer.innerHTML = '';
+      selectedUsers.forEach((name, id) => {
+        const tag = document.createElement('span');
+        tag.className = 'user-tag';
+        tag.appendChild(document.createTextNode(name));
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'user-tag-remove';
+        btn.title = 'Quitar';
+        btn.setAttribute('aria-label', `Quitar a ${name}`);
+        btn.textContent = '×';
+        btn.addEventListener('click', () => {
+          selectedUsers.delete(id);
+          const cb = document.querySelector(`.user-option[data-user-id="${id}"] input[type="checkbox"]`);
+          if (cb) cb.checked = false;
+          syncUsuariosUI();
+        });
+        tag.appendChild(btn);
+        tagsContainer.appendChild(tag);
+      });
+    }
+
+    document.querySelectorAll('.user-option').forEach(opt => {
+      const uid = String(opt.dataset.userId || '');
+      opt.classList.toggle('selected', selectedUsers.has(uid));
+    });
+  }
+
+  if (trigger) {
+    trigger.addEventListener('click', () => setDropdown(!dropdownOpen));
+  }
+
+  document.addEventListener('click', e => {
+    if (dropdownOpen && selector && !selector.contains(e.target)) {
+      setDropdown(false);
+    }
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && dropdownOpen) {
+      setDropdown(false);
+      if (trigger) trigger.focus();
+    }
+  });
+
+  document.querySelectorAll('.user-option').forEach(opt => {
+    const cb = opt.querySelector('input[type="checkbox"]');
+    const uid = String(opt.dataset.userId || '');
+    const uname = opt.dataset.userName || '';
+    if (!cb || !uid) return;
+    cb.addEventListener('change', () => {
+      if (cb.checked) selectedUsers.set(uid, uname);
+      else selectedUsers.delete(uid);
+      syncUsuariosUI();
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      let visibles = 0;
+      document.querySelectorAll('.user-option').forEach(opt => {
+        const texto = [
+          opt.dataset.userName || '',
+          opt.dataset.userDept || '',
+          opt.dataset.userEmail || '',
+        ].join(' ').toLowerCase();
+        const match = !q || texto.includes(q);
+        opt.style.display = match ? '' : 'none';
+        if (match) visibles += 1;
+      });
+      if (emptySearch) emptySearch.style.display = visibles ? 'none' : 'block';
+    });
+  }
+
+  // Restaura usuarios seleccionados si hubo error de validación
+  if (hiddenUsuarios && hiddenUsuarios.value) {
+    hiddenUsuarios.value.split(',').map(v => v.trim()).filter(Boolean).forEach(uid => {
+      const opt = document.querySelector(`.user-option[data-user-id="${uid}"]`);
+      if (opt) {
+        const cb = opt.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = true;
+        selectedUsers.set(uid, opt.dataset.userName || '');
+      }
+    });
+    syncUsuariosUI();
+  }
+
+  // === DESTINATARIOS EXTERNOS ===
   const tbody = document.querySelector('#externos-tabla tbody');
   const vacio = document.getElementById('externos-vacio');
   const input = document.getElementById('id_externos');
