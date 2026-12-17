@@ -489,5 +489,125 @@
     };
   }
 
+  var _measureCtx = null;
+  function getMeasureCtx() {
+    if (_measureCtx) return _measureCtx;
+    if (typeof document === 'undefined') return null;
+    try {
+      var canvas = document.createElement('canvas');
+      _measureCtx = canvas.getContext('2d');
+    } catch (e) {
+      _measureCtx = null;
+    }
+    return _measureCtx;
+  }
+
+  function measureTextW(txt, fs, weight, style) {
+    var ctx = getMeasureCtx();
+    if (!ctx) return String(txt || '').length * fs * 0.58;
+    ctx.font =
+      (style || 'normal') +
+      ' ' +
+      (weight || 'normal') +
+      ' ' +
+      fs +
+      'px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    return ctx.measureText(String(txt || '')).width;
+  }
+
+  function wrapLinesWeb(text, maxW, fs, weight, style) {
+    var paras = String(text || '').split('\n');
+    var lines = [];
+    for (var p = 0; p < paras.length; p++) {
+      var clean = paras[p].replace(/\s+/g, ' ').trim();
+      if (!clean) {
+        if (lines.length) lines.push('');
+        continue;
+      }
+      var words = clean.split(' ');
+      var cur = '';
+      for (var w = 0; w < words.length; w++) {
+        var word = words[w];
+        var cand = cur ? cur + ' ' + word : word;
+        if (measureTextW(cand, fs, weight, style) <= maxW) {
+          cur = cand;
+        } else if (!cur) {
+          lines.push(word);
+        } else {
+          lines.push(cur);
+          cur = word;
+        }
+      }
+      if (cur) lines.push(cur);
+    }
+    return lines.length ? lines : [''];
+  }
+
+  function computeNodeAutoSize(node, opts) {
+    var shrink = Boolean(opts && opts.shrink);
+    var st = (node && node.style) || {};
+    var shape = (node && node.shape) || 'rounded';
+    var fs = Number(st.fontSize || 13);
+    var weight = st.fontWeight || 'normal';
+    var style = st.fontStyle || 'normal';
+    var lineH = fs * 1.25;
+    var text = String((node && node.text) || '');
+
+    var rawParas = text.split('\n');
+    var widestSingleLine = 0;
+    var widestWord = 0;
+    for (var i = 0; i < rawParas.length; i++) {
+      var lineClean = rawParas[i].replace(/\s+/g, ' ').trim();
+      var lw = measureTextW(lineClean, fs, weight, style);
+      if (lw > widestSingleLine) widestSingleLine = lw;
+      var ws = lineClean ? lineClean.split(' ') : [];
+      for (var j = 0; j < ws.length; j++) {
+        var ww = measureTextW(ws[j], fs, weight, style);
+        if (ww > widestWord) widestWord = ww;
+      }
+    }
+
+    var reqW;
+    var reqH;
+    if (shape === 'diamond') {
+      var targetInnerW = Math.max(96, Math.min(210, Math.max(widestWord + 8, widestSingleLine)));
+      var linesD = wrapLinesWeb(text, targetInnerW, fs, weight, style);
+      var maxLineWD = 0;
+      for (var d = 0; d < linesD.length; d++) {
+        var dlw = measureTextW(linesD[d], fs, weight, style);
+        if (dlw > maxLineWD) maxLineWD = dlw;
+      }
+      var blockW = Math.max(maxLineWD, widestWord);
+      var blockH = linesD.length * lineH;
+      reqW = Math.max(160, Math.ceil((blockW / 0.54 + 28) / 10) * 10);
+      reqH = Math.max(96, Math.ceil((blockH / 0.54 + 24) / 4) * 4);
+    } else {
+      var minW = shape === 'pill' ? 120 : (shape === 'text' ? 90 : 150);
+      var minH = shape === 'pill' ? 44 : (shape === 'text' ? 34 : 54);
+      var padX = shape === 'pill' ? 28 : (shape === 'text' ? 16 : 24);
+      var padY = shape === 'pill' ? 18 : (shape === 'text' ? 12 : 18);
+      var maxAutoW = shape === 'text' ? 320 : 280;
+      var targetW = Math.max(minW - padX, Math.min(maxAutoW - padX, widestSingleLine));
+      targetW = Math.max(targetW, widestWord + 4);
+      var linesB = wrapLinesWeb(text, targetW, fs, weight, style);
+      var maxLineWB = 0;
+      for (var b = 0; b < linesB.length; b++) {
+        var blw = measureTextW(linesB[b], fs, weight, style);
+        if (blw > maxLineWB) maxLineWB = blw;
+      }
+      reqW = Math.max(minW, Math.ceil((Math.max(maxLineWB, widestWord) + padX) / 10) * 10);
+      reqH = Math.max(minH, Math.ceil((linesB.length * lineH + padY) / 4) * 4);
+    }
+
+    if (shrink) {
+      return { w: reqW, h: reqH };
+    }
+    return {
+      w: Math.max(Number((node && node.w) || 0), reqW),
+      h: Math.max(Number((node && node.h) || 0), reqH),
+    };
+  }
+
+  PoliOrg.computeNodeAutoSize = computeNodeAutoSize;
   PoliOrg.createRenderer = createRenderer;
 })(window);

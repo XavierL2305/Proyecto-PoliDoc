@@ -1,0 +1,17 @@
+{% if pendientes_items %}
+<section class="dash-attention" aria-label="Elementos que requieren atención">
+  <div class="dash-attention-title">
+    <i class="fa-solid fa-bolt" aria-hidden="true"></i>
+    <span>Requiere tu atención ({{ total_pendientes_atencion }})</span>
+  </div>
+  <div class="dash-attention-chips">
+    {% for it in pendientes_items %}
+    <a href="{{ it.url }}" class="dash-att-chip dash-att-chip--{{ it.tono }}">
+      <i class="fa-solid {{ it.icono }}" aria-hidden="true"></i>
+      <span>{{ it.label }}</span>
+      <span class="badge badge--{{ it.tono }}">{{ it.count }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

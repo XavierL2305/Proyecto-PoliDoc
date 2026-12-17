@@ -887,7 +887,7 @@ class DashboardContextoTest(BaseContextoTest):
 
 
 class SeguimientoGerenciaGeneralTest(BaseContextoTest):
-    def test_jefe_gg_ve_tablero_global_workspace_solo_lectura_y_descarga(self):
+    def test_jefe_gg_ve_y_edita_contextos_departamentales_borrador_y_revision(self):
         a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
 
         self.client.force_login(self.user_jefe_gg)
@@ -897,20 +897,64 @@ class SeguimientoGerenciaGeneralTest(BaseContextoTest):
         self.assertContains(r_lista, 'TI-FOR-022')
         self.assertContains(r_lista, self.depto_th.nombre)
         self.assertContains(r_lista, self.depto_gg.nombre)
-        self.assertContains(r_lista, 'Pendiente por el departamento')
 
-        # Selector superior para iniciar solo ofrece GG (no otros departamentos)
+        # GG tiene acceso global de edición departamental y ve el consolidado privado
         self.assertContains(r_lista, f'<option value="{self.depto_gg.id}">')
-        self.assertNotContains(r_lista, f'<option value="{self.depto_ti.id}">')
-        self.assertNotContains(r_lista, f'<option value="{self.depto_th.id}">')
+        self.assertContains(r_lista, f'<option value="{self.depto_ti.id}">')
+        self.assertContains(r_lista, 'Contexto Consolidado de Gerencia General')
 
         r_ws = self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid]))
         self.assertEqual(r_ws.status_code, 200)
-        self.assertFalse(r_ws.context['puede_editar'])
-        self.assertContains(r_ws, 'Vista de seguimiento (solo lectura)')
-        self.assertContains(r_ws, 'id="ctx-dashboard"')
-        self.assertNotContains(r_ws, 'id="btn-guardar-activo"')
-        self.assertNotContains(r_ws, 'Enviar a Revisión')
+        self.assertTrue(r_ws.context['puede_editar'])
+        self.assertContains(r_ws, 'id="btn-guardar-activo"')
+        self.assertContains(r_ws, 'Enviar a Revisión')
+
+        # GG puede editar factores de TI con trazabilidad
+        factores_ti = svc.serializar_analisis(a_ti)['factores']
+        factores_ti.append({
+            'herramienta': 'pestel',
+            'dimension': 'legal',
+            'clasificacion': 'A',
+            'descripcion': 'Ajuste observado por Gerencia General',
+        })
+        r_fac = self.client.post(
+            reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
+            data=json.dumps({'factores': factores_ti}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_fac.status_code, 200)
+        self.assertTrue(r_fac.json()['ok'])
+
+        # GG puede iniciar TH desde 2025 anterior y enviar TI a revisión, mas NO aprobar
+        self._poblar_analisis_ejemplo(self.depto_th, anio=2025, usuario=self.user_jefe_th)
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_th.id,
+            'anio': 2026,
+            'copiar_anterior': '1',
+        })
+        self.assertTrue(
+            AnalisisContextoAnual.objects.filter(
+                departamento=self.depto_th, anio=2026, ambito='departamental',
+            ).exists(),
+        )
+
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+            {'accion': 'enviar'},
+        )
+        a_ti.refresh_from_db()
+        self.assertEqual(a_ti.estado, 'en_revision')
+
+        # En revisión GG aún puede editar, pero no aprobar/devolver
+        r_rev = self.client.get(reverse('documentos:contexto_workspace', args=[a_ti.uuid]))
+        self.assertTrue(r_rev.context['puede_editar'])
+
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+            {'accion': 'aprobar'},
+        )
+        a_ti.refresh_from_db()
+        self.assertEqual(a_ti.estado, 'en_revision')
 
         with patch('documentos.services.contexto_export.xlsx_bytes_a_pdf') as mock_pdf:
             r_xlsx = self.client.get(
@@ -919,40 +963,22 @@ class SeguimientoGerenciaGeneralTest(BaseContextoTest):
             self.assertEqual(r_xlsx.status_code, 200)
             mock_pdf.assert_not_called()
 
-    def test_jefe_gg_no_puede_iniciar_clonar_editar_ni_cambiar_estado_ajeno(self):
-        self._poblar_analisis_ejemplo(self.depto_th, anio=2025, usuario=self.user_jefe_th)
-        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        # Una vez aprobado por Admin, tampoco GG puede editar
+        self.client.force_login(self.user_admin)
+        self.client.post(
+            reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
+            {'accion': 'aprobar'},
+        )
+        a_ti.refresh_from_db()
+        self.assertEqual(a_ti.estado, 'aprobado')
 
         self.client.force_login(self.user_jefe_gg)
-        self.client.post(reverse('documentos:contexto_iniciar'), {
-            'departamento_id': self.depto_th.id,
-            'anio': 2026,
-            'copiar_anterior': '1',
-        })
-        self.assertFalse(
-            AnalisisContextoAnual.objects.filter(departamento=self.depto_th, anio=2026).exists(),
+        r_bloq = self.client.post(
+            reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
+            data=json.dumps({'factores': []}),
+            content_type='application/json',
         )
-
-        for api_name in (
-            'documentos:api_contexto_guardar_factores',
-            'documentos:api_contexto_guardar_riesgos',
-            'documentos:api_contexto_guardar_planes',
-            'documentos:api_contexto_guardar_meta',
-        ):
-            r_api = self.client.post(
-                reverse(api_name, args=[a_ti.uuid]),
-                data=json.dumps({}),
-                content_type='application/json',
-            )
-            self.assertEqual(r_api.status_code, 403)
-
-        for accion in ('enviar', 'aprobar', 'devolver'):
-            self.client.post(
-                reverse('documentos:contexto_cambiar_estado', args=[a_ti.uuid]),
-                {'accion': accion},
-            )
-            a_ti.refresh_from_db()
-            self.assertEqual(a_ti.estado, 'borrador')
+        self.assertEqual(r_bloq.status_code, 403)
 
     def test_jefe_gg_si_puede_iniciar_editar_y_enviar_propio_depto_gg(self):
         self.client.force_login(self.user_jefe_gg)
@@ -1195,6 +1221,7 @@ class AccesosNominalesContextoTest(BaseContextoTest):
             reverse('documentos:contexto_lista'),
             fetch_redirect_response=False,
         )
+
         self.assertEqual(
             self.client.post(
                 reverse('documentos:api_contexto_guardar_factores', args=[a_ti.uuid]),
@@ -1361,4 +1388,456 @@ class AccesosNominalesContextoTest(BaseContextoTest):
             reverse('documentos:contexto_lista'),
             fetch_redirect_response=False,
         )
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class AuditoriaInternaYConsolidadoGerenciaTest(BaseContextoTest):
+    """Pruebas Lote 2: Auditoría Interna (solo lectura), Consolidado GG y trazabilidad."""
+
+    def setUp(self):
+        super().setUp()
+        from django.contrib.auth.models import User
+        from autenticacion.models import PerfilUsuario
+
+        self.depto_ai, _ = Departamento.objects.get_or_create(
+            codigo='AI', defaults={'nombre': 'Auditoría Interna', 'activo': True},
+        )
+        self.user_ai = User.objects.create_user(
+            username='auditoria_interna', password='pw',
+            first_name='Carla', last_name='Auditora',
+        )
+        PerfilUsuario.objects.update_or_create(
+            usuario=self.user_ai,
+            defaults={'rol': 'coordinador', 'departamento': self.depto_ai},
+        )
+
+    def test_auditoria_interna_ve_todo_y_consolidado_gg_solo_lectura(self):
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        cons, _ = svc.obtener_o_crear_consolidado_gg(2026, usuario=self.user_jefe_gg)
+
+        self.client.force_login(self.user_ai)
+        r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertTrue(r_lista.context['ve_todos_deptos'])
+        self.assertTrue(r_lista.context['es_ai'])
+        self.assertTrue(r_lista.context['puede_ver_consolidado'])
+        self.assertFalse(r_lista.context['puede_editar_consolidado'])
+        self.assertContains(r_lista, 'TI-FOR-022')
+        self.assertContains(r_lista, 'Ver Consolidado GG')
+        self.assertNotContains(r_lista, 'Iniciar Consolidado GG')
+
+        for analisis in (a_ti, cons):
+            r_ws = self.client.get(reverse('documentos:contexto_workspace', args=[analisis.uuid]))
+            self.assertEqual(r_ws.status_code, 200)
+            self.assertFalse(r_ws.context['puede_editar'])
+            self.assertNotContains(r_ws, 'id="btn-guardar-activo"')
+
+            for api_name in (
+                'documentos:api_contexto_guardar_factores',
+                'documentos:api_contexto_guardar_riesgos',
+                'documentos:api_contexto_guardar_planes',
+                'documentos:api_contexto_guardar_meta',
+            ):
+                self.assertEqual(
+                    self.client.post(
+                        reverse(api_name, args=[analisis.uuid]),
+                        data=json.dumps({}),
+                        content_type='application/json',
+                    ).status_code,
+                    403,
+                )
+
+        self.assertEqual(
+            self.client.post(
+                reverse('documentos:api_contexto_decidir_aporte', args=[cons.uuid]),
+                data=json.dumps({'factor_id': 1, 'decision': 'aceptado'}),
+                content_type='application/json',
+            ).status_code,
+            403,
+        )
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_th.id, 'anio': 2026,
+        })
+        self.assertFalse(
+            AnalisisContextoAnual.objects.filter(departamento=self.depto_th, anio=2026).exists(),
+        )
+
+    def test_sgc_observa_todo_y_consolidado_solo_lectura_mientras_jefe_edita_solo_sgc(self):
+        from django.contrib.auth.models import User
+        from autenticacion.models import PerfilUsuario
+
+        depto_sgc, _ = Departamento.objects.get_or_create(
+            codigo='SGC', defaults={'nombre': 'Sistema de Gestión de la Calidad', 'activo': True},
+        )
+        user_sgc = User.objects.create_user(
+            username='analista_sgc', password='pw',
+            first_name='Sofía', last_name='Calidad',
+        )
+        PerfilUsuario.objects.update_or_create(
+            usuario=user_sgc,
+            defaults={'rol': 'coordinador', 'departamento': depto_sgc},
+        )
+        user_jefe_sgc = User.objects.create_user(
+            username='jefe_sgc', password='pw',
+            first_name='Marco', last_name='Jefe SGC',
+        )
+        PerfilUsuario.objects.update_or_create(
+            usuario=user_jefe_sgc,
+            defaults={'rol': 'jefe_departamento', 'departamento': depto_sgc},
+        )
+        depto_sgc.jefe = user_jefe_sgc
+        depto_sgc.save(update_fields=['jefe'])
+
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        cons, _ = svc.obtener_o_crear_consolidado_gg(2026, usuario=self.user_jefe_gg)
+
+        # 1. Integrante SGC: observador global en solo lectura
+        self.client.force_login(user_sgc)
+        r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertTrue(r_lista.context['ve_todos_deptos'])
+        self.assertTrue(r_lista.context['es_sgc'])
+        self.assertTrue(r_lista.context['es_observador_global'])
+        self.assertTrue(r_lista.context['puede_ver_consolidado'])
+        self.assertFalse(r_lista.context['puede_editar_consolidado'])
+        self.assertContains(r_lista, 'Solo lectura (Sistema de Gestión de la Calidad)')
+        self.assertContains(r_lista, 'TI-FOR-022')
+        self.assertContains(r_lista, 'Ver Consolidado GG')
+
+        for analisis in (a_ti, cons):
+            r_ws = self.client.get(reverse('documentos:contexto_workspace', args=[analisis.uuid]))
+            self.assertEqual(r_ws.status_code, 200)
+            self.assertFalse(r_ws.context['puede_editar'])
+            self.assertContains(r_ws, 'Solo lectura (SGC)')
+            self.assertContains(r_ws, 'Vista de Sistema de Gestión de la Calidad (solo lectura)')
+            self.assertEqual(
+                self.client.post(
+                    reverse('documentos:api_contexto_guardar_factores', args=[analisis.uuid]),
+                    data=json.dumps({}),
+                    content_type='application/json',
+                ).status_code,
+                403,
+            )
+
+        self.assertEqual(
+            self.client.post(
+                reverse('documentos:api_contexto_decidir_aporte', args=[cons.uuid]),
+                data=json.dumps({'factor_id': 1, 'decision': 'aceptado'}),
+                content_type='application/json',
+            ).status_code,
+            403,
+        )
+
+        # 2. Jefe de SGC: edita su propio departamento SGC, ve el resto y Consolidado GG solo lectura
+        self.client.force_login(user_jefe_sgc)
+        self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': depto_sgc.id, 'anio': 2026,
+        })
+        a_sgc = AnalisisContextoAnual.objects.get(
+            departamento=depto_sgc, anio=2026, ambito='departamental',
+        )
+        r_ws_sgc = self.client.get(reverse('documentos:contexto_workspace', args=[a_sgc.uuid]))
+        self.assertEqual(r_ws_sgc.status_code, 200)
+        self.assertTrue(r_ws_sgc.context['puede_editar'])
+
+        for analisis_ajeno in (a_ti, cons):
+            r_ws_aj = self.client.get(reverse('documentos:contexto_workspace', args=[analisis_ajeno.uuid]))
+            self.assertEqual(r_ws_aj.status_code, 200)
+            self.assertFalse(r_ws_aj.context['puede_editar'])
+            self.assertEqual(
+                self.client.post(
+                    reverse('documentos:api_contexto_guardar_factores', args=[analisis_ajeno.uuid]),
+                    data=json.dumps({}),
+                    content_type='application/json',
+                ).status_code,
+                403,
+            )
+
+    def test_consolidado_gg_privado_curacion_y_export_trazabilidad(self):
+        from django.core.management import call_command
+        from documentos.models import Documento
+        from documentos.services.dpr import sincronizar_riesgos_oportunidades_dpr
+
+        call_command('poblar_tipos_documento', stdout=io.StringIO())
+        a_ti = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+
+        doc_dpr = Documento.objects.create(
+            tipo_id='descripcion_procesos',
+            nombre='Infraestructura TI',
+            codigo='TI-DPR-010',
+            empresa='PTCA',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr={
+                'riesgos': [{'id': 'r1', 'clasificacion': 'D', 'descripcion': 'Enlace redundante manual'}],
+                'oportunidades': [{'id': 'o1', 'clasificacion': 'O', 'descripcion': 'Automatización monitoreo'}],
+            },
+        )
+        sincronizar_riesgos_oportunidades_dpr(doc_dpr, doc_dpr.datos_dpr, usuario=self.user_jefe_ti, anio=2026)
+
+        self.client.force_login(self.user_jefe_gg)
+        r_init = self.client.post(
+            reverse('documentos:contexto_iniciar_consolidado'), {'anio': 2026},
+        )
+        cons = AnalisisContextoAnual.objects.get(anio=2026, ambito='gerencia_consolidado')
+        self.assertRedirects(
+            r_init,
+            reverse('documentos:contexto_workspace', args=[cons.uuid]),
+        )
+
+        from documentos.services import acceso_apartado as svc_acc
+
+        svc_acc.otorgar(
+            self.user_coordinador,
+            svc_acc.APARTADO_CONTEXTO_ANUAL,
+            nivel=svc_acc.NIVEL_EDITAR,
+            departamento=None,
+            otorgado_por=self.user_admin,
+        )
+        for usr in (self.user_jefe_ti, self.user_coordinador):
+            self.client.force_login(usr)
+            r_lista = self.client.get(reverse('documentos:contexto_lista') + '?anio=2026')
+            self.assertNotContains(r_lista, 'Contexto Consolidado de Gerencia General')
+            self.assertRedirects(
+                self.client.get(reverse('documentos:contexto_workspace', args=[cons.uuid])),
+                reverse('documentos:contexto_lista'),
+                fetch_redirect_response=False,
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse('documentos:api_contexto_decidir_aporte', args=[cons.uuid]),
+                    data=json.dumps({'factor_id': 1, 'decision': 'aceptado'}),
+                    content_type='application/json',
+                ).status_code,
+                403,
+            )
+
+        factor_dpr_r = FactorContexto.objects.get(analisis=a_ti, herramienta='dpr', clasificacion='D')
+        factor_descarte = FactorContexto.objects.filter(analisis=a_ti, herramienta='porter').first()
+
+        self.client.force_login(self.user_jefe_gg)
+        r_acc = self.client.post(
+            reverse('documentos:api_contexto_decidir_aporte', args=[cons.uuid]),
+            data=json.dumps({
+                'factor_id': factor_dpr_r.id,
+                'decision': 'aceptado',
+                'nota': 'Prioridad corporativa 2026',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_acc.status_code, 200)
+        factor_dpr_r.refresh_from_db()
+        self.assertEqual(factor_dpr_r.decision_gerencia, 'aceptado')
+        self.assertEqual(factor_dpr_r.decidido_por_id, self.user_jefe_gg.id)
+        self.assertEqual(factor_dpr_r.nota_decision, 'Prioridad corporativa 2026')
+
+        espejo = FactorContexto.objects.get(analisis=cons, origen_factor=factor_dpr_r)
+        self.assertEqual(espejo.origen_dpr_id, doc_dpr.id)
+        self.assertEqual(espejo.origen_departamento_id, self.depto_ti.id)
+        self.assertEqual(espejo.creado_por_id, self.user_jefe_ti.id)
+        self.assertTrue(EvaluacionRiesgo.objects.filter(analisis=cons, factor=espejo, activo=True).exists())
+
+        r_desc = self.client.post(
+            reverse('documentos:api_contexto_decidir_aporte', args=[cons.uuid]),
+            data=json.dumps({
+                'factor_id': factor_descarte.id,
+                'decision': 'descartado',
+                'nota': 'No aplica a nivel consolidado',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_desc.status_code, 200)
+        self.assertFalse(FactorContexto.objects.filter(analisis=cons, origen_factor=factor_descarte).exists())
+
+        xlsx_bytes = export_svc.generar_xlsx(cons)
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
+        hoja_foda = wb['FODA']
+        cabecera = str(hoja_foda['A3'].value or '')
+        self.assertIn('Consolidado Gerencia General', cabecera)
+        celdas_foda = ' '.join(
+            str(cel.value or '')
+            for row in hoja_foda.iter_rows(min_row=5)
+            for cel in row
+        )
+        self.assertIn('TI-DPR-010', celdas_foda)
+        self.assertEqual(
+            export_svc.nombre_archivo(cons, 'xlsx'),
+            'GG_Consolidado_Contexto_FODA_Riesgos_2026.xlsx',
+        )
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class EstilosWorkspaceContextoTest(BaseContextoTest):
+    """Pruebas Lote 3: estilos Interactivo vs Clásico/Ejecutivo y API rápida."""
+
+    def test_cambiar_y_renderizar_estilos_interactivo_y_ejecutivo(self):
+        analisis = self._poblar_analisis_ejemplo(self.depto_ti, anio=2026)
+        self.client.force_login(self.user_jefe_ti)
+
+        # Por defecto: interactivo
+        ws_int = self.client.get(reverse('documentos:contexto_workspace', args=[analisis.uuid]))
+        self.assertEqual(ws_int.status_code, 200)
+        self.assertEqual(ws_int.context['contexto_estilo'], 'interactivo')
+        self.assertContains(ws_int, 'window.CTX_ESTILO_INICIAL = "interactivo"')
+        self.assertContains(ws_int, 'id="ctx-view-ejecutivo" hidden')
+
+        # Cambiar vía API rápida a ejecutivo
+        r_bad = self.client.post(
+            reverse('documentos:api_contexto_estilo'),
+            data=json.dumps({'estilo': 'invalido'}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        r_ok = self.client.post(
+            reverse('documentos:api_contexto_estilo'),
+            data=json.dumps({'estilo': 'ejecutivo'}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json()['estilo'], 'ejecutivo')
+        self.user_jefe_ti.perfil.refresh_from_db()
+        self.assertEqual(self.user_jefe_ti.perfil.contexto_estilo, 'ejecutivo')
+
+        ws_exec = self.client.get(reverse('documentos:contexto_workspace', args=[analisis.uuid]))
+        self.assertEqual(ws_exec.status_code, 200)
+        self.assertEqual(ws_exec.context['contexto_estilo'], 'ejecutivo')
+        self.assertContains(ws_exec, 'window.CTX_ESTILO_INICIAL = "ejecutivo"')
+        self.assertContains(ws_exec, 'id="ctx-view-interactivo" hidden')
+        self.assertContains(ws_exec, 'id="exec-foda-host"')
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class SincronizacionYPreeliminaresDprContextoTest(BaseContextoTest):
+    """Pruebas de auto-importación/sincronización de DPRs activos y avisos de DPRs no aprobados."""
+
+    def test_iniciar_contexto_importa_dprs_activos_e_ignora_borrador_en_foda(self):
+        from django.core.management import call_command
+        from documentos.models import Documento
+
+        call_command('poblar_tipos_documento', stdout=io.StringIO())
+        doc_activo = Documento.objects.create(
+            tipo_id='descripcion_procesos',
+            nombre='Operación Activa',
+            codigo='TI-DPR-050',
+            empresa='PTCA',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr={
+                'riesgos': [{'id': 'ra1', 'clasificacion': 'A', 'descripcion': 'Falla eléctrica externa'}],
+                'oportunidades': [{'id': 'oa1', 'clasificacion': 'O', 'descripcion': 'Respaldo solar en sede'}],
+            },
+        )
+        doc_borrador = Documento.objects.create(
+            tipo_id='descripcion_procesos',
+            nombre='Proceso en Borrador',
+            codigo='TI-DPR-051',
+            empresa='PTCA',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr={
+                'riesgos': [{'id': 'rb1', 'clasificacion': 'D', 'descripcion': 'Falta manual operativo borrador'}],
+                'oportunidades': [{'id': 'ob1', 'clasificacion': 'O', 'descripcion': 'Capacitación pendiente borrador'}],
+            },
+        )
+        doc_rev = Documento.objects.create(
+            tipo_id='descripcion_procesos',
+            nombre='Proceso en Revisión TH',
+            codigo='TH-DPR-052',
+            empresa='PTCA',
+            estado='en_revision',
+            propietario=self.user_jefe_th,
+            departamento=self.depto_th,
+            datos_dpr={
+                'riesgos': [{'id': 'rr1', 'clasificacion': 'A', 'descripcion': 'Riesgo preliminar en revisión'}],
+                'oportunidades': [],
+            },
+        )
+
+        # Al iniciar contexto TI 2026 solo se importan factores del DPR activo
+        self.client.force_login(self.user_jefe_ti)
+        resp_init = self.client.post(reverse('documentos:contexto_iniciar'), {
+            'departamento_id': self.depto_ti.id,
+            'anio': 2026,
+        })
+        analisis_ti = AnalisisContextoAnual.objects.get(
+            departamento=self.depto_ti, anio=2026, ambito='departamental',
+        )
+        self.assertRedirects(
+            resp_init,
+            reverse('documentos:contexto_workspace', args=[analisis_ti.uuid]),
+        )
+        factores = list(FactorContexto.objects.filter(analisis=analisis_ti, herramienta='dpr'))
+        self.assertEqual(len(factores), 2)
+        self.assertTrue(all(f.origen_dpr_id == doc_activo.id for f in factores))
+        self.assertFalse(FactorContexto.objects.filter(analisis=analisis_ti, origen_dpr=doc_borrador).exists())
+
+        # Workspace muestra botón sincronizar DPRs y serializa solo preliminares de TI (no de TH)
+        ws_ti = self.client.get(reverse('documentos:contexto_workspace', args=[analisis_ti.uuid]))
+        self.assertEqual(ws_ti.status_code, 200)
+        self.assertContains(ws_ti, 'id="btn-sincronizar-dprs"')
+        datos_ti = svc.serializar_analisis(analisis_ti)
+        prelim_ti = datos_ti['dpr_preliminares']
+        self.assertEqual(len(prelim_ti), 2)
+        self.assertEqual({p['documento_codigo'] for p in prelim_ti}, {'TI-DPR-051'})
+        riesgo_prelim = next(p for p in prelim_ti if p['tipo'] == 'riesgo')
+        self.assertEqual(riesgo_prelim['nivel'], 'MEDIANO')
+        self.assertEqual(riesgo_prelim['nivel_display'], 'Mediano')
+
+        # Nuevo DPR activo posterior se sincroniza con el botón / API
+        doc_nuevo = Documento.objects.create(
+            tipo_id='descripcion_procesos',
+            nombre='Soporte Activo Nuevo',
+            codigo='TI-DPR-053',
+            empresa='PTCA',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr={
+                'riesgos': [{'id': 'rn1', 'clasificacion': 'D', 'descripcion': 'Saturación mesa de ayuda'}],
+                'oportunidades': [{'id': 'on1', 'clasificacion': 'O', 'descripcion': 'Mesa automatizada'}],
+            },
+        )
+        with patch('documentos.views_contexto.registrar_log_iso'):
+            r_sync = self.client.post(
+                reverse('documentos:api_contexto_sincronizar_dprs', args=[analisis_ti.uuid]),
+                data=json.dumps({}),
+                content_type='application/json',
+            )
+        self.assertEqual(r_sync.status_code, 200)
+        payload = r_sync.json()
+        self.assertEqual(payload['resumen']['dprs_procesados'], 2)
+        self.assertEqual(payload['resumen']['factores_sincronizados'], 4)
+        self.assertTrue(FactorContexto.objects.filter(analisis=analisis_ti, origen_dpr=doc_nuevo).exists())
+
+        # Usuario TH sin permiso de edición en TI no puede sincronizar TI
+        self.client.force_login(self.user_jefe_th)
+        self.assertEqual(
+            self.client.post(
+                reverse('documentos:api_contexto_sincronizar_dprs', args=[analisis_ti.uuid]),
+                data=json.dumps({}),
+                content_type='application/json',
+            ).status_code,
+            403,
+        )
+
+        # En Consolidado GG se muestran los preliminares de TODOS los deptos (TI borrador + TH en revisión)
+        cons, _ = svc.obtener_o_crear_consolidado_gg(2026, usuario=self.user_jefe_gg)
+        datos_cons = svc.serializar_analisis(cons)
+        codigos_prelim_cons = {p['documento_codigo'] for p in datos_cons['dpr_preliminares']}
+        self.assertEqual(codigos_prelim_cons, {doc_borrador.codigo, doc_rev.codigo})
+
+        # Resguardo: aunque existiera un factor vinculado a un DPR pasado a borrador, GG no puede aceptarlo
+        factor_activo = FactorContexto.objects.filter(analisis=analisis_ti, origen_dpr=doc_activo).first()
+        Documento.objects.filter(pk=doc_activo.pk).update(estado='borrador')
+        with self.assertRaises(ValueError):
+            svc.decidir_aporte_gerencia(
+                cons, factor_activo.id, 'aceptado', nota='Intento', usuario=self.user_jefe_gg,
+            )
+
+
+
 

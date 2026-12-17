@@ -1,0 +1,40 @@
+<div id="ctx-view-ejecutivo" {% if contexto_estilo != 'ejecutivo' %}hidden{% endif %}>
+  <div class="ctx-exec-nav">
+    <span style="font-size:.8rem; font-weight:700; color:var(--color-muted); text-transform:uppercase; letter-spacing:.03em;">
+      <i class="fa-solid fa-table-list"></i> Vista Ejecutiva / Comité:
+    </span>
+    {% if es_consolidado %}
+    <a href="#exec-aportes" class="btn btn--ghost btn--sm">Aportes Deptos</a>
+    {% endif %}
+    <a href="#exec-foda" class="btn btn--ghost btn--sm">Matriz FODA</a>
+    <a href="#exec-origenes" class="btn btn--ghost btn--sm">Causas (Porter / PESTEL / DPR)</a>
+    <a href="#exec-riesgos" class="btn btn--ghost btn--sm">Riesgos</a>
+    <a href="#exec-planes" class="btn btn--ghost btn--sm">Planes PTR / PAO</a>
+  </div>
+
+  {% if es_consolidado %}
+  <section id="exec-aportes" class="ctx-exec-card">
+    <div id="exec-aportes-host"></div>
+  </section>
+  {% endif %}
+
+  <section id="exec-foda" class="ctx-exec-card">
+    <div id="exec-foda-host"></div>
+  </section>
+
+  <section id="exec-origenes" class="ctx-exec-card">
+    <div id="exec-origenes-host"></div>
+  </section>
+
+  <section id="exec-riesgos" class="ctx-exec-card">
+    <div id="exec-riesgos-host"></div>
+  </section>
+
+  <section id="exec-planes" class="ctx-exec-card">
+    <div id="exec-planes-host"></div>
+  </section>
+
+  <section id="exec-preliminares" class="ctx-exec-card" hidden>
+    <div id="exec-preliminares-host"></div>
+  </section>
+</div>

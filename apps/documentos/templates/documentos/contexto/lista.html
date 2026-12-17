@@ -78,6 +78,72 @@
 </div>
 {% endif %}
 
+{% if puede_ver_consolidado %}
+<div class="ctx-bar" style="border-left:4px solid var(--color-primary); background:var(--color-surface); margin-bottom:1.25rem;">
+  <div style="flex:1 1 320px;">
+    <div style="display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; margin-bottom:.25rem;">
+      <span class="badge badge--primary"><i class="fa-solid fa-crown"></i> Exclusivo Gerencia General</span>
+      {% if es_observador_global and not puede_editar_consolidado %}
+      <span class="badge badge--secondary"><i class="fa-solid fa-eye"></i> Solo lectura ({{ observador_etiqueta }})</span>
+      {% endif %}
+    {% if consolidado_gg %}
+        {% if consolidado_gg.estado == 'aprobado' %}
+        <span class="badge badge--success">Aprobado</span>
+        {% elif consolidado_gg.estado == 'en_revision' %}
+        <span class="badge badge--warning">En Revisión</span>
+        {% else %}
+        <span class="badge badge--info">Borrador</span>
+        {% endif %}
+      {% else %}
+        <span class="badge badge--secondary">Sin iniciar {{ anio_sel }}</span>
+      {% endif %}
+    </div>
+    <h2 style="font-size:1.05rem; margin:.15rem 0; font-weight:700;">
+      Contexto Consolidado de Gerencia General ({{ anio_sel }})
+    </h2>
+    <p style="margin:0; font-size:.82rem; color:var(--color-muted);">
+      Espacio reservado de Dirección para revisar aportes FODA departamentales y decidir qué elementos permanecen o se descartan en la estrategia institucional.
+    </p>
+    {% if consolidado_resumen %}
+    <div class="ctx-fdoa-pills" style="margin-top:.45rem;">
+      <span class="ctx-pill ctx-pill--F">F: {{ consolidado_resumen.F }}</span>
+      <span class="ctx-pill ctx-pill--D">D: {{ consolidado_resumen.D }}</span>
+      <span class="ctx-pill ctx-pill--O">O: {{ consolidado_resumen.O }}</span>
+      <span class="ctx-pill ctx-pill--A">A: {{ consolidado_resumen.A }}</span>
+      <span style="font-size:.78rem; color:var(--color-muted); margin-left:.35rem;">
+        {{ consolidado_resumen.riesgos }} riesgos · {{ consolidado_resumen.ptr }} PTR · {{ consolidado_resumen.pao }} PAO
+      </span>
+    </div>
+    {% endif %}
+  </div>
+  <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+    {% if consolidado_gg %}
+      <a href="{% url 'documentos:contexto_workspace' analisis_uuid=consolidado_gg.uuid %}" class="btn btn--primary btn--sm">
+        {% if puede_editar_consolidado %}
+        <i class="fa-solid fa-gavel"></i> Abrir Consolidado y Decidir Aportes
+        {% else %}
+        <i class="fa-solid fa-eye"></i> Ver Consolidado GG
+        {% endif %}
+      </a>
+      <a href="{% url 'documentos:contexto_descargar' analisis_uuid=consolidado_gg.uuid formato='pdf' %}" class="btn btn--ghost btn--sm" title="Descargar PDF Consolidado">
+        <i class="fa-solid fa-file-pdf"></i>
+      </a>
+      <a href="{% url 'documentos:contexto_descargar' analisis_uuid=consolidado_gg.uuid formato='xlsx' %}" class="btn btn--ghost btn--sm" title="Descargar XLSX Consolidado">
+        <i class="fa-solid fa-file-excel"></i>
+      </a>
+    {% elif puede_editar_consolidado %}
+      <form method="post" action="{% url 'documentos:contexto_iniciar_consolidado' %}" style="display:inline;">
+        {% csrf_token %}
+        <input type="hidden" name="anio" value="{{ anio_sel }}">
+        <button type="submit" class="btn btn--primary btn--sm">
+          <i class="fa-solid fa-crown"></i> Iniciar Consolidado GG {{ anio_sel }}
+        </button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
 {% if departamentos %}
 <form method="post" action="{% url 'documentos:contexto_iniciar' %}" class="ctx-bar" id="ctx-iniciar-form">
   {% csrf_token %}
@@ -102,7 +168,7 @@
 </form>
 {% endif %}
 
-<div class="table-container">
+<div class="table-container table-container--sticky">
   <div class="table-wrapper">
     {% if filas %}
     <table class="table table--hover ctx-table">
@@ -228,6 +294,9 @@
 
 {{ previos_disponibles|json_script:"ctx-previos-data" }}
 {{ deptos_iniciados|json_script:"ctx-iniciados-data" }}
+{% if briefing_9_3_disponible %}
+<script type="application/json" id="asesor-page-context">{"tipo":"briefing_9_3","codigo":"Dirección {{ anio_sel }}","anio":"{{ anio_sel }}","url":"{% url 'documentos:api_asesor_briefing_9_3' %}","etiqueta_accion":"Generar Briefing Dirección 9.3 ({{ anio_sel }})"}</script>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

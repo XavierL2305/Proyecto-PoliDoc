@@ -3,6 +3,54 @@
 
 {% block title %}Departamentos — Configuración{% endblock %}
 
+{% block extra_css %}
+<style>
+  .dept-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    padding: 0.85rem 1rem;
+    margin: 1.25rem 0 1rem;
+  }
+  .dept-filter-search {
+    flex: 1 1 240px;
+    min-width: 200px;
+  }
+  .dept-filter-select {
+    flex: 0 1 220px;
+    min-width: 170px;
+  }
+  .dept-filter-meta {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.82rem;
+    color: var(--color-muted);
+    font-weight: 600;
+  }
+  .js-dept-row[hidden],
+  #dept-no-results[hidden] {
+    display: none !important;
+  }
+  @media (max-width: 768px) {
+    .dept-filter-search,
+    .dept-filter-select {
+      flex: 1 1 100%;
+    }
+    .dept-filter-meta {
+      margin-left: 0;
+      width: 100%;
+      justify-content: space-between;
+    }
+  }
+</style>
+{% endblock %}
+
 {% block app_content %}
 <div class="page-header">
   <div>
@@ -22,7 +70,30 @@
   </div>
 </div>
 
-<div class="table-container" style="margin-top: 1.5rem;">
+<div class="dept-filter-bar" role="search" aria-label="Filtrar departamentos">
+  <input id="dept-filter-q" type="search" class="form-input dept-filter-search"
+         placeholder="Buscar por código, nombre o jefe…">
+  <select id="dept-filter-empresa" class="form-input form-select dept-filter-select" aria-label="Filtrar por empresa">
+    <option value="">Todas las empresas</option>
+    {% for emp in empresas %}
+    <option value="{{ emp.id }}">{{ emp.codigo }} — {{ emp.nombre }}</option>
+    {% endfor %}
+    <option value="sin_empresa">Sin empresa</option>
+  </select>
+  <select id="dept-filter-estado" class="form-input form-select dept-filter-select" aria-label="Filtrar por estado">
+    <option value="">Todos los estados</option>
+    <option value="activo">Activos</option>
+    <option value="inactivo">Inactivos</option>
+  </select>
+  <div class="dept-filter-meta">
+    <span id="dept-filter-count">{{ departamentos|length }} departamentos</span>
+    <button type="button" id="dept-filter-clear" class="btn btn--ghost btn--sm" hidden>
+      <i class="fa-solid fa-xmark"></i> Limpiar
+    </button>
+  </div>
+</div>
+
+<div class="table-container table-container--sticky">
   <table class="table table--hover">
     <thead>
       <tr>
@@ -36,7 +107,10 @@
     </thead>
     <tbody>
       {% for depto in departamentos %}
-      <tr>
+      <tr class="js-dept-row"
+          data-search="{{ depto.codigo|lower }} {{ depto.nombre|lower }} {% if depto.jefe %}{{ depto.jefe.get_full_name|default:depto.jefe.username|lower }}{% else %}sin jefe asignado{% endif %}"
+          data-empresa="{% if depto.empresa_id %}{{ depto.empresa_id }}{% else %}sin_empresa{% endif %}"
+          data-estado="{% if depto.activo %}activo{% else %}inactivo{% endif %}">
         <td><span class="badge badge--secondary">{{ depto.codigo }}</span></td>
         <td>{{ depto.nombre }}</td>
         <td>
@@ -71,7 +145,66 @@
         </td>
       </tr>
       {% endfor %}
+      <tr id="dept-no-results" hidden>
+        <td colspan="6" style="text-align: center; padding: 2rem; color: var(--color-muted);">
+          No hay departamentos que coincidan con los filtros seleccionados.
+        </td>
+      </tr>
     </tbody>
   </table>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  'use strict';
+  var qEl = document.getElementById('dept-filter-q');
+  var empEl = document.getElementById('dept-filter-empresa');
+  var estEl = document.getElementById('dept-filter-estado');
+  var clearEl = document.getElementById('dept-filter-clear');
+  var countEl = document.getElementById('dept-filter-count');
+  var emptyEl = document.getElementById('dept-no-results');
+  var rows = Array.prototype.slice.call(document.querySelectorAll('.js-dept-row'));
+  if (!qEl || !empEl || !estEl) return;
+
+  function filtrar() {
+    var q = (qEl.value || '').trim().toLowerCase();
+    var emp = empEl.value || '';
+    var est = estEl.value || '';
+    var activos = Boolean(q || emp || est);
+    var visibles = 0;
+
+    rows.forEach(function (row) {
+      var okQ = !q || (row.dataset.search || '').indexOf(q) !== -1;
+      var okEmp = !emp || row.dataset.empresa === emp;
+      var okEst = !est || row.dataset.estado === est;
+      var mostrar = okQ && okEmp && okEst;
+      row.hidden = !mostrar;
+      if (mostrar) visibles += 1;
+    });
+
+    if (emptyEl) emptyEl.hidden = visibles > 0 || rows.length === 0;
+    if (clearEl) clearEl.hidden = !activos;
+    if (countEl) {
+      countEl.textContent = activos
+        ? visibles + ' de ' + rows.length + ' visibles'
+        : rows.length + ' departamentos';
+    }
+  }
+
+  qEl.addEventListener('input', filtrar);
+  empEl.addEventListener('change', filtrar);
+  estEl.addEventListener('change', filtrar);
+  if (clearEl) {
+    clearEl.addEventListener('click', function () {
+      qEl.value = '';
+      empEl.value = '';
+      estEl.value = '';
+      filtrar();
+      qEl.focus();
+    });
+  }
+})();
+</script>
 {% endblock %}

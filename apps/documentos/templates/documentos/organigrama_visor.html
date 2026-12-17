@@ -4,7 +4,7 @@
 {% block title %}{% if documento %}{{ documento.nombre }} ({{ documento.codigo }}){% else %}Organigrama{% endif %} - POLIDOC{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=5">
 <style>
   .org-page-header {
     display: flex;
@@ -114,9 +114,9 @@
 {% if documento and not sin_organigrama %}
 <script defer src="{% static 'js/organigrama/state.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/viewport.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/router.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/renderer.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/router.js' %}?v=5"></script>
+<script defer src="{% static 'js/organigrama/renderer.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/app.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
 {% endif %}
 {% endblock %}

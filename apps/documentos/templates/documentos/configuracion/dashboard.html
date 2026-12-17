@@ -169,6 +169,14 @@
     <h3 class="config-card-title">Reportes de Auditoría</h3>
     <p class="config-card-desc">Historial de informes PDF exportados, con su hash de integridad.</p>
   </a>
+
+  <a href="{% url 'documentos:configuracion_ia' %}" class="config-card">
+    <div class="config-card-icon config-card-icon--primary">
+      <i class="fa-solid fa-robot"></i>
+    </div>
+    <h3 class="config-card-title">Inteligencia Artificial (Gemini)</h3>
+    <p class="config-card-desc">Modelos Gemini, cuotas por rol, módulos IA, privacidad y consumo.</p>
+  </a>
   {% endif %}
 </div>
 {% endblock %}

@@ -10,9 +10,11 @@ Gestiona:
 """
 import copy
 import logging
+import uuid
 
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.utils import timezone
 
 from .organigrama import OrganigramaValidationError, validar_datos_organigrama
 
@@ -20,6 +22,21 @@ logger = logging.getLogger(__name__)
 
 TIPO_DPR = 'descripcion_procesos'
 TIPOS_PROCESO_VALIDOS = frozenset({'contratado', 'no_contratado', 'mixto'})
+CLASIFICACIONES_RIESGO_DPR = frozenset({'D', 'A'})
+CLASIFICACIONES_OPORTUNIDAD_DPR = frozenset({'O'})
+NIVELES_RIESGO_DPR = frozenset({'BAJO', 'MEDIANO', 'ALTO', 'EXTREMO'})
+NIVEL_RIESGO_LABELS = {
+    'BAJO': 'Bajo',
+    'MEDIANO': 'Mediano',
+    'ALTO': 'Alto',
+    'EXTREMO': 'Extremo',
+}
+NIVEL_DPR_A_SEVERIDAD_CTX = {
+    'BAJO': 'BAJO',
+    'MEDIANO': 'MODERADO',
+    'ALTO': 'ALTO',
+    'EXTREMO': 'EXTREMO',
+}
 FRECUENCIAS_VALIDAS = frozenset({
     '', 'diaria', 'semanal', 'quincenal', 'mensual',
     'bimestral', 'trimestral', 'semestral', 'anual',
@@ -42,6 +59,52 @@ def _clean_str_list(valor, max_items=60, max_item_len=400):
         txt = _clean_str(item, max_len=max_item_len)
         if txt:
             salida.append(txt)
+    return salida
+
+
+def _normalizar_nivel_riesgo_dpr(valor):
+    """Normaliza el nivel de riesgo DPR a ``BAJO|MEDIANO|ALTO|EXTREMO``."""
+    raw = _clean_str(valor, max_len=20).upper()
+    if raw == 'MODERADO':
+        return 'MEDIANO'
+    if raw in NIVELES_RIESGO_DPR:
+        return raw
+    return 'MEDIANO'
+
+
+def _normalizar_items_foda_dpr(raw_items, allowed_clasificaciones, default_clasificacion, con_nivel=False):
+    """Normaliza ítems de Riesgos (nivel + D/A) u Oportunidades (O) preservando IDs."""
+    if not isinstance(raw_items, list):
+        return []
+    salida = []
+    vistos = set()
+    for item in raw_items[:30]:
+        if isinstance(item, dict):
+            desc = _clean_str(item.get('descripcion'), max_len=800)
+            clasif = _clean_str(item.get('clasificacion'), max_len=5).upper()
+            raw_id = _clean_str(item.get('id'), max_len=40)
+            raw_nivel = item.get('nivel') or item.get('severidad')
+        else:
+            desc = _clean_str(item, max_len=800)
+            clasif = default_clasificacion
+            raw_id = ''
+            raw_nivel = ''
+        if not desc:
+            continue
+        if clasif not in allowed_clasificaciones:
+            clasif = default_clasificacion
+        item_id = ''.join(ch for ch in raw_id if ch.isalnum() or ch in ('-', '_'))[:40]
+        if not item_id or item_id in vistos:
+            item_id = uuid.uuid4().hex[:12]
+        vistos.add(item_id)
+        entry = {
+            'id': item_id,
+            'descripcion': desc,
+            'clasificacion': clasif,
+        }
+        if con_nivel:
+            entry['nivel'] = _normalizar_nivel_riesgo_dpr(raw_nivel)
+        salida.append(entry)
     return salida
 
 
@@ -169,6 +232,9 @@ def esquema_dpr_inicial():
         'salidas_proceso': '',
         'receptores_proceso': '',
         'recursos': '',
+        'cargos_afectados': [],
+        'riesgos': [],
+        'oportunidades': [],
         'informacion_documentada_extra': [],
         'interaccion_procesos': 'Todos los procesos interactúan',
         'indicadores_vinc': [],
@@ -186,13 +252,14 @@ def esquema_dpr_inicial():
     }
 
 
-def validar_datos_dpr(raw, parcial=False):
+def validar_datos_dpr(raw, parcial=False, exigir_riesgos_oportunidades=True):
     """Valida y normaliza el JSON ``datos_dpr`` del DPR.
 
     Devuelve ``(datos_limpios, errores)``. Cuando ``parcial=True`` (borrador)
     tolera campos textuales obligatorios vacíos; al enviar (``parcial=False``)
-    exige dueño, objetivo general, alcance, salidas, receptores y al menos una
-    figura en el flujograma.
+    exige dueño, objetivo general, alcance, salidas, receptores, al menos una
+    figura en el flujograma y, salvo adecuación diferida, al menos un riesgo y
+    una oportunidad para la Matriz FODA.
     """
     if raw is None:
         raw = {}
@@ -228,8 +295,17 @@ def validar_datos_dpr(raw, parcial=False):
     salidas_proceso = _clean_str(raw.get('salidas_proceso'), max_len=1500)
     receptores_proceso = _clean_str(raw.get('receptores_proceso'), max_len=1500)
     recursos = _clean_str(raw.get('recursos'), max_len=1500)
+    cargos_afectados = _clean_str_list(
+        raw.get('cargos_afectados'), max_items=80, max_item_len=200,
+    )
+    riesgos = _normalizar_items_foda_dpr(
+        raw.get('riesgos'), CLASIFICACIONES_RIESGO_DPR, 'D', con_nivel=True,
+    )
+    oportunidades = _normalizar_items_foda_dpr(
+        raw.get('oportunidades'), CLASIFICACIONES_OPORTUNIDAD_DPR, 'O',
+    )
     info_extra = _clean_str_list(
-        raw.get('informacion_documentada_extra'), max_items=40, max_item_len=300,
+        raw.get('informacion_documentada_extra'), max_items=40, max_item_len=1500,
     )
     interaccion = _clean_str(
         raw.get('interaccion_procesos') or 'Todos los procesos interactúan',
@@ -312,6 +388,16 @@ def validar_datos_dpr(raw, parcial=False):
             errores.append('Los Receptores del proceso son obligatorios.')
         if not flujograma.get('nodes'):
             errores.append('El flujograma del proceso debe contener al menos una figura.')
+        if exigir_riesgos_oportunidades:
+            if not riesgos:
+                errores.append(
+                    'Debe registrar al menos un Riesgo del proceso (Debilidad o Amenaza) '
+                    'en la Sección 3.'
+                )
+            if not oportunidades:
+                errores.append(
+                    'Debe registrar al menos una Oportunidad del proceso en la Sección 3.'
+                )
 
     limpios = {
         'schema_version': 1,
@@ -327,6 +413,9 @@ def validar_datos_dpr(raw, parcial=False):
         'salidas_proceso': salidas_proceso,
         'receptores_proceso': receptores_proceso,
         'recursos': recursos,
+        'cargos_afectados': cargos_afectados,
+        'riesgos': riesgos,
+        'oportunidades': oportunidades,
         'informacion_documentada_extra': info_extra,
         'interaccion_procesos': interaccion,
         'indicadores_vinc': indicadores_vinc,
@@ -393,10 +482,13 @@ def _resolver_firmas_pdf(documento, datos_dpr):
     from ..models import SolicitudAprobacionDocumento
 
     firmas = copy.deepcopy((datos_dpr or {}).get('firmas') or {})
-    if not firmas.get('elaborado_nombre') and getattr(documento, 'propietario_id', None):
+    if (
+        not firmas.get('elaborado_nombre')
+        and not firmas.get('elaborado_cargo')
+        and getattr(documento, 'propietario_id', None)
+    ):
         firmas['elaborado_nombre'] = _nombre_usuario(documento.propietario)
-        if not firmas.get('elaborado_cargo'):
-            firmas['elaborado_cargo'] = _cargo_usuario(documento.propietario)
+        firmas['elaborado_cargo'] = _cargo_usuario(documento.propietario)
 
     if getattr(documento, 'pk', None):
         aprobaciones = (
@@ -446,9 +538,9 @@ def _items_informacion_documentada(documento, datos_dpr):
             txt = ref.codigo_destino
             if txt and txt not in vistos:
                 vistos.add(txt)
-                items.append(f'{txt} (pendiente)')
+                items.append(txt)
     for extra in (datos_dpr or {}).get('informacion_documentada_extra') or []:
-        txt = _clean_str(extra, 300)
+        txt = _clean_str(extra, 1500)
         if txt and txt not in vistos:
             vistos.add(txt)
             items.append(txt)
@@ -511,6 +603,239 @@ def _items_indicadores_pdf(documento, datos_dpr, solo_desde_datos=False):
     return filas
 
 
+def dpr_pendiente_riesgos_oportunidades(documento_o_datos):
+    """Indica si un DPR digital aún requiere completar Riesgos u Oportunidades."""
+    if documento_o_datos is None:
+        return False
+    if isinstance(documento_o_datos, dict):
+        datos = documento_o_datos
+    else:
+        if getattr(documento_o_datos, 'tipo_id', None) != TIPO_DPR:
+            return False
+        datos = getattr(documento_o_datos, 'datos_dpr', None)
+        if not isinstance(datos, dict) or not datos:
+            return False
+    return not (bool(datos.get('riesgos')) and bool(datos.get('oportunidades')))
+
+
+def _aplicar_severidad_inicial_dpr(analisis, mapa_factor_nivel):
+    """Preasigna severidad en EvaluacionRiesgo desde el nivel DPR si no tiene P×I manual."""
+    from ..models import EvaluacionRiesgo
+
+    if not mapa_factor_nivel:
+        return False
+    actualizar = []
+    qs = EvaluacionRiesgo.objects.filter(
+        analisis=analisis,
+        factor_id__in=list(mapa_factor_nivel.keys()),
+        probabilidad__isnull=True,
+        impacto__isnull=True,
+    )
+    for ev in qs:
+        severidad_target = NIVEL_DPR_A_SEVERIDAD_CTX.get(mapa_factor_nivel.get(ev.factor_id))
+        if severidad_target and ev.severidad != severidad_target:
+            ev.severidad = severidad_target
+            actualizar.append(ev)
+    if not actualizar:
+        return False
+    EvaluacionRiesgo.objects.bulk_update(actualizar, ['severidad'])
+    return True
+
+
+def _upsert_factores_dpr(analisis, documento, datos_dpr, actor):
+    """Inserta o actualiza ``FactorContexto(herramienta='dpr')`` de ``documento`` y devuelve sus IDs."""
+    from ..models import FactorContexto
+
+    datos = datos_dpr if isinstance(datos_dpr, dict) else (documento.datos_dpr or {})
+    if not isinstance(datos, dict):
+        return set(), False, {}
+
+    riesgos = _normalizar_items_foda_dpr(
+        datos.get('riesgos'), CLASIFICACIONES_RIESGO_DPR, 'D', con_nivel=True,
+    )
+    oportunidades = _normalizar_items_foda_dpr(
+        datos.get('oportunidades'), CLASIFICACIONES_OPORTUNIDAD_DPR, 'O',
+    )
+    if not riesgos and not oportunidades:
+        return set(), False, {}
+
+    existentes = {
+        f.origen_dpr_item_id: f
+        for f in FactorContexto.objects.filter(
+            analisis=analisis, herramienta='dpr', origen_dpr=documento,
+        )
+        if f.origen_dpr_item_id
+    }
+    ids_conservados = set()
+    mapa_factor_nivel = {}
+    orden_actual = 0
+
+    for dimension, item in [('riesgo', r) for r in riesgos] + [('oportunidad', o) for o in oportunidades]:
+        orden_actual += 1
+        item_id = item['id']
+        descripcion_foda = f"[{documento.codigo}] {item['descripcion']}"
+        factor = existentes.get(item_id)
+        if factor is not None:
+            factor.dimension = dimension
+            factor.clasificacion = item['clasificacion']
+            factor.descripcion = descripcion_foda
+            factor.orden = orden_actual
+            factor.origen_departamento = documento.departamento
+            if actor is not None:
+                factor.actualizado_por = actor
+            factor.save(update_fields=[
+                'dimension', 'clasificacion', 'descripcion', 'orden',
+                'origen_departamento', 'actualizado_por', 'actualizado',
+            ])
+            factor_id = factor.id
+        else:
+            creado = FactorContexto.objects.create(
+                analisis=analisis,
+                herramienta='dpr',
+                dimension=dimension,
+                clasificacion=item['clasificacion'],
+                descripcion=descripcion_foda,
+                orden=orden_actual,
+                creado_por=actor,
+                actualizado_por=actor,
+                origen_dpr=documento,
+                origen_dpr_item_id=item_id,
+                origen_departamento=documento.departamento,
+            )
+            factor_id = creado.id
+        ids_conservados.add(factor_id)
+        if dimension == 'riesgo' and item.get('nivel'):
+            mapa_factor_nivel[factor_id] = item['nivel']
+    return ids_conservados, True, mapa_factor_nivel
+
+
+def sincronizar_riesgos_oportunidades_dpr(documento, datos_dpr=None, usuario=None, anio=None):
+    """Sincroniza los Riesgos (D/A) y Oportunidades (O) del DPR hacia la Matriz FODA del depto.
+
+    Crea o actualiza ``FactorContexto(herramienta='dpr')`` en el ``AnalisisContextoAnual``
+    departamental del año indicado sin destruir factores creados manualmente en Porter/PESTEL.
+    Si el análisis del año ya estuviese ``aprobado``, no lo muta silenciosamente.
+    """
+    from ..models import AnalisisContextoAnual, FactorContexto
+    from .contexto_estrategico import (
+        invalidar_archivos,
+        obtener_o_crear_analisis,
+        sincronizar_riesgos_y_planes,
+    )
+
+    if not documento or documento.tipo_id != TIPO_DPR or not documento.departamento_id:
+        return None
+    datos = datos_dpr if isinstance(datos_dpr, dict) else (documento.datos_dpr or {})
+    if not isinstance(datos, dict):
+        return None
+
+    riesgos = _normalizar_items_foda_dpr(
+        datos.get('riesgos'), CLASIFICACIONES_RIESGO_DPR, 'D', con_nivel=True,
+    )
+    oportunidades = _normalizar_items_foda_dpr(
+        datos.get('oportunidades'), CLASIFICACIONES_OPORTUNIDAD_DPR, 'O',
+    )
+    if not riesgos and not oportunidades and not FactorContexto.objects.filter(
+        origen_dpr=documento,
+    ).exists():
+        return None
+
+    anio_target = int(anio or timezone.localdate().year)
+    actor = usuario or getattr(documento, 'propietario', None)
+
+    with transaction.atomic():
+        analisis, _ = obtener_o_crear_analisis(
+            documento.departamento, anio_target, usuario=actor,
+        )
+        analisis = AnalisisContextoAnual.objects.select_for_update().get(pk=analisis.pk)
+        if analisis.estado == 'aprobado':
+            logger.info(
+                'Contexto %s (%s) aprobado: se omite resincronización automática desde DPR %s.',
+                documento.departamento.codigo, anio_target, documento.codigo,
+            )
+            return analisis
+
+        ids_conservados, _, mapa_factor_nivel = _upsert_factores_dpr(
+            analisis, documento, datos, actor,
+        )
+        FactorContexto.objects.filter(
+            analisis=analisis, herramienta='dpr', origen_dpr=documento,
+        ).exclude(id__in=ids_conservados).delete()
+
+        sincronizar_riesgos_y_planes(analisis)
+        if _aplicar_severidad_inicial_dpr(analisis, mapa_factor_nivel):
+            sincronizar_riesgos_y_planes(analisis)
+        if actor is not None:
+            analisis.actualizado_por = actor
+            analisis.save(update_fields=['actualizado_por', 'actualizado'])
+        invalidar_archivos(analisis)
+        return analisis
+
+
+def sincronizar_dprs_activos_analisis(analisis, usuario=None):
+    """Sincroniza todos los DPR activos del departamento hacia el ``AnalisisContextoAnual`` dado."""
+    from ..models import AnalisisContextoAnual, Documento, FactorContexto
+    from .contexto_estrategico import invalidar_archivos, sincronizar_riesgos_y_planes
+
+    if not analisis or not getattr(analisis, 'pk', None):
+        raise ValueError('Análisis de contexto inválido.')
+    if getattr(analisis, 'ambito', 'departamental') != 'departamental':
+        raise ValueError('La sincronización de DPRs activos solo aplica a análisis departamentales.')
+
+    dprs = list(
+        Documento.objects.filter(
+            tipo_id=TIPO_DPR,
+            departamento_id=analisis.departamento_id,
+            estado='activo',
+        )
+        .exclude(datos_dpr__isnull=True)
+        .select_related('departamento', 'propietario')
+        .order_by('codigo', 'id')
+    )
+
+    with transaction.atomic():
+        analisis_lock = AnalisisContextoAnual.objects.select_for_update().get(pk=analisis.pk)
+        if analisis_lock.estado == 'aprobado':
+            raise PermissionError(
+                'El análisis está aprobado; devuélvelo a borrador antes de sincronizar DPRs.',
+            )
+
+        ids_conservados_totales = set()
+        mapa_factor_nivel_total = {}
+        dprs_procesados = 0
+        for doc in dprs:
+            actor = usuario or getattr(doc, 'propietario', None)
+            ids_doc, tuvo_items, mapa_doc = _upsert_factores_dpr(
+                analisis_lock, doc, doc.datos_dpr, actor,
+            )
+            if tuvo_items:
+                dprs_procesados += 1
+                ids_conservados_totales |= ids_doc
+                mapa_factor_nivel_total.update(mapa_doc)
+
+        borrados, _ = (
+            FactorContexto.objects.filter(
+                analisis=analisis_lock,
+                herramienta='dpr',
+            )
+            .exclude(id__in=ids_conservados_totales)
+            .delete()
+        )
+        if dprs_procesados > 0 or borrados > 0:
+            sincronizar_riesgos_y_planes(analisis_lock)
+            if _aplicar_severidad_inicial_dpr(analisis_lock, mapa_factor_nivel_total):
+                sincronizar_riesgos_y_planes(analisis_lock)
+            if usuario is not None:
+                analisis_lock.actualizado_por = usuario
+                analisis_lock.save(update_fields=['actualizado_por', 'actualizado'])
+            invalidar_archivos(analisis_lock)
+
+    return {
+        'dprs_procesados': dprs_procesados,
+        'factores_sincronizados': len(ids_conservados_totales),
+    }
+
+
 def construir_contexto_pdf_dpr(
     documento,
     datos_dpr,
@@ -526,7 +851,7 @@ def construir_contexto_pdf_dpr(
     fecha_vig = (
         documento.fecha_vigencia.strftime('%d/%m/%Y')
         if getattr(documento, 'fecha_vigencia', None)
-        else 'Pendiente'
+        else '—'
     )
     return {
         'codigo_formato': 'SGC-FOR-017',
@@ -547,6 +872,8 @@ def construir_contexto_pdf_dpr(
         'salidas_proceso': datos.get('salidas_proceso') or '',
         'receptores_proceso': datos.get('receptores_proceso') or '',
         'recursos': datos.get('recursos') or '',
+        'riesgos': list(datos.get('riesgos') or []),
+        'oportunidades': list(datos.get('oportunidades') or []),
         'informacion_documentada': (
             info_doc_override
             if info_doc_override is not None

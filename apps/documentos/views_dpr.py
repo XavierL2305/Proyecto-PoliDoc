@@ -1,4 +1,5 @@
 """Vistas del flujo 100% digital para Descripciones de Procesos (DPR / SGC-FOR-017)."""
+import copy
 import json
 import uuid
 
@@ -12,9 +13,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
+from auditoria.middleware import get_client_ip, resolver_ip_cliente
+from auditoria.services import registrar_log_iso
+from autenticacion.services.rrhh_sync import listar_cargos_catalogo
+
 from .cache_utils import departamentos_activos
 from .forms import DocumentoForm, validar_respuestas
-from .jefatura import es_jefe_efectivo
+from .jefatura import departamentos_jefados, es_jefe_efectivo
 from .models import (
     Departamento,
     Documento,
@@ -35,12 +40,17 @@ from .services.aprobacion_flujo import (
     crear_cadena_aprobacion_planilla,
 )
 from .services.dpr import (
+    CLASIFICACIONES_OPORTUNIDAD_DPR,
+    CLASIFICACIONES_RIESGO_DPR,
     TIPO_DPR,
+    _normalizar_items_foda_dpr,
+    dpr_pendiente_riesgos_oportunidades,
     esquema_dpr_inicial,
     generar_archivo_pdf_dpr_bytes,
     guardar_pdf_dpr,
     serializar_indicador,
     sincronizar_indicadores_dpr,
+    sincronizar_riesgos_oportunidades_dpr,
     validar_datos_dpr,
 )
 
@@ -54,10 +64,14 @@ def _es_jefe_usuario(user):
     return es_jefe_efectivo(user)
 
 
-def _parsear_raw_dpr(request, *, default_si_vacio=True):
+def _parsear_raw_dpr(request, *, default_si_vacio=True, fallback_datos=None):
     raw_str = (request.POST.get('datos_dpr_json') or '').strip()
     if not raw_str:
-        return (esquema_dpr_inicial() if default_si_vacio else None), None
+        if default_si_vacio:
+            if isinstance(fallback_datos, dict) and fallback_datos:
+                return copy.deepcopy(fallback_datos), None
+            return esquema_dpr_inicial(), None
+        return None, None
     try:
         obj = json.loads(raw_str)
     except (json.JSONDecodeError, TypeError, ValueError):
@@ -65,6 +79,50 @@ def _parsear_raw_dpr(request, *, default_si_vacio=True):
     if not isinstance(obj, dict):
         return esquema_dpr_inicial(), 'Los datos del proceso deben ser un objeto JSON.'
     return obj, None
+
+
+def _selector_relacionados_desde_post(request, documento=None):
+    """Reconstruye ``selector_relacionados`` desde el POST para preservar tags ante errores."""
+    from .views import _selector_relacionados
+
+    cfg = _selector_relacionados(documento)
+    if request.method != 'POST':
+        return cfg
+    if 'documentos_relacionados' not in request.POST and 'referencias_pendientes_json' not in request.POST:
+        return cfg
+
+    items = []
+    ids_rel = [int(x) for x in request.POST.getlist('documentos_relacionados') if str(x).isdigit()]
+    if ids_rel:
+        docs_map = {
+            d.id: d for d in Documento.objects.filter(id__in=ids_rel)
+        }
+        vistos_ids = set()
+        for doc_id in ids_rel:
+            if doc_id in vistos_ids or doc_id not in docs_map:
+                continue
+            vistos_ids.add(doc_id)
+            d = docs_map[doc_id]
+            items.append({
+                'id': d.id, 'uuid': str(d.uuid), 'codigo': d.codigo,
+                'nombre': d.nombre, 'estado': d.estado, 'tipo': d.tipo_id,
+            })
+
+    raw_pend = request.POST.get('referencias_pendientes_json', '[]')
+    try:
+        pend_list = json.loads(raw_pend) if raw_pend else []
+    except (json.JSONDecodeError, TypeError, ValueError):
+        pend_list = []
+    if isinstance(pend_list, list):
+        vistos_cod = {str(it.get('codigo') or '').upper() for it in items}
+        for cod in pend_list:
+            c = str(cod or '').strip().upper()
+            if c and c not in vistos_cod:
+                vistos_cod.add(c)
+                items.append({'codigo': c, 'pendiente': True})
+
+    cfg['initial_items'] = items
+    return cfg
 
 
 def _indicadores_iniciales_desde_datos(documento, datos_dpr):
@@ -158,22 +216,44 @@ def _contexto_base_dpr(request, *, modo, datos_dpr, documento=None, form=None,
         deptos_afectados_ids = [
             str(x) for x in request.POST.getlist('departamentos_afectados') if str(x).isdigit()
         ]
+        cargos_post = [c.strip()[:200] for c in request.POST.getlist('cargos_afectados') if c.strip()]
+        cargos_afectados_sel = (
+            []
+            if afecta_todos_sel
+            else (cargos_post or list(datos_efectivos.get('cargos_afectados') or []))
+        )
     elif documento is not None and getattr(documento, 'pk', None):
         afecta_todos_sel = bool(documento.afecta_todos)
         deptos_afectados_ids = [
             str(x) for x in documento.departamentos_afectados.values_list('id', flat=True)
         ]
+        cargos_afectados_sel = (
+            [] if afecta_todos_sel else list(datos_efectivos.get('cargos_afectados') or [])
+        )
     else:
         afecta_todos_sel = False
         deptos_afectados_ids = []
+        cargos_afectados_sel = list(datos_efectivos.get('cargos_afectados') or [])
 
+    cargos_catalogo = list(listar_cargos_catalogo())
+    cargos_vistos = {c.casefold() for c in cargos_catalogo}
+    for cargo_extra in cargos_afectados_sel:
+        if cargo_extra and cargo_extra.casefold() not in cargos_vistos:
+            cargos_catalogo.append(cargo_extra)
+            cargos_vistos.add(cargo_extra.casefold())
+
+    depto_ctx = (
+        documento.departamento
+        if (documento is not None and getattr(documento, 'departamento_id', None))
+        else getattr(perfil, 'departamento', None)
+    )
     return {
         'modo': modo,
         'tipo': TIPO_DPR,
         'documento': documento,
         'form': form,
-        'auto_departamento_id': perfil.departamento.id if perfil.departamento_id else '',
-        'auto_departamento_nombre': str(perfil.departamento or ''),
+        'auto_departamento_id': depto_ctx.id if depto_ctx else '',
+        'auto_departamento_nombre': str(depto_ctx or ''),
         'codigo_preview': codigo_preview,
         'empresa_seleccionada': empresa_sel,
         'empresas_choices': Documento.EMPRESA_CHOICES,
@@ -198,6 +278,8 @@ def _contexto_base_dpr(request, *, modo, datos_dpr, documento=None, form=None,
         'periodo_retencion_sel': periodo_ret_sel,
         'afecta_todos_sel': afecta_todos_sel,
         'deptos_afectados_ids': deptos_afectados_ids,
+        'cargos_catalogo': cargos_catalogo,
+        'cargos_afectados_sel': cargos_afectados_sel,
         'nombre_val': (
             (form.data.get('nombre') if form and form.is_bound else None)
             or (documento.nombre if documento else '')
@@ -217,6 +299,25 @@ def _contexto_base_dpr(request, *, modo, datos_dpr, documento=None, form=None,
         'departamentos_catalogo': deptos_cat,
         'empresas_catalogo': empresas_cat,
     }
+
+
+def _normalizar_cargos_post(datos_guardar, request):
+    """Sincroniza ``cargos_afectados`` desde el POST del formulario DPR."""
+    if request.POST.get('afecta_todos') in ('on', 'true', '1', True):
+        datos_guardar['cargos_afectados'] = []
+        return
+    fuente = list(datos_guardar.get('cargos_afectados') or [])
+    if not fuente:
+        fuente = list(request.POST.getlist('cargos_afectados'))
+    vistos = set()
+    cargos = []
+    for raw_c in fuente:
+        limpio = str(raw_c or '').strip()[:200]
+        clave = limpio.casefold()
+        if limpio and clave not in vistos:
+            vistos.add(clave)
+            cargos.append(limpio)
+    datos_guardar['cargos_afectados'] = cargos
 
 
 def _sincronizar_deptos_afectados_doc(doc, request):
@@ -249,30 +350,33 @@ def _procesar_referencias_y_docs_creacion(doc, request, perfil, limpiar_si_vacio
         if str(x).isdigit()
     ]
     if ids_rel:
-        accesibles = list(
-            Documento.objects
-            .filter(id__in=ids_rel, estado__in=('borrador', 'activo'))
-            .filter(
+        qs_acc = Documento.objects.filter(
+            id__in=ids_rel, estado__in=('borrador', 'activo'),
+        ).exclude(pk=doc.pk)
+        if not getattr(perfil, 'es_administrador', False):
+            qs_acc = qs_acc.filter(
                 Q(clasificacion='publico')
                 | Q(departamento_id=getattr(perfil, 'departamento_id', None))
             )
-            .exclude(pk=doc.pk)
-        )
+        accesibles = list(qs_acc)
         permitidos = filtrar_relaciones_bloqueadas(doc, accesibles)
         doc.documentos_relacionados.set(permitidos)
     elif limpiar_si_vacio:
         doc.documentos_relacionados.clear()
 
-    _procesar_referencias(doc, request, perfil)
+    _procesar_referencias(
+        doc, request, perfil, sincronizar_pendientes=limpiar_si_vacio,
+    )
 
 
 def _ajustar_qs_relacionados(form, perfil):
     if 'documentos_relacionados' in form.fields:
-        form.fields['documentos_relacionados'].queryset = (
-            Documento.objects
-            .filter(estado__in=('borrador', 'activo'))
-            .filter(Q(clasificacion='publico') | Q(departamento_id=perfil.departamento_id))
-        )
+        qs_rel = Documento.objects.filter(estado__in=('borrador', 'activo'))
+        if not getattr(perfil, 'es_administrador', False):
+            qs_rel = qs_rel.filter(
+                Q(clasificacion='publico') | Q(departamento_id=perfil.departamento_id)
+            )
+        form.fields['documentos_relacionados'].queryset = qs_rel
 
 
 def dpr_crear(request):
@@ -316,7 +420,9 @@ def dpr_crear(request):
             plantillas_queryset=plantillas_disponibles,
         )
         _ajustar_qs_relacionados(form, perfil)
-        raw_dpr, err_json = _parsear_raw_dpr(request, default_si_vacio=(accion == 'borrador'))
+        raw_dpr, err_json = _parsear_raw_dpr(
+            request, default_si_vacio=(accion == 'borrador'),
+        )
         if err_json:
             messages.error(request, err_json)
 
@@ -355,6 +461,7 @@ def dpr_crear(request):
                 messages.error(request, f'El código {codigo} ya existe. Usa otro número de secuencia.')
             else:
                 datos_guardar = {k: v for k, v in datos_limpios.items() if k != '_desde_post'}
+                _normalizar_cargos_post(datos_guardar, request)
                 with transaction.atomic():
                     doc = form.save(commit=False)
                     doc.tipo = tipo_obj
@@ -453,7 +560,11 @@ def dpr_crear(request):
         empresa_sel=emp_preview,
         formato_dinamico=formato_dinamico,
         respuestas_formato=respuestas_formato,
-        selector_relacionados=_selector_relacionados(),
+        selector_relacionados=(
+            _selector_relacionados_desde_post(request)
+            if request.method == 'POST'
+            else _selector_relacionados()
+        ),
     )
     return render(request, 'documentos/dpr_formulario.html', ctx)
 
@@ -463,6 +574,8 @@ def dpr_editar_borrador(request, documento):
     from .views import _autollenar_envio, _selector_relacionados
 
     perfil = request.user.perfil
+    depto_doc = documento.departamento or perfil.departamento
+    depto_doc_id = getattr(depto_doc, 'id', None)
     sol_cambio = SolicitudCambio.objects.filter(
         documento=documento, operacion='creacion',
     ).order_by('-id').first()
@@ -481,11 +594,15 @@ def dpr_editar_borrador(request, documento):
         form = DocumentoForm(
             request.POST, request.FILES,
             instance=documento,
-            departamento_id=perfil.departamento.id,
+            departamento_id=depto_doc_id,
             tipo_documento=TIPO_DPR,
         )
         _ajustar_qs_relacionados(form, perfil)
-        raw_dpr, err_json = _parsear_raw_dpr(request, default_si_vacio=(accion == 'borrador'))
+        raw_dpr, err_json = _parsear_raw_dpr(
+            request,
+            default_si_vacio=(accion == 'borrador'),
+            fallback_datos=documento.datos_dpr,
+        )
         if err_json:
             messages.error(request, err_json)
 
@@ -511,6 +628,7 @@ def dpr_editar_borrador(request, documento):
 
         if form.is_valid() and not err_json and not errores_dpr and not errores_formato:
             datos_guardar = {k: v for k, v in datos_limpios.items() if k != '_desde_post'}
+            _normalizar_cargos_post(datos_guardar, request)
             with transaction.atomic():
                 doc = form.save(commit=False)
                 doc.datos_dpr = datos_guardar
@@ -540,7 +658,7 @@ def dpr_editar_borrador(request, documento):
                             operacion='creacion',
                             documento=doc,
                             solicitante=request.user,
-                            departamento=perfil.departamento,
+                            departamento=depto_doc,
                             respuestas=respuestas_post or {},
                             estado='borrador',
                         )
@@ -553,7 +671,7 @@ def dpr_editar_borrador(request, documento):
                     crear_cadena_aprobacion_documento(
                         documento=doc,
                         usuario=request.user,
-                        departamento=perfil.departamento,
+                        departamento=depto_doc,
                         accion='creacion',
                     )
                     doc.estado = 'en_revision'
@@ -567,7 +685,7 @@ def dpr_editar_borrador(request, documento):
     else:
         form = DocumentoForm(
             instance=documento,
-            departamento_id=perfil.departamento.id,
+            departamento_id=depto_doc_id,
             tipo_documento=TIPO_DPR,
         )
 
@@ -581,7 +699,11 @@ def dpr_editar_borrador(request, documento):
         empresa_sel=documento.empresa or 'PTCA',
         formato_dinamico=formato_dinamico,
         respuestas_formato=respuestas_formato,
-        selector_relacionados=_selector_relacionados(documento),
+        selector_relacionados=(
+            _selector_relacionados_desde_post(request, documento)
+            if request.method == 'POST'
+            else _selector_relacionados(documento)
+        ),
     )
     return render(request, 'documentos/dpr_formulario.html', ctx)
 
@@ -613,9 +735,49 @@ def dpr_modificar(request, documento_id):
         activo=True, aplica_modificacion=True,
     ).order_by('codigo').first()
 
-    datos_dpr = documento.datos_dpr or esquema_dpr_inicial()
+    datos_dpr = copy.deepcopy(documento.datos_dpr) if documento.datos_dpr else esquema_dpr_inicial()
     respuestas_formato = {}
     justificacion = ''
+    form = None
+    selector_override = None
+
+    planilla_uuid = (request.GET.get('planilla') or '').strip()
+    if request.method == 'GET' and planilla_uuid:
+        planilla_borr = PlanillaCambios.objects.select_related('solicitud_cambio').filter(
+            uuid=planilla_uuid,
+            documento=documento,
+            estado='borrador',
+        ).first()
+        perfil_usr = getattr(request.user, 'perfil', None)
+        if planilla_borr and (
+            planilla_borr.responsable_id == request.user.id
+            or getattr(perfil_usr, 'es_administrador', False)
+            or _es_jefe_usuario(request.user)
+        ):
+            if planilla_borr.datos_dpr_propuestos:
+                datos_dpr = copy.deepcopy(planilla_borr.datos_dpr_propuestos)
+            justificacion = planilla_borr.justificacion or ''
+            if planilla_borr.solicitud_cambio_id and planilla_borr.solicitud_cambio.respuestas:
+                respuestas_formato = copy.deepcopy(planilla_borr.solicitud_cambio.respuestas)
+            selector_override = _selector_relacionados(documento)
+            docs_asoc_p = list(
+                Documento.objects.filter(
+                    id__in=DocumentoAsociadoPlanilla.objects.filter(
+                        planilla=planilla_borr,
+                    ).values_list('documento_id', flat=True)
+                )
+            )
+            if docs_asoc_p or planilla_borr.referencias_pendientes:
+                items_init = [
+                    {
+                        'id': d.id, 'uuid': str(d.uuid), 'codigo': d.codigo,
+                        'nombre': d.nombre, 'estado': d.estado, 'tipo': d.tipo_id,
+                    }
+                    for d in docs_asoc_p
+                ]
+                for ref_cod in (planilla_borr.referencias_pendientes or []):
+                    items_init.append({'codigo': ref_cod, 'pendiente': True})
+                selector_override['initial_items'] = items_init
 
     if request.method == 'POST':
         accion = request.POST.get('accion', 'enviar')
@@ -652,6 +814,7 @@ def dpr_modificar(request, documento_id):
 
         if not err_json and not errores_dpr and not errores_formato:
             datos_guardar = {k: v for k, v in datos_limpios.items() if k != '_desde_post'}
+            _normalizar_cargos_post(datos_guardar, request)
             version_destino = calcular_proxima_version(documento)
 
             # Documentos asociados + pendientes seleccionados desde el formulario
@@ -675,7 +838,7 @@ def dpr_modificar(request, documento_id):
                 refs_pend = []
 
             info_doc_override = [f'{d.codigo} {d.nombre}'.strip() for d in docs_asoc]
-            info_doc_override.extend([f'{c} (pendiente)' for c in refs_pend])
+            info_doc_override.extend(refs_pend)
             info_doc_override.extend(datos_guardar.get('informacion_documentada_extra') or [])
 
             pdf_bytes = generar_archivo_pdf_dpr_bytes(
@@ -769,11 +932,19 @@ def dpr_modificar(request, documento_id):
             )
             return redirect('documentos:detalle_planilla', planilla_uuid=planilla.uuid)
 
-    form = DocumentoForm(
-        instance=documento,
-        departamento_id=getattr(documento.departamento, 'id', request.user.perfil.departamento_id),
-        tipo_documento=TIPO_DPR,
-    )
+    if request.method == 'POST':
+        form = DocumentoForm(
+            request.POST,
+            instance=documento,
+            departamento_id=getattr(documento.departamento, 'id', request.user.perfil.departamento_id),
+            tipo_documento=TIPO_DPR,
+        )
+    else:
+        form = DocumentoForm(
+            instance=documento,
+            departamento_id=getattr(documento.departamento, 'id', request.user.perfil.departamento_id),
+            tipo_documento=TIPO_DPR,
+        )
     ctx = _contexto_base_dpr(
         request,
         modo='modificar',
@@ -784,7 +955,136 @@ def dpr_modificar(request, documento_id):
         empresa_sel=documento.empresa or 'PTCA',
         formato_dinamico=formato_dinamico,
         respuestas_formato=respuestas_formato,
-        selector_relacionados=_selector_relacionados(documento),
+        selector_relacionados=(
+            _selector_relacionados_desde_post(request, documento)
+            if request.method == 'POST'
+            else (selector_override or _selector_relacionados(documento))
+        ),
         justificacion=justificacion,
     )
     return render(request, 'documentos/dpr_formulario.html', ctx)
+
+
+@login_required(login_url='/login/')
+def dpr_adecuar_riesgos_oportunidades(request, documento_id):
+    """Adecuación de Sección 3 (Riesgos D/A y Oportunidades O) en DPR existentes.
+
+    Permite completar o actualizar Riesgos y Oportunidades sobre DPR activos o en
+    borrador preservando íntegramente el resto de su estructura SGC-FOR-017,
+    regenera el PDF oficial y sincroniza automáticamente con la Matriz FODA del
+    Contexto Anual departamental.
+    """
+    from .views import puede_editar_documento
+
+    documento = get_object_or_404(
+        Documento.objects.select_related('departamento', 'propietario', 'tipo'),
+        uuid=documento_id,
+        tipo_id=TIPO_DPR,
+    )
+    perfil = getattr(request.user, 'perfil', None)
+    es_admin = bool(getattr(perfil, 'es_administrador', False))
+    deptos_jef = departamentos_jefados(request.user)
+    puede_adecuar = (
+        es_admin
+        or puede_editar_documento(request.user, documento)
+        or (documento.departamento_id and documento.departamento_id in deptos_jef)
+    )
+    if not puede_adecuar:
+        messages.error(request, 'No tienes permisos para actualizar Riesgos y Oportunidades de este DPR.')
+        return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)
+
+    if documento.estado not in ('activo', 'borrador') or not isinstance(documento.datos_dpr, dict) or not documento.datos_dpr:
+        messages.error(
+            request,
+            'Esta adecuación aplica a DPR digitales activos o en borrador con estructura SGC-FOR-017.',
+        )
+        return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)
+
+    datos_base = copy.deepcopy(documento.datos_dpr)
+    riesgos_actuales = list(datos_base.get('riesgos') or [])
+    oportunidades_actuales = list(datos_base.get('oportunidades') or [])
+
+    if request.method == 'POST':
+        raw_str = (request.POST.get('riesgos_oportunidades_json') or '').strip()
+        try:
+            payload = json.loads(raw_str) if raw_str else {}
+        except (json.JSONDecodeError, TypeError, ValueError):
+            payload = None
+
+        if not isinstance(payload, dict):
+            messages.error(request, 'El formato de Riesgos y Oportunidades es inválido.')
+        else:
+            riesgos = _normalizar_items_foda_dpr(
+                payload.get('riesgos'), CLASIFICACIONES_RIESGO_DPR, 'D', con_nivel=True,
+            )
+            oportunidades = _normalizar_items_foda_dpr(
+                payload.get('oportunidades'), CLASIFICACIONES_OPORTUNIDAD_DPR, 'O',
+            )
+            riesgos_actuales = riesgos
+            oportunidades_actuales = oportunidades
+
+            errores = []
+            if not riesgos:
+                errores.append('Debe registrar al menos un Riesgo del proceso (Debilidad o Amenaza).')
+            if not oportunidades:
+                errores.append('Debe registrar al menos una Oportunidad del proceso (O).')
+
+            for err in errores:
+                messages.error(request, err)
+
+            if not errores:
+                datos_base['riesgos'] = riesgos
+                datos_base['oportunidades'] = oportunidades
+                with transaction.atomic():
+                    version_vigente = VersionDocumento.objects.filter(
+                        documento=documento,
+                        numero_version=documento.version_actual,
+                        activa=True,
+                    ).first()
+                    guardar_pdf_dpr(documento, datos_base, version_obj=version_vigente)
+                    analisis = None
+                    if documento.estado == 'activo':
+                        analisis = sincronizar_riesgos_oportunidades_dpr(
+                            documento, datos_base, usuario=request.user,
+                        )
+                try:
+                    ip = get_client_ip() or resolver_ip_cliente(request)
+                    registrar_log_iso(
+                        usuario=request.user,
+                        accion_tipo='adecuacion_riesgos_oportunidades_dpr',
+                        accion_categoria='documento',
+                        recurso_tipo='documento',
+                        recurso_id=str(documento.uuid),
+                        recurso_codigo=documento.codigo,
+                        recurso_nombre=documento.nombre,
+                        detalles={
+                            'riesgos_count': len(riesgos),
+                            'oportunidades_count': len(oportunidades),
+                            'sincronizado_foda': bool(analisis),
+                            'analisis_uuid': str(analisis.uuid) if analisis else '',
+                        },
+                        resultado_exitoso=True,
+                        resultado_mensaje='Adecuación Sección 3 (Riesgos y Oportunidades)',
+                        ip_address=ip,
+                        user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    )
+                except Exception:
+                    pass
+
+                messages.success(
+                    request,
+                    (
+                        f'Riesgos y Oportunidades de {documento.codigo} actualizados. '
+                        'Se regeneró el PDF SGC-FOR-017 y se sincronizó con la Matriz FODA del Contexto Anual.'
+                        if documento.estado == 'activo'
+                        else f'Riesgos y Oportunidades guardados en el borrador {documento.codigo}.'
+                    ),
+                )
+                return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)
+
+    return render(request, 'documentos/dpr_riesgos_oportunidades.html', {
+        'documento': documento,
+        'riesgos_iniciales': riesgos_actuales,
+        'oportunidades_iniciales': oportunidades_actuales,
+        'pendiente': dpr_pendiente_riesgos_oportunidades(documento),
+    })

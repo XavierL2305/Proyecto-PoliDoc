@@ -199,10 +199,26 @@ class PreferenciasSidebarForm(forms.ModelForm):
         required=False,
         widget=forms.RadioSelect(),
     )
+    contexto_estilo = forms.ChoiceField(
+        choices=PerfilUsuario.CONTEXTO_ESTILO_CHOICES,
+        required=False,
+        widget=forms.RadioSelect(),
+    )
+    dashboard_estilo = forms.ChoiceField(
+        choices=PerfilUsuario.DASHBOARD_ESTILO_CHOICES,
+        required=False,
+        widget=forms.RadioSelect(),
+    )
 
     class Meta:
         model = PerfilUsuario
-        fields = ['sidebar_estilo', 'sidebar_acordeon', 'perfil_estilo']
+        fields = [
+            'sidebar_estilo',
+            'sidebar_acordeon',
+            'perfil_estilo',
+            'contexto_estilo',
+            'dashboard_estilo',
+        ]
         widgets = {
             'sidebar_estilo': forms.RadioSelect(),
             'sidebar_acordeon': forms.RadioSelect(),
@@ -215,3 +231,19 @@ class PreferenciasSidebarForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             return self.instance.perfil_estilo
         return 'hero_tabs'
+
+    def clean_contexto_estilo(self):
+        valor = self.cleaned_data.get('contexto_estilo')
+        if valor:
+            return valor
+        if self.instance and self.instance.pk:
+            return self.instance.contexto_estilo
+        return 'interactivo'
+
+    def clean_dashboard_estilo(self):
+        valor = self.cleaned_data.get('dashboard_estilo')
+        if valor:
+            return valor
+        if self.instance and self.instance.pk:
+            return self.instance.dashboard_estilo
+        return 'operaciones'

@@ -263,6 +263,10 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
 
     if nombre:
         qs_dup = Indicador.objects.filter(nombre__iexact=nombre)
+        if departamento is not None:
+            qs_dup = qs_dup.filter(departamento=departamento)
+        else:
+            qs_dup = qs_dup.filter(departamento__isnull=True)
         if instancia is not None:
             qs_dup = qs_dup.exclude(pk=instancia.pk)
         if qs_dup.exists():

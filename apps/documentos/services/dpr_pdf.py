@@ -13,8 +13,11 @@ Construye un PDF multipágina Carta vertical con:
 """
 import io
 import logging
+import math
 import os
 from xml.sax.saxutils import escape
+
+from ..models import normalizar_texto_unicode_sgc
 
 from django.conf import settings
 from reportlab.graphics import renderPDF
@@ -148,7 +151,7 @@ class _NumberedCanvas(canvas.Canvas):
             ('Nº DE IDENTIFICACIÓN:', meta.get('codigo_formato', 'SGC-FOR-017')),
             ('VERSIÓN:', meta.get('version', '1')),
             ('EDICIÓN:', meta.get('edicion', '1')),
-            ('FECHA DE VIGENCIA:', meta.get('fecha_vigencia', 'Pendiente')),
+            ('FECHA DE VIGENCIA:', meta.get('fecha_vigencia', '—')),
             ('PÁGINA:', f'{self._pageNumber} de {total_pages}'),
         ]
         cur_x = right_x
@@ -185,6 +188,121 @@ class _NumberedCanvas(canvas.Canvas):
         self.restoreState()
 
 
+def _compactar_flujograma_para_pdf(flujograma, font_map=None):
+    """Ajusta cajas sobredimensionadas alrededor de su texto (~1 rem de margen) para el PDF."""
+    import copy
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    raw = flujograma or {'sections': [], 'nodes': [], 'edges': []}
+    nodes = raw.get('nodes') or []
+    if not nodes:
+        return raw
+
+    cloned = copy.deepcopy(raw)
+    nodes_c = cloned['nodes']
+    edges_c = cloned.get('edges') or []
+    sections_c = cloned.get('sections') or []
+    fmap = font_map or {}
+    font_reg = fmap.get((False, False), 'Helvetica')
+    font_bold = fmap.get((True, False), 'Helvetica-Bold')
+
+    ref_fs = 10.0
+    ref_line_h = ref_fs * 1.18
+
+    orig_bounds = {}
+    for node in nodes_c:
+        orig_x = float(node.get('x', 0.0))
+        orig_y = float(node.get('y', 0.0))
+        orig_w = float(node.get('w', 120.0))
+        orig_h = float(node.get('h', 48.0))
+        orig_bounds[node['id']] = (orig_y, orig_y + orig_h)
+
+        text = normalizar_texto_unicode_sgc(node.get('text') or '').strip()
+        shape = node.get('shape', 'rounded')
+        if not text or shape == 'text':
+            continue
+
+        st = node.get('style') or {}
+        bold = st.get('fontWeight') == 'bold'
+        italic = st.get('fontStyle') == 'italic'
+        f_name = fmap.get((bold, italic), font_bold if bold else font_reg)
+        width_fn = lambda t, _f=f_name, _fs=ref_fs: stringWidth(t, _f, _fs)
+
+        if shape == 'pill':
+            pad_x, pad_y = 16.0, 9.0
+            max_tw = max(36.0, min(orig_w - 2.0 * pad_x, 165.0))
+            lines, _ = _wrap_sin_cortar_palabras(text, max_tw, width_fn)
+            text_w = max((width_fn(ln) for ln in lines), default=24.0)
+            text_h = len(lines) * ref_line_h
+            new_w = max(62.0, min(orig_w, text_w + 2.0 * pad_x))
+            new_h = max(26.0, min(orig_h, text_h + 2.0 * pad_y))
+        elif shape == 'diamond':
+            pad_x, pad_y = 14.0, 11.0
+            max_tw = max(40.0, min(orig_w * 0.64, 150.0))
+            lines, _ = _wrap_sin_cortar_palabras(text, max_tw, width_fn)
+            text_w = max((width_fn(ln) for ln in lines), default=32.0)
+            text_h = len(lines) * ref_line_h
+            new_w = max(92.0, min(orig_w, text_w * 1.65 + 2.0 * pad_x))
+            new_h = max(48.0, min(orig_h, text_h * 1.75 + 2.0 * pad_y))
+        else:
+            pad_x, pad_y = 14.0, 11.0
+            max_tw = max(44.0, min(orig_w - 2.0 * pad_x, 165.0))
+            lines, _ = _wrap_sin_cortar_palabras(text, max_tw, width_fn)
+            text_w = max((width_fn(ln) for ln in lines), default=32.0)
+            text_h = len(lines) * ref_line_h
+            new_w = max(72.0, min(orig_w, text_w + 2.0 * pad_x))
+            new_h = max(28.0, min(orig_h, text_h + 2.0 * pad_y))
+
+        cx = orig_x + orig_w / 2.0
+        cy = orig_y + orig_h / 2.0
+        node['x'] = round(cx - new_w / 2.0, 2)
+        node['y'] = round(cy - new_h / 2.0, 2)
+        node['w'] = round(new_w, 2)
+        node['h'] = round(new_h, 2)
+
+    # Compactar espacios verticales excesivos entre bandas horizontales (cuando no hay secciones)
+    if not sections_c and len(nodes_c) > 1:
+        ordered = sorted(nodes_c, key=lambda n: (orig_bounds[n['id']][0], float(n['x'])))
+        bands = []
+        for n in ordered:
+            oy0, oy1 = orig_bounds[n['id']]
+            if not bands or oy0 >= bands[-1]['orig_max_y'] - 2.0:
+                bands.append({'orig_max_y': oy1, 'nodes': [n]})
+            else:
+                bands[-1]['orig_max_y'] = max(bands[-1]['orig_max_y'], oy1)
+                bands[-1]['nodes'].append(n)
+
+        if len(bands) > 1:
+            node_band_idx = {}
+            for b_idx, band in enumerate(bands):
+                for n in band['nodes']:
+                    node_band_idx[n['id']] = b_idx
+
+            labeled_pairs = set()
+            for edge in edges_c:
+                if (edge.get('label') or '').strip():
+                    b_from = node_band_idx.get(edge.get('from'))
+                    b_to = node_band_idx.get(edge.get('to'))
+                    if b_from is not None and b_to is not None and b_from != b_to:
+                        labeled_pairs.add((min(b_from, b_to), max(b_from, b_to)))
+
+            cumulative_shift = 0.0
+            for b_idx in range(1, len(bands)):
+                prev_band = bands[b_idx - 1]
+                cur_band = bands[b_idx]
+                prev_bottom = max(float(n['y']) + float(n['h']) for n in prev_band['nodes'])
+                cur_top = min(float(n['y']) for n in cur_band['nodes']) - cumulative_shift
+                target_gap = 26.0 if (b_idx - 1, b_idx) in labeled_pairs else 20.0
+                actual_gap = cur_top - prev_bottom
+                if actual_gap > target_gap:
+                    cumulative_shift += actual_gap - target_gap
+                if cumulative_shift > 0.0:
+                    for n in cur_band['nodes']:
+                        n['y'] = round(float(n['y']) - cumulative_shift, 2)
+
+    return cloned
+
+
 class FlujogramaFlowable(Flowable):
     """Dibuja vectorialmente el flujograma dentro de la columna SECUENCIA DEL PROCESO."""
 
@@ -198,12 +316,13 @@ class FlujogramaFlowable(Flowable):
         self.height = self._prep['draw_height']
 
     def _prepare_geometry(self):
-        nodes = self.flujograma.get('nodes') or []
-        edges = self.flujograma.get('edges') or []
+        compact = _compactar_flujograma_para_pdf(self.flujograma, self.font_map)
+        nodes = compact.get('nodes') or []
+        edges = compact.get('edges') or []
         if not nodes:
             return {'empty': True, 'draw_height': 48.0}
 
-        routes = enrutar_todas_aristas(self.flujograma, mostrar_marcos=False)
+        routes = enrutar_todas_aristas(compact, mostrar_marcos=False)
         min_x = min(float(n['x']) for n in nodes)
         min_y = min(float(n['y']) for n in nodes)
         max_x = max(float(n['x']) + float(n['w']) for n in nodes)
@@ -218,10 +337,10 @@ class FlujogramaFlowable(Flowable):
 
         content_w = max(40.0, max_x - min_x)
         content_h = max(40.0, max_y - min_y)
-        pad = 6.0
+        pad = 4.0
         avail_w = max(40.0, self.width - 2 * pad)
         avail_h = max(40.0, self.max_height - 2 * pad)
-        scale = min(avail_w / content_w, avail_h / content_h, 0.85)
+        scale = min(avail_w / content_w, avail_h / content_h, 0.78)
         draw_h = max(56.0, content_h * scale + 2 * pad)
         offset_x = (self.width - content_w * scale) / 2.0
         offset_y = (draw_h - content_h * scale) / 2.0
@@ -262,7 +381,17 @@ class FlujogramaFlowable(Flowable):
             return
 
         s = g['scale']
-        # 1. Aristas ortogonales
+        node_boxes = []
+        for node in g['nodes']:
+            nx = float(node['x'])
+            ny = float(node['y'])
+            nw = float(node['w'])
+            nh = float(node['h'])
+            rx0, ry0 = self._pt(nx, ny + nh)
+            node_boxes.append((rx0, ry0, rx0 + nw * s, ry0 + nh * s))
+
+        # 1. Aristas ortogonales (líneas + flechas; etiquetas diferidas para evitar choques)
+        pending_labels = []
         for edge in g['edges']:
             r = g['routes'].get(edge['id'])
             pts_raw = (r or {}).get('points') or []
@@ -276,7 +405,7 @@ class FlujogramaFlowable(Flowable):
             color_hex = edge.get('color') or '#334155'
             if color_hex in ('auto', 'transparent'):
                 color_hex = '#334155'
-            lw = max(0.7, float(edge.get('width', 2)) * max(0.45, s))
+            lw = max(0.65, float(edge.get('width', 2)) * max(0.42, s))
             c.saveState()
             c.setStrokeColor(_hex_to_rl_color(color_hex))
             c.setLineWidth(lw)
@@ -293,27 +422,14 @@ class FlujogramaFlowable(Flowable):
             c.drawPath(path, stroke=1, fill=0)
             c.setDash()
             if edge.get('arrowEnd', True) and len(pts_rl) >= 2:
-                _draw_pdf_arrow(c, pts_rl[-2], pts_rl[-1], max(3.5, 5.5 * max(0.55, s)), color_hex)
-
-            label = (edge.get('label') or '').strip()
-            if label:
-                mid = pts_rl[len(pts_rl) // 2]
-                prev = pts_rl[max(0, len(pts_rl) // 2 - 1)]
-                lx = (prev[0] + mid[0]) / 2.0
-                ly = (prev[1] + mid[1]) / 2.0
-                lbl_fs = max(5.2, 6.5 * max(0.65, s))
-                tw = c.stringWidth(label[:20], font_bold, lbl_fs) + 5
-                lh = lbl_fs + 4
-                c.setFillColor(colors.white)
-                c.setStrokeColor(colors.HexColor('#CBD5E1'))
-                c.setLineWidth(0.4)
-                c.roundRect(lx - tw / 2.0, ly - lh / 2.0, tw, lh, 2, stroke=1, fill=1)
-                c.setFillColor(_TEXT_DARK)
-                c.setFont(font_bold, lbl_fs)
-                c.drawCentredString(lx, ly - lbl_fs * 0.35, label[:20])
+                _draw_pdf_arrow(c, pts_rl[-2], pts_rl[-1], max(3.2, 5.2 * max(0.50, s)), color_hex)
             c.restoreState()
 
-        # 2. Nodos vectoriales (pill / rounded / rect / diamond)
+            label = normalizar_texto_unicode_sgc(edge.get('label') or '').strip()
+            if label:
+                pending_labels.append((label[:20], pts_raw, (r or {}).get('label_pos')))
+
+        # 2. Nodos vectoriales (pill / rounded / rect / diamond) con autoajuste de texto
         for node in g['nodes']:
             nx = float(node['x'])
             ny = float(node['y'])
@@ -338,7 +454,7 @@ class FlujogramaFlowable(Flowable):
             if bg != 'transparent':
                 c.setFillColor(_hex_to_rl_color(bg))
             c.setStrokeColor(_hex_to_rl_color(bd))
-            c.setLineWidth(max(0.6, float(st.get('borderWidth', 2)) * max(0.45, s)))
+            c.setLineWidth(max(0.55, float(st.get('borderWidth', 2)) * max(0.42, s)))
 
             fill_flag = 0 if bg == 'transparent' else 1
             stroke_flag = 0 if shape == 'text' else 1
@@ -362,31 +478,199 @@ class FlujogramaFlowable(Flowable):
             elif shape != 'text':
                 c.rect(rx0, ry0, rw, rh, stroke=stroke_flag, fill=fill_flag)
 
-            text = (node.get('text') or '').strip()
+            text = normalizar_texto_unicode_sgc(node.get('text') or '').strip()
             if text:
                 bold = st.get('fontWeight') == 'bold'
                 italic = st.get('fontStyle') == 'italic'
                 f_name = self.font_map.get((bold, italic), font_bold if bold else font_reg)
-                fs = max(5.2, min(8.2, float(st.get('fontSize', 12)) * max(0.48, s)))
-                text_w = rw * (0.64 if shape == 'diamond' else 0.88)
-                lines = _wrap_text(
+                fs, lines = _ajustar_texto_nodo_pdf(
+                    c,
                     text,
-                    max(18.0, text_w),
-                    fs,
-                    width_fn=lambda t, _f=f_name, _fs=fs: c.stringWidth(t, _f, _fs),
+                    shape,
+                    rw,
+                    rh,
+                    f_name,
+                    float(st.get('fontSize', 12)),
+                    s,
                 )
-                line_h = fs * 1.18
-                max_lines = max(1, int((rh - 3.0) // line_h))
-                lines = lines[:max_lines]
+                line_h = fs * 1.15
                 total_th = len(lines) * line_h
-                y_top = ry0 + (rh + total_th) / 2.0 - fs * 0.85
+                y_top = ry0 + (rh + total_th) / 2.0 - fs * 0.82
                 c.setFillColor(_hex_to_rl_color(tc))
                 c.setFont(f_name, fs)
                 for idx_l, line in enumerate(lines):
                     c.drawCentredString(rx0 + rw / 2.0, y_top - idx_l * line_h, line)
             c.restoreState()
 
+        # 3. Etiquetas de aristas (Sí/No) ubicadas evitando colisión con nodos y otras etiquetas
+        if pending_labels:
+            lbl_fs = max(3.6, min(6.0, 11.0 * s))
+            placed_rects = []
+            for label_txt, pts_raw, route_lp in pending_labels:
+                tw = c.stringWidth(label_txt, font_bold, lbl_fs) + 3.6
+                lh = lbl_fs + 2.4
+                lx, ly = _elegir_pos_etiqueta_pdf(
+                    pts_raw, route_lp, tw, lh, node_boxes, placed_rects, self._pt,
+                )
+                placed_rects.append((lx - tw / 2.0, ly - lh / 2.0, lx + tw / 2.0, ly + lh / 2.0))
+                c.saveState()
+                c.setFillColor(colors.white)
+                c.setStrokeColor(colors.HexColor('#CBD5E1'))
+                c.setLineWidth(0.4)
+                c.roundRect(lx - tw / 2.0, ly - lh / 2.0, tw, lh, 1.8, stroke=1, fill=1)
+                c.setFillColor(_TEXT_DARK)
+                c.setFont(font_bold, lbl_fs)
+                c.drawCentredString(lx, ly - lbl_fs * 0.34, label_txt)
+                c.restoreState()
+
         c.restoreState()
+
+
+def _wrap_sin_cortar_palabras(text, max_w, width_fn):
+    """Envuelve ``text`` por saltos y espacios sin partir palabras; retorna ``(lines, cabe)``."""
+    raw_lines = str(text or '').split('\n')
+    out = []
+    cabe = True
+    usable = max(4.0, float(max_w))
+    for paragraph in raw_lines:
+        clean_p = ' '.join(paragraph.split())
+        if not clean_p:
+            if out:
+                out.append('')
+            continue
+        words = clean_p.split(' ')
+        cur = ''
+        for word in words:
+            if width_fn(word) > usable:
+                cabe = False
+            cand = f'{cur} {word}' if cur else word
+            if width_fn(cand) <= usable:
+                cur = cand
+            elif not cur:
+                cur = word
+            else:
+                out.append(cur)
+                cur = word
+        if cur:
+            out.append(cur)
+    return (out or ['']), cabe
+
+
+def _ajustar_texto_nodo_pdf(c, text, shape, rw, rh, f_name, base_font_size, scale):
+    """Calcula el mayor tamaño de fuente que ajusta todo el texto sin truncar ni partir palabras."""
+    fs_hi = min(8.0, max(3.6, float(base_font_size) * float(scale) * 1.25))
+    fs_min = 2.6
+
+    if shape == 'pill':
+        pad_x = max(2.5, min(7.0, rh * 0.30))
+        usable_w = max(8.0, rw - 2.0 * pad_x)
+        usable_h = max(6.0, rh - 2.4)
+    elif shape == 'diamond':
+        usable_w = max(8.0, rw * 0.64)
+        usable_h = max(6.0, rh * 0.72)
+    else:
+        pad_x = max(1.8, min(4.5, rw * 0.07))
+        pad_y = max(1.4, min(3.5, rh * 0.09))
+        usable_w = max(8.0, rw - 2.0 * pad_x)
+        usable_h = max(6.0, rh - 2.0 * pad_y)
+
+    steps = max(0, int(round((fs_hi - fs_min) / 0.2)))
+    for step in range(steps + 1):
+        fs = round(max(fs_min, fs_hi - step * 0.2), 2)
+        line_h = fs * 1.15
+        width_fn = lambda t, _f=f_name, _fs=fs: c.stringWidth(t, _f, _fs)
+
+        ratios = (0.70, 0.62, 0.54) if shape == 'diamond' else (1.0,)
+        for ratio in ratios:
+            target_w = usable_w if shape != 'diamond' else max(8.0, rw * ratio)
+            lines, cabe_words = _wrap_sin_cortar_palabras(text, target_w, width_fn)
+            if not cabe_words:
+                continue
+            total_h = len(lines) * line_h
+            if total_h > usable_h:
+                continue
+            if shape == 'diamond':
+                n_lines = len(lines)
+                diamond_ok = True
+                for idx_l, ln in enumerate(lines):
+                    dy = abs((idx_l + 0.5 - n_lines / 2.0) * line_h) + fs * 0.42
+                    avail_at_y = max(4.0, rw * max(0.0, 1.0 - 2.0 * dy / max(1.0, rh)) * 0.90 - 2.0)
+                    if width_fn(ln) > avail_at_y:
+                        diamond_ok = False
+                        break
+                if not diamond_ok:
+                    continue
+            return fs, lines
+
+    fs_fb = 2.4
+    fb_w = max(8.0, rw * 0.68) if shape == 'diamond' else usable_w
+    lines_fb = _wrap_text(
+        text,
+        fb_w,
+        fs_fb,
+        width_fn=lambda t, _f=f_name, _fs=fs_fb: c.stringWidth(t, _f, _fs),
+    )
+    return fs_fb, lines_fb
+
+
+def _rect_gap_clearance(rect, boxes):
+    """Retorna ``(hits, min_gap)`` entre ``rect`` y una lista de cajas ``(x0, y0, x1, y1)``."""
+    rx0, ry0, rx1, ry1 = rect
+    hits = 0
+    min_gap = 999.0
+    for bx0, by0, bx1, by1 in boxes:
+        dx = max(bx0 - rx1, rx0 - bx1, 0.0)
+        dy = max(by0 - ry1, ry0 - by1, 0.0)
+        if dx == 0.0 and dy == 0.0:
+            hits += 1
+            overlap_pen = -min(min(rx1, bx1) - max(rx0, bx0), min(ry1, by1) - max(ry0, by0))
+            min_gap = min(min_gap, overlap_pen)
+        else:
+            min_gap = min(min_gap, math.hypot(dx, dy))
+    return hits, min_gap
+
+
+def _elegir_pos_etiqueta_pdf(pts_raw, route_label_pos, tw, lh, node_boxes, placed_rects, pt_fn):
+    """Elige el centro ``(cx, cy)`` en pts PDF para una etiqueta evitando nodos y otras etiquetas."""
+    ref_pt = pt_fn(*route_label_pos) if route_label_pos else None
+    candidates = []
+    if ref_pt is not None:
+        candidates.append(ref_pt)
+
+    segments = []
+    for idx in range(len(pts_raw) - 1):
+        x0, y0 = float(pts_raw[idx][0]), float(pts_raw[idx][1])
+        x1, y1 = float(pts_raw[idx + 1][0]), float(pts_raw[idx + 1][1])
+        seg_len = math.hypot(x1 - x0, y1 - y0)
+        if seg_len >= 6.0:
+            segments.append((seg_len, x0, y0, x1, y1))
+    segments.sort(key=lambda it: it[0], reverse=True)
+
+    for _, x0, y0, x1, y1 in segments:
+        for t in (0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85):
+            candidates.append(pt_fn(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+
+    if not candidates:
+        candidates.append(pt_fn(float(pts_raw[0][0]), float(pts_raw[0][1])))
+
+    if ref_pt is None:
+        ref_pt = candidates[0]
+
+    best_score = None
+    best_pt = candidates[0]
+    hw = tw / 2.0 + 1.0
+    hh = lh / 2.0 + 1.0
+    for cx, cy in candidates:
+        rect = (cx - hw, cy - hh, cx + hw, cy + hh)
+        hits_n, gap_n = _rect_gap_clearance(rect, node_boxes)
+        hits_p, gap_p = _rect_gap_clearance(rect, placed_rects)
+        clearance = min(8.0, gap_n, gap_p)
+        dist_ref = math.hypot(cx - ref_pt[0], cy - ref_pt[1])
+        score = (hits_n, hits_p, -round(clearance, 2), round(dist_ref, 2))
+        if best_score is None or score < best_score:
+            best_score = score
+            best_pt = (cx, cy)
+    return best_pt
 
 
 class FormulaFlowable(Flowable):
@@ -398,9 +682,11 @@ class FormulaFlowable(Flowable):
         self.width = float(width)
         self.font_map = font_map or {}
         self.tipo = ind.get('tipo_calculo', 'porcentaje')
-        self.num = (ind.get('etiqueta_numerador') or '').strip()
-        self.den = (ind.get('etiqueta_denominador') or '').strip()
-        self.libre = (ind.get('formula_texto') or ind.get('formula_legible') or '').strip()
+        self.num = normalizar_texto_unicode_sgc(ind.get('etiqueta_numerador') or '').strip()
+        self.den = normalizar_texto_unicode_sgc(ind.get('etiqueta_denominador') or '').strip()
+        self.libre = normalizar_texto_unicode_sgc(
+            ind.get('formula_texto') or ind.get('formula_legible') or '',
+        ).strip()
         self.es_fraccion = self.tipo in ('porcentaje', 'ratio') and bool(self.num and self.den)
         self.font_reg = self.font_map.get((False, False), 'Helvetica')
         self.font_bold = self.font_map.get((True, False), 'Helvetica-Bold')
@@ -433,13 +719,17 @@ class FormulaFlowable(Flowable):
         frac_w = max(50.0, self.width - sufijo_w - 8.0)
         num_lines = self._wrap(self.num, frac_w, fs)
         den_lines = self._wrap(self.den, frac_w, fs)
-        h = max(28.0, (len(num_lines) + len(den_lines)) * 8.8 + 12.0)
+        num_h = len(num_lines) * 8.4 + 6.0
+        den_h = len(den_lines) * 8.4 + 6.0
+        h = max(28.0, num_h + den_h)
+        line_y = den_h + (h - num_h - den_h) / 2.0
         return {
             'fs': fs,
             'frac_w': frac_w,
             'sufijo_w': sufijo_w,
             'num_lines': num_lines,
             'den_lines': den_lines,
+            'line_y': line_y,
             'height': h,
         }
 
@@ -460,7 +750,7 @@ class FormulaFlowable(Flowable):
             return
 
         frac_cx = 4.0 + p['frac_w'] / 2.0
-        line_y = self.height * 0.48
+        line_y = p['line_y']
         c.setFont(self.font_reg, fs)
         num_lines = p['num_lines']
         den_lines = p['den_lines']
@@ -480,14 +770,87 @@ class FormulaFlowable(Flowable):
 
 
 def _p(text, style):
-    safe = escape(str(text or '')).replace('\n', '<br/>')
+    safe = escape(normalizar_texto_unicode_sgc(str(text or ''))).replace('\n', '<br/>')
     return Paragraph(safe or '&nbsp;', style)
 
 
 def _pl(text, style):
     """Construye un Paragraph con markup ReportLab (valores ya escapados)."""
-    markup = str(text or '').replace('\n', '<br/>')
+    markup = normalizar_texto_unicode_sgc(str(text or '')).replace('\n', '<br/>')
     return Paragraph(markup or '&nbsp;', style)
+
+
+def _calcular_anchos_dueno_participa_cliente(
+    dueno_txt: str,
+    participa_list: list[str] | tuple[str, ...],
+    cliente_txt: str,
+    content_w: float = 560.0,
+) -> list[float]:
+    """Calcula anchos `[w_dueno, w_participa, w_cliente]` aprovechando el texto real.
+
+    Cuando hay 6 o más participantes compacta Dueño y Cliente al mínimo legible
+    para ceder espacio horizontal a `PARTICIPA`. Con menos de 6 conserva la
+    alineación original `[135.0, 215.0, 210.0]` con la cabecera superior.
+    """
+    if len(participa_list) < 6:
+        return [135.0, 215.0, content_w - 350.0]
+
+    len_d = len(' '.join(str(dueno_txt or '').split()))
+    if len_d <= 28:
+        w_dueno = 96.0
+    elif len_d <= 55:
+        w_dueno = 112.0
+    else:
+        w_dueno = 132.0
+
+    len_c = len(' '.join(str(cliente_txt or '').split()))
+    if len_c <= 15:
+        w_cliente = 72.0
+    elif len_c <= 35:
+        w_cliente = 95.0
+    elif len_c <= 70:
+        w_cliente = 112.0
+    else:
+        w_cliente = 135.0
+
+    w_participa = round(content_w - w_dueno - w_cliente, 2)
+    return [w_dueno, w_participa, w_cliente]
+
+
+def _construir_celda_participa(
+    participa_list: list[str] | tuple[str, ...],
+    ancho_col: float,
+    st_val: ParagraphStyle,
+    st_compact: ParagraphStyle,
+):
+    """Construye el contenido de `PARTICIPA`: lista simple si <6, o 2–3 subcolumnas con viñetas."""
+    items = [str(x).strip() for x in (participa_list or ()) if str(x).strip()]
+    if not items:
+        return _p('—', st_val)
+    if len(items) < 6:
+        return _p('\n'.join(items), st_val)
+
+    n_cols = 3 if (len(items) >= 20 and ancho_col >= 330.0) else 2
+    sub_w = (ancho_col - 10.0) / n_cols
+    rows = []
+    for idx in range(0, len(items), n_cols):
+        fila = []
+        for offset in range(n_cols):
+            if idx + offset < len(items):
+                fila.append(_p(f'• {items[idx + offset]}', st_compact))
+            else:
+                fila.append(_p('', st_compact))
+        rows.append(fila)
+
+    sub_tbl = Table(rows, colWidths=[sub_w] * n_cols)
+    sub_tbl.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 0.8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0.8),
+    ]))
+    return sub_tbl
 
 
 def generar_pdf_dpr(ctx):
@@ -500,7 +863,10 @@ def generar_pdf_dpr(ctx):
     st_lbl_left = ParagraphStyle('dpr_lbl_l', fontName=f_bold, fontSize=7.2, leading=9.2, textColor=_TEXT_DARK, alignment=TA_LEFT)
     st_val = ParagraphStyle('dpr_val', fontName=f_reg, fontSize=7.4, leading=9.6, textColor=_TEXT_DARK, alignment=TA_LEFT)
     st_val_c = ParagraphStyle('dpr_val_c', fontName=f_reg, fontSize=7.4, leading=9.6, textColor=_TEXT_DARK, alignment=TA_CENTER)
+    st_part_compact = ParagraphStyle('dpr_part_c', fontName=f_reg, fontSize=6.6, leading=8.2, textColor=_TEXT_DARK, alignment=TA_LEFT)
     st_small = ParagraphStyle('dpr_small', fontName=f_reg, fontSize=6.8, leading=8.8, textColor=_TEXT_DARK, alignment=TA_LEFT)
+    st_sipoc = ParagraphStyle('dpr_sipoc', fontName=f_reg, fontSize=6.2, leading=7.8, textColor=_TEXT_DARK, alignment=TA_LEFT)
+    st_sipoc_lbl = ParagraphStyle('dpr_sipoc_lbl', fontName=f_bold, fontSize=6.6, leading=8.4, textColor=_TEXT_DARK, alignment=TA_CENTER)
 
     buf = io.BytesIO()
     margin = 26.0
@@ -533,8 +899,19 @@ def generar_pdf_dpr(ctx):
     x_nc = 'X' if tipo_p == 'no_contratado' else ''
     x_m = 'X' if tipo_p == 'mixto' else ''
 
-    participa_txt = '\n'.join(ctx.get('participa') or []) or '—'
-    ident_rows = [
+    seam_box = [
+        ('INNERGRID', (0, 0), (-1, -1), 0.75, _BORDER_COLOR),
+        ('LINEABOVE', (0, 0), (-1, 0), 0.75, _BORDER_COLOR),
+        ('LINEBEFORE', (0, 0), (0, -1), 0.75, _BORDER_COLOR),
+        ('LINEAFTER', (-1, 0), (-1, -1), 0.75, _BORDER_COLOR),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+    ]
+
+    ident_top_rows = [
         [_p('CÓDIGO DEL PROCESO', st_lbl), _p('NOMBRE DEL PROCESO:', st_lbl), _p('TIPO DE PROCESO', st_lbl), '', ''],
         ['', '', _p('CONTRATADO', st_lbl), _p('NO CONTRATADO', st_lbl), _p('MIXTO', st_lbl)],
         [
@@ -544,43 +921,56 @@ def generar_pdf_dpr(ctx):
             _p(x_nc, st_lbl),
             _p(x_m, st_lbl),
         ],
-        [_p('DUEÑO (LÍDER) DEL PROCESO', st_lbl), _p('PARTICIPA', st_lbl), _p('CLIENTE', st_lbl), '', ''],
-        [
-            _p(ctx.get('dueno_proceso') or '—', st_val),
-            _p(participa_txt, st_val),
-            _p(ctx.get('cliente') or '—', st_val), '', '',
-        ],
-        [
-            _pl(f"<b>OBJETIVO GENERAL</b><br/>{escape(ctx.get('objetivo_general') or '—').replace(chr(10), '<br/>')}", st_val),
-            '', '', '', '',
-        ],
-        [
-            _pl(f"<b>ALCANCE</b><br/>{escape(ctx.get('alcance') or '—').replace(chr(10), '<br/>')}", st_val),
-            '', '', '', '',
-        ],
     ]
-    t_ident = Table(ident_rows, colWidths=[135, 215, 70, 80, 60])
-    t_ident.setStyle(TableStyle(grid_style + [
+    t_ident_top = Table(ident_top_rows, colWidths=[135, 215, 70, 80, 60])
+    t_ident_top.setStyle(TableStyle(seam_box + [
         ('SPAN', (2, 0), (4, 0)),
         ('SPAN', (0, 0), (0, 1)),
         ('SPAN', (1, 0), (1, 1)),
-        ('SPAN', (2, 3), (4, 3)),
-        ('SPAN', (2, 4), (4, 4)),
-        ('SPAN', (0, 5), (4, 5)),
-        ('SPAN', (0, 6), (4, 6)),
         ('BACKGROUND', (0, 0), (-1, 1), _HEADER_FILL),
-        ('BACKGROUND', (0, 3), (-1, 3), _HEADER_FILL),
-        ('VALIGN', (0, 4), (-1, 4), 'TOP'),
     ]))
-    story.append(t_ident)
+
+    dueno_txt = ctx.get('dueno_proceso') or '—'
+    participa_items = [str(x).strip() for x in (ctx.get('participa') or []) if str(x).strip()]
+    cliente_txt = ctx.get('cliente') or '—'
+    w_dpc = _calcular_anchos_dueno_participa_cliente(
+        dueno_txt, participa_items, cliente_txt, content_w=content_w,
+    )
+    participa_cell = _construir_celda_participa(
+        participa_items, w_dpc[1], st_val, st_part_compact,
+    )
+    t_ident_part = Table(
+        [
+            [_p('DUEÑO (LÍDER) DEL PROCESO', st_lbl), _p('PARTICIPA', st_lbl), _p('CLIENTE', st_lbl)],
+            [_p(dueno_txt, st_val), participa_cell, _p(cliente_txt, st_val)],
+        ],
+        colWidths=w_dpc,
+    )
+    t_ident_part.setStyle(TableStyle(seam_box + [
+        ('BACKGROUND', (0, 0), (-1, 0), _HEADER_FILL),
+        ('VALIGN', (0, 1), (-1, 1), 'TOP'),
+    ]))
+
+    t_ident_obj = Table(
+        [
+            [_pl(f"<b>OBJETIVO GENERAL</b><br/>{escape(ctx.get('objetivo_general') or '—').replace(chr(10), '<br/>')}", st_val)],
+            [_pl(f"<b>ALCANCE</b><br/>{escape(ctx.get('alcance') or '—').replace(chr(10), '<br/>')}", st_val)],
+        ],
+        colWidths=[content_w],
+    )
+    t_ident_obj.setStyle(TableStyle(grid_style))
+
+    story.append(t_ident_top)
+    story.append(t_ident_part)
+    story.append(t_ident_obj)
     story.append(Spacer(1, 5))
 
     # 2. Matriz SIPOC con Flujograma Vectorial
     entradas_list = ctx.get('entradas_sipoc') or []
     if entradas_list:
         sub_ent = Table(
-            [[_p(e.get('fuente', ''), st_small), _p(e.get('entrada', ''), st_small)] for e in entradas_list],
-            colWidths=[78, 82],
+            [[_p(e.get('fuente', ''), st_sipoc), _p(e.get('entrada', ''), st_sipoc)] for e in entradas_list],
+            colWidths=[64, 62],
         )
         sub_ent.setStyle(TableStyle([
             ('LINEAFTER', (0, 0), (0, -1), 0.5, colors.HexColor('#CBD5E1')),
@@ -593,32 +983,38 @@ def generar_pdf_dpr(ctx):
         ]))
         entradas_cell = sub_ent
     else:
-        entradas_cell = _p('—', st_small)
+        entradas_cell = _p('—', st_sipoc)
 
     flujo_flowable = FlujogramaFlowable(
-        ctx.get('flujograma'), width=194.0, max_height=420.0, font_map=font_map,
+        ctx.get('flujograma'), width=242.0, max_height=460.0, font_map=font_map,
     )
-    resp_txt = '\n\n'.join(ctx.get('responsables_proceso') or []) or '—'
+    resps = [str(r).strip() for r in (ctx.get('responsables_proceso') or []) if str(r).strip()]
+    if len(resps) >= 5:
+        resp_txt = '\n'.join(f'• {r}' for r in resps)
+    elif resps:
+        resp_txt = '\n\n'.join(resps)
+    else:
+        resp_txt = '—'
 
     sipoc_rows = [
         [
-            _p('FUENTES DE LA ENTRADA', st_lbl),
-            _p('ENTRADAS DEL PROCESO', st_lbl),
-            _p('SECUENCIA DEL PROCESO', st_lbl),
-            _p('RESPONSABLES', st_lbl),
-            _p('SALIDAS DEL PROCESO', st_lbl),
-            _p('RECEPTORES DEL PROCESO', st_lbl),
+            _p('FUENTES DE LA ENTRADA', st_sipoc_lbl),
+            _p('ENTRADAS DEL PROCESO', st_sipoc_lbl),
+            _p('SECUENCIA DEL PROCESO', st_sipoc_lbl),
+            _p('RESPONSABLES', st_sipoc_lbl),
+            _p('SALIDAS DEL PROCESO', st_sipoc_lbl),
+            _p('RECEPTORES DEL PROCESO', st_sipoc_lbl),
         ],
         [
             entradas_cell,
             '',
             flujo_flowable,
-            _p(resp_txt, st_small),
-            _p(ctx.get('salidas_proceso') or '—', st_small),
-            _p(ctx.get('receptores_proceso') or '—', st_small),
+            _p(resp_txt, st_sipoc),
+            _p(ctx.get('salidas_proceso') or '—', st_sipoc),
+            _p(ctx.get('receptores_proceso') or '—', st_sipoc),
         ],
     ]
-    t_sipoc = Table(sipoc_rows, colWidths=[78, 82, 200, 78, 60, 62])
+    t_sipoc = Table(sipoc_rows, colWidths=[64, 62, 248, 74, 54, 58])
     t_sipoc.setStyle(TableStyle(grid_style + [
         ('BACKGROUND', (0, 0), (-1, 0), _HEADER_FILL),
         ('SPAN', (0, 1), (1, 1)),
@@ -654,8 +1050,30 @@ def generar_pdf_dpr(ctx):
     else:
         docs_block = _pl('<b>INFORMACIÓN DOCUMENTADA:</b><br/>—', st_val)
 
+    riesgos_items = ctx.get('riesgos') or []
+    oportunidades_items = ctx.get('oportunidades') or []
+    if riesgos_items:
+        from .dpr import NIVEL_RIESGO_LABELS, _normalizar_nivel_riesgo_dpr
+        riesgos_html = '<br/>'.join(
+            f"• [{escape(NIVEL_RIESGO_LABELS.get(_normalizar_nivel_riesgo_dpr(r.get('nivel')), 'Mediano'))}] "
+            f"{escape(str(r.get('descripcion') or ''))}"
+            for r in riesgos_items if r.get('descripcion')
+        ) or '—'
+    else:
+        riesgos_html = '—'
+
+    if oportunidades_items:
+        oportunidades_html = '<br/>'.join(
+            f"• [{escape(str(o.get('clasificacion') or 'O'))}] {escape(str(o.get('descripcion') or ''))}"
+            for o in oportunidades_items if o.get('descripcion')
+        ) or '—'
+    else:
+        oportunidades_html = '—'
+
     meta_proc_rows = [
         [_pl(f"<b>RECURSOS NECESARIOS PARA EL PROCESO:</b><br/>{escape(ctx.get('recursos') or '—').replace(chr(10), '<br/>')}", st_val)],
+        [_pl(f"<b>RIESGOS DEL PROCESO:</b><br/>{riesgos_html}", st_val)],
+        [_pl(f"<b>OPORTUNIDADES DEL PROCESO (O):</b><br/>{oportunidades_html}", st_val)],
         [docs_block],
         [_pl(f"<b>INTERACCIÓN DE ESTOS PROCESOS:</b><br/>{escape(ctx.get('interaccion_procesos') or 'Todos los procesos interactúan').replace(chr(10), '<br/>')}", st_val)],
     ]
@@ -741,7 +1159,7 @@ def generar_pdf_dpr(ctx):
         'codigo_formato': ctx.get('codigo_formato', 'SGC-FOR-017'),
         'version': ctx.get('version', '1'),
         'edicion': ctx.get('edicion', '1'),
-        'fecha_vigencia': ctx.get('fecha_vigencia', 'Pendiente'),
+        'fecha_vigencia': ctx.get('fecha_vigencia', '—'),
         'es_obsoleto': bool(ctx.get('es_obsoleto')),
     }
     doc.build(

@@ -31,6 +31,7 @@ from documentos.models import (
     ReferenciaDocumento,
     SolicitudAprobacionDocumento,
     SolicitudCambio,
+    TipoDocumento,
     VersionDocumento,
 )
 from documentos.services import for_006 as svc_for_006
@@ -106,6 +107,27 @@ def _payload_dpr_completo(indicador_ids=None):
         'salidas_proceso': 'Productos almacenados',
         'receptores_proceso': 'Áreas de preparación y atención al cliente',
         'recursos': 'Recursos humanos, financieros, materiales y tecnológicos',
+        'riesgos': [
+            {
+                'id': 'r-dpr-1',
+                'clasificacion': 'D',
+                'nivel': 'MEDIANO',
+                'descripcion': 'Falla puntual en cadena de suministro interno',
+            },
+            {
+                'id': 'r-dpr-2',
+                'clasificacion': 'A',
+                'nivel': 'BAJO',
+                'descripcion': 'Escasez de insumos importados en mercado local',
+            },
+        ],
+        'oportunidades': [
+            {
+                'id': 'o-dpr-1',
+                'clasificacion': 'O',
+                'descripcion': 'Alianza estratégica con proveedores locales certificados',
+            },
+        ],
         'informacion_documentada_extra': ['LOTTT', 'LOPCYMAT'],
         'interaccion_procesos': 'Todos los procesos interactúan',
         'indicadores_vinc': [
@@ -1130,4 +1152,802 @@ class IndicadoresAgrupadosYAlcanceGGTest(BaseDocumentosTest):
             reverse('documentos:indicadores_lista'),
             fetch_redirect_response=False,
         )
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
+    """Pruebas Lote 1: Riesgos y Oportunidades en DPR, PDF, adecuación y sincronización FODA."""
+
+    def setUp(self):
+        super().setUp()
+        self._mongo = patch(MONGO_PATCH_TARGET, return_value=MagicMock())
+        self._mongo.start()
+        self.addCleanup(self._mongo.stop)
+        self.client = Client()
+        call_command('poblar_tipos_documento', stdout=io.StringIO())
+        self.tipo_dpr = TipoDocumento.objects.get(key='descripcion_procesos')
+
+    def test_validacion_y_pdf_riesgos_oportunidades(self):
+        base = _payload_dpr_completo()
+        base['riesgos'] = []
+        base['oportunidades'] = []
+
+        # En borrador (parcial=True) permite omitir R/O
+        datos_parcial, err_parcial = validar_datos_dpr(base, parcial=True)
+        self.assertEqual(err_parcial, [])
+        self.assertEqual(datos_parcial['riesgos'], [])
+
+        # En envío definitivo (parcial=False) exige ambos
+        _, err_envio = validar_datos_dpr(base, parcial=False)
+        self.assertEqual(len(err_envio), 2)
+
+        # Con exigir_riesgos_oportunidades=False tolera DPRs baseline
+        _, err_base = validar_datos_dpr(base, parcial=False, exigir_riesgos_oportunidades=False)
+        self.assertEqual(err_base, [])
+
+        completo = _payload_dpr_completo()
+        completo['riesgos'] = [
+            {
+                'id': 'risk-keep-1',
+                'clasificacion': 'A',
+                'nivel': 'ALTO',
+                'descripcion': 'Demora aduanera & <crítica>',
+            },
+        ]
+        completo['oportunidades'] = [
+            {'id': 'opp-keep-1', 'clasificacion': 'O', 'descripcion': 'Convenio regional & <nuevo>'},
+        ]
+        datos_ok, err_ok = validar_datos_dpr(completo, parcial=False)
+        self.assertEqual(err_ok, [])
+        self.assertEqual(datos_ok['riesgos'][0]['id'], 'risk-keep-1')
+        self.assertEqual(datos_ok['riesgos'][0]['nivel'], 'ALTO')
+        self.assertEqual(datos_ok['oportunidades'][0]['id'], 'opp-keep-1')
+
+        doc_tmp = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Proceso Prueba R/O',
+            codigo='TI-DPR-099',
+            empresa='FS',
+            version_actual='1',
+            revision='1',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        ctx = construir_contexto_pdf_dpr(doc_tmp, datos_ok)
+        pdf_bytes = generar_pdf_dpr(ctx)
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        texto = '\n'.join(p.extract_text() or '' for p in reader.pages)
+        self.assertIn('RIESGOS DEL PROCESO:', texto)
+        self.assertIn('[Alto]', texto)
+        self.assertIn('Demora aduanera & <crítica>', texto)
+        self.assertIn('OPORTUNIDADES DEL PROCESO (O):', texto)
+        self.assertIn('Convenio regional & <nuevo>', texto)
+        self.assertNotIn('<b>', texto)
+
+    def test_adecuar_dpr_existente_regenera_pdf_y_sincroniza_foda(self):
+        from documentos.models import (
+            AnalisisContextoAnual,
+            EvaluacionRiesgo,
+            FactorContexto,
+            PlanTratamientoContexto,
+            VersionDocumento,
+        )
+        from documentos.services.dpr import dpr_pendiente_riesgos_oportunidades, guardar_pdf_dpr
+
+        datos_sin_ro = _payload_dpr_completo()
+        datos_sin_ro['riesgos'] = []
+        datos_sin_ro['oportunidades'] = []
+        doc = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Operaciones Base',
+            codigo='FS-DPR-090',
+            empresa='FS',
+            version_actual='1',
+            revision='1',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=datos_sin_ro,
+        )
+        ver = VersionDocumento.objects.create(
+            documento=doc, numero_version='1', activa=True, creado_por=self.user_jefe_ti,
+        )
+        guardar_pdf_dpr(doc, datos_sin_ro, version_obj=ver)
+        self.assertTrue(dpr_pendiente_riesgos_oportunidades(doc))
+
+        self.client.force_login(self.user_jefe_ti)
+        resp_det = self.client.get(reverse('documentos:detalle', args=['descripcion_procesos', doc.uuid]))
+        self.assertEqual(resp_det.status_code, 200)
+        self.assertContains(resp_det, 'Completar Riesgos y Oportunidades')
+
+        url_adecuar = reverse('documentos:dpr_adecuar_riesgos_oportunidades', args=[doc.uuid])
+        self.assertEqual(self.client.get(url_adecuar).status_code, 200)
+
+        payload_ro = {
+            'riesgos': [
+                {
+                    'id': 'fs-r-1',
+                    'clasificacion': 'D',
+                    'nivel': 'EXTREMO',
+                    'descripcion': 'Falla de refrigeración principal',
+                },
+                {
+                    'id': 'fs-r-2',
+                    'clasificacion': 'A',
+                    'nivel': 'BAJO',
+                    'descripcion': 'Incremento estacional de precios',
+                },
+            ],
+            'oportunidades': [
+                {'id': 'fs-o-1', 'clasificacion': 'O', 'descripcion': 'Digitalización de comandas en barra'},
+            ],
+        }
+        with patch('documentos.views_dpr.registrar_log_iso'):
+            resp_post = self.client.post(
+                url_adecuar,
+                data={'riesgos_oportunidades_json': json.dumps(payload_ro)},
+            )
+        self.assertRedirects(
+            resp_post,
+            reverse('documentos:detalle', args=['descripcion_procesos', doc.uuid]),
+        )
+        doc.refresh_from_db()
+        self.assertFalse(dpr_pendiente_riesgos_oportunidades(doc))
+        self.assertEqual(len(doc.datos_dpr['riesgos']), 2)
+        self.assertEqual(doc.datos_dpr['riesgos'][0]['id'], 'fs-r-1')
+        self.assertEqual(doc.datos_dpr['riesgos'][0]['nivel'], 'EXTREMO')
+        self.assertEqual(doc.datos_dpr['riesgos'][1]['nivel'], 'BAJO')
+
+        # Verificar PDF regenerado contiene los nuevos riesgos y oportunidades
+        doc.archivo.open('rb')
+        try:
+            pdf_txt = '\n'.join(p.extract_text() or '' for p in PdfReader(doc.archivo).pages)
+        finally:
+            doc.archivo.close()
+        self.assertIn('[Extremo]', pdf_txt)
+        self.assertIn('[Bajo]', pdf_txt)
+        self.assertIn('Falla de refrigeración principal', pdf_txt)
+        self.assertIn('Digitalización de comandas en barra', pdf_txt)
+
+        # Verificar sincronización con FODA, Riesgos, severidad inicial, PTR y PAO
+        analisis = AnalisisContextoAnual.objects.get(departamento=self.depto_ti, ambito='departamental')
+        factores_dpr = list(FactorContexto.objects.filter(analisis=analisis, herramienta='dpr', origen_dpr=doc))
+        self.assertEqual(len(factores_dpr), 3)
+        self.assertEqual({f.clasificacion for f in factores_dpr}, {'D', 'A', 'O'})
+        for f in factores_dpr:
+            self.assertEqual(f.creado_por_id, self.user_jefe_ti.id)
+            self.assertEqual(f.origen_departamento_id, self.depto_ti.id)
+            self.assertIn('[FS-DPR-090]', f.descripcion)
+
+        evs = {
+            ev.factor.origen_dpr_item_id: ev.severidad
+            for ev in EvaluacionRiesgo.objects.filter(analisis=analisis, activo=True).select_related('factor')
+        }
+        self.assertEqual(evs, {'fs-r-1': 'EXTREMO', 'fs-r-2': 'BAJO'})
+        self.assertEqual(PlanTratamientoContexto.objects.filter(analisis=analisis, tipo='PTR', activo=True).count(), 1)
+        self.assertEqual(PlanTratamientoContexto.objects.filter(analisis=analisis, tipo='PAO', activo=True).count(), 1)
+
+    def test_bloqueo_envio_borrador_sin_ro_e_hidratacion_en_modificar(self):
+        from documentos.models import PlanillaCambios
+        from documentos.services.dpr import guardar_pdf_dpr
+
+        # 1. Borrador sin riesgos/oportunidades no se puede enviar directo a revisión
+        datos_borr = _payload_dpr_completo()
+        datos_borr['riesgos'] = []
+        datos_borr['oportunidades'] = []
+        doc_borr = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Borrador Incompleto',
+            codigo='TI-DPR-091',
+            empresa='PTCA',
+            version_actual='1',
+            revision='0',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=datos_borr,
+        )
+        self.client.force_login(self.user_jefe_ti)
+        resp_env = self.client.post(
+            reverse('documentos:enviar_documento', args=['descripcion_procesos', doc_borr.uuid]),
+        )
+        self.assertRedirects(
+            resp_env,
+            reverse('documentos:detalle', args=['descripcion_procesos', doc_borr.uuid]),
+        )
+        doc_borr.refresh_from_db()
+        self.assertEqual(doc_borr.estado, 'borrador')
+
+        # 2. Hidratación en dpr_modificar (GET normal, error POST, y ?planilla=<uuid>)
+        datos_act = _payload_dpr_completo()
+        doc_act = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Proceso Activo Existente',
+            descripcion='Descripción actual vigente',
+            clasificacion='interno',
+            codigo='TI-DPR-092',
+            empresa='PTCA',
+            version_actual='1',
+            revision='1',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=datos_act,
+        )
+        guardar_pdf_dpr(doc_act, datos_act)
+
+        url_mod = reverse('documentos:dpr_modificar', args=[doc_act.uuid])
+        r_get = self.client.get(url_mod)
+        self.assertEqual(r_get.status_code, 200)
+        self.assertEqual(r_get.context['nombre_val'], 'Proceso Activo Existente')
+        self.assertEqual(r_get.context['datos_dpr']['riesgos'][0]['id'], 'r-dpr-1')
+
+        # POST con error de validación (sin justificación) debe preservar el nombre editado
+        r_err = self.client.post(
+            url_mod,
+            data={
+                'accion': 'enviar',
+                'nombre': 'Nombre Editado Temporal',
+                'descripcion': 'Desc Temporal',
+                'clasificacion': 'confidencial',
+                'justificacion': '',
+                'datos_dpr_json': json.dumps(datos_act),
+            },
+        )
+        self.assertEqual(r_err.status_code, 200)
+        self.assertEqual(r_err.context['nombre_val'], 'Nombre Editado Temporal')
+        self.assertEqual(r_err.context['clasificacion_sel'], 'confidencial')
+
+        # ?planilla=<uuid> hidrata datos propuestos desde planilla borrador
+        planilla_draft = PlanillaCambios.objects.create(
+            codigo='PC-TEST-99',
+            documento=doc_act,
+            tipo_cambio='modificacion',
+            justificacion='Ajuste pendiente guardado',
+            responsable=self.user_jefe_ti,
+            version_destino='2',
+            version_actual_snapshot='1',
+            clasificacion_actual_snapshot='interno',
+            datos_dpr_propuestos={**datos_act, 'dueno_proceso': 'Nuevo Dueño Borrador'},
+            estado='borrador',
+        )
+        r_plan = self.client.get(f'{url_mod}?planilla={planilla_draft.uuid}')
+        self.assertEqual(r_plan.status_code, 200)
+        self.assertEqual(r_plan.context['justificacion_val'], 'Ajuste pendiente guardado')
+        self.assertEqual(r_plan.context['datos_dpr']['dueno_proceso'], 'Nuevo Dueño Borrador')
+
+    def test_crear_dpr_renderiza_selector_docs_y_distribucion_por_cargos(self):
+        from documentos.models import Periodo
+
+        Periodo.objects.get_or_create(
+            nombre='1 año', defaults={'meses': 12, 'activo': True},
+        )
+        self.client.force_login(self.user_jefe_ti)
+        with patch(
+            'documentos.views_dpr.listar_cargos_catalogo',
+            return_value=['ANALISTA DE SISTEMAS', 'COORDINADOR SGC'],
+        ):
+            r_get = self.client.get(
+                reverse('documentos:crear_documento', args=['descripcion_procesos']),
+            )
+            self.assertEqual(r_get.status_code, 200)
+            self.assertContains(r_get, 'js/documentos-selector.js')
+            self.assertContains(r_get, 'id="dpr-cargo-select"')
+            self.assertContains(r_get, 'ANALISTA DE SISTEMAS')
+            self.assertContains(r_get, 'COORDINADOR SGC')
+
+            datos_post = _payload_dpr_completo()
+            datos_post['cargos_afectados'] = ['ANALISTA DE SISTEMAS']
+            r_post = self.client.post(
+                reverse('documentos:crear_documento', args=['descripcion_procesos']),
+                data={
+                    'accion': 'borrador',
+                    'empresa': 'PTCA',
+                    'secuencia': '095',
+                    'nombre': 'Proceso con Cargos',
+                    'descripcion': 'Prueba cargos afectados',
+                    'clasificacion': 'interno',
+                    'cargos_afectados': ['ANALISTA DE SISTEMAS'],
+                    'datos_dpr_json': json.dumps(datos_post),
+                },
+            )
+            doc = Documento.objects.get(codigo='PTCA-DPR-095')
+            self.assertRedirects(
+                r_post,
+                reverse('documentos:detalle', args=['descripcion_procesos', doc.uuid]),
+            )
+            self.assertEqual(doc.datos_dpr['cargos_afectados'], ['ANALISTA DE SISTEMAS'])
+
+            r_det = self.client.get(
+                reverse('documentos:detalle', args=['descripcion_procesos', doc.uuid]),
+            )
+            self.assertContains(r_det, 'Cargos Afectados')
+            self.assertContains(r_det, 'ANALISTA DE SISTEMAS')
+
+            r_edit = self.client.get(
+                reverse('documentos:editar_borrador', args=['descripcion_procesos', doc.uuid]),
+            )
+            self.assertEqual(r_edit.status_code, 200)
+            self.assertEqual(r_edit.context['cargos_afectados_sel'], ['ANALISTA DE SISTEMAS'])
+
+    def test_normalizacion_unicode_indicadores_y_formula_pdf(self):
+        from pypdf import PdfReader
+        from documentos.models import Indicador, normalizar_texto_unicode_sgc
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import generar_pdf_dpr
+
+        bruto = '𝑃𝑙𝑎𝑛𝑒𝑠\u200b 𝑑𝑒\u00a0𝑎𝑐𝑐𝑖ò𝑛 𝑒𝑗𝑒𝑐𝑢𝑡𝑎𝑑𝑜𝑠 ≥ 95% × m²'
+        limpio = normalizar_texto_unicode_sgc(bruto)
+        self.assertEqual(limpio, 'Planes de acciòn ejecutados ≥ 95% × m²')
+        self.assertFalse(any(0x1D400 <= ord(c) <= 0x1D7FF for c in limpio))
+
+        ind = Indicador.objects.create(
+            nombre='Cumplimiento Planificación Unicode',
+            objetivo='Evaluar 𝑒𝑗𝑒𝑐𝑢𝑐𝑖ó𝑛 de planes ≥ 95%',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='𝑃𝑙𝑎𝑛𝑒𝑠 𝑑𝑒 𝑎𝑐𝑐𝑖ò𝑛 𝑒𝑗𝑒𝑐𝑢𝑡𝑎𝑑𝑜𝑠',
+            etiqueta_denominador='𝑇𝑜𝑡𝑎𝑙 𝑑𝑒 𝑃𝑙𝑎𝑛𝑒𝑠 𝑑𝑒 𝑎𝑐𝑐𝑖ò𝑛',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('95.00'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(ind.etiqueta_numerador, 'Planes de acciòn ejecutados')
+        self.assertEqual(ind.etiqueta_denominador, 'Total de Planes de acciòn')
+        self.assertEqual(ind.objetivo, 'Evaluar ejecución de planes ≥ 95%')
+
+        payload = _payload_dpr_completo()
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Planificación Unicode Test',
+            codigo='PTH-DPR-950',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        ind_ctx = {
+            'nombre': ind.nombre,
+            'objetivo': ind.objetivo,
+            'tipo_calculo': 'porcentaje',
+            'etiqueta_numerador': '𝑃𝑙𝑎𝑛𝑒𝑠 𝑑𝑒 𝑎𝑐𝑐𝑖ò𝑛 𝑒𝑗𝑒𝑐𝑢𝑡𝑎𝑑𝑜𝑠',
+            'etiqueta_denominador': '𝑇𝑜𝑡𝑎𝑙 𝑑𝑒 𝑃𝑙𝑎𝑛𝑒𝑠 𝑑𝑒 𝑎𝑐𝑐𝑖ò𝑛',
+            'formula_texto': '',
+            'formula_legible': '',
+            'unidad': '%',
+            'frecuencia': 'Trimestral',
+            'responsable': 'Gerencia General',
+            'meta_display': ind.meta_display(),
+        }
+        pdf_bytes = generar_pdf_dpr(
+            construir_contexto_pdf_dpr(
+                doc, payload, indicadores_override=[ind_ctx], solo_desde_datos=True,
+            ),
+        )
+        texto = '\n'.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
+        self.assertIn('Planes de acciòn ejecutados', texto)
+        self.assertIn('Total de Planes de acciòn', texto)
+        self.assertFalse(any(0x1D400 <= ord(c) <= 0x1D7FF for c in texto))
+
+    def test_flujograma_ramificado_pdf_sin_truncar_ni_partir_palabras(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import generar_pdf_dpr
+
+        flujo_ramificado = {
+            'sections': [],
+            'nodes': [
+                {'id': 'n1', 'shape': 'pill', 'x': 120, 'y': 40, 'w': 140, 'h': 48, 'text': 'Inicio', 'style': {}},
+                {'id': 'n2', 'shape': 'rounded', 'x': 80, 'y': 140, 'w': 220, 'h': 72, 'text': 'Convocatoria de la Reunión\n1', 'style': {}},
+                {'id': 'n3', 'shape': 'rounded', 'x': 80, 'y': 260, 'w': 220, 'h': 80, 'text': 'Determinar la matriz FODA de la empresa\n2', 'style': {}},
+                {'id': 'n4', 'shape': 'diamond', 'x': 100, 'y': 400, 'w': 180, 'h': 100, 'text': '¿Análisis de debilidades y amenazas?\n3', 'style': {}},
+                {'id': 'n5', 'shape': 'diamond', 'x': -160, 'y': 500, 'w': 200, 'h': 100, 'text': '¿Riesgos Extremos Altos?\n4', 'style': {}},
+                {'id': 'n6', 'shape': 'rounded', 'x': -320, 'y': 620, 'w': 220, 'h': 80, 'text': 'Elaborar plan para tratamiento de riesgos\n5', 'style': {}},
+                {'id': 'n7', 'shape': 'rounded', 'x': -40, 'y': 620, 'w': 220, 'h': 80, 'text': 'Determinar los indicadores de gestión por cada procesos\n6', 'style': {}},
+                {'id': 'n8', 'shape': 'diamond', 'x': 400, 'y': 720, 'w': 180, 'h': 100, 'text': '¿Existen Cambios?\n11', 'style': {}},
+                {'id': 'n9', 'shape': 'rounded', 'x': 380, 'y': 940, 'w': 220, 'h': 80, 'text': 'Elaborar Plan de Control de Cambios\n12', 'style': {}},
+                {'id': 'n10', 'shape': 'rounded', 'x': -40, 'y': 1020, 'w': 220, 'h': 80, 'text': 'Revisión por la Dirección\n13', 'style': {}},
+                {'id': 'n11', 'shape': 'pill', 'x': 0, 'y': 1140, 'w': 140, 'h': 48, 'text': 'Fin', 'style': {}},
+            ],
+            'edges': [
+                {'id': 'e1', 'from': 'n1', 'fromAnchor': 'bottom', 'to': 'n2', 'toAnchor': 'top', 'label': '', 'arrowEnd': True},
+                {'id': 'e2', 'from': 'n2', 'fromAnchor': 'bottom', 'to': 'n3', 'toAnchor': 'top', 'label': '', 'arrowEnd': True},
+                {'id': 'e3', 'from': 'n3', 'fromAnchor': 'bottom', 'to': 'n4', 'toAnchor': 'top', 'label': '', 'arrowEnd': True},
+                {'id': 'e4', 'from': 'n4', 'fromAnchor': 'left', 'to': 'n5', 'toAnchor': 'top', 'label': 'Si', 'arrowEnd': True},
+                {'id': 'e5', 'from': 'n4', 'fromAnchor': 'right', 'to': 'n8', 'toAnchor': 'top', 'label': 'No', 'arrowEnd': True},
+                {'id': 'e6', 'from': 'n5', 'fromAnchor': 'left', 'to': 'n6', 'toAnchor': 'top', 'label': 'Si', 'arrowEnd': True},
+                {'id': 'e7', 'from': 'n5', 'fromAnchor': 'right', 'to': 'n7', 'toAnchor': 'top', 'label': 'No', 'arrowEnd': True},
+                {'id': 'e8', 'from': 'n8', 'fromAnchor': 'left', 'to': 'n9', 'toAnchor': 'top', 'label': 'Si', 'arrowEnd': True},
+                {'id': 'e9', 'from': 'n8', 'fromAnchor': 'right', 'to': 'n11', 'toAnchor': 'right', 'label': 'No', 'arrowEnd': True},
+                {'id': 'e10', 'from': 'n6', 'fromAnchor': 'bottom', 'to': 'n10', 'toAnchor': 'left', 'label': '', 'arrowEnd': True},
+                {'id': 'e11', 'from': 'n7', 'fromAnchor': 'bottom', 'to': 'n10', 'toAnchor': 'top', 'label': '', 'arrowEnd': True},
+                {'id': 'e12', 'from': 'n9', 'fromAnchor': 'bottom', 'to': 'n10', 'toAnchor': 'right', 'label': '', 'arrowEnd': True},
+                {'id': 'e13', 'from': 'n10', 'fromAnchor': 'bottom', 'to': 'n11', 'toAnchor': 'top', 'label': '', 'arrowEnd': True},
+            ],
+        }
+        payload = _payload_dpr_completo()
+        payload['flujograma'] = flujo_ramificado
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Diagrama Ramificado',
+            codigo='PTH-DPR-951',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        texto = '\n'.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
+        texto_norm = ' '.join(texto.split())
+        for fragmento in (
+            'Convocatoria de la Reunión',
+            'Determinar la matriz FODA de la empresa',
+            '¿Análisis de debilidades y amenazas?',
+            '¿Riesgos Extremos Altos?',
+            'Elaborar plan para tratamiento de riesgos',
+            'Determinar los indicadores de gestión por cada procesos',
+            '¿Existen Cambios?',
+            'Elaborar Plan de Control de Cambios',
+            'Revisión por la Dirección',
+            'RECEPTORES DEL PROCESO',
+        ):
+            self.assertIn(fragmento, texto_norm)
+
+    def test_editar_borrador_hidrata_relacionados_normativa_interaccion_y_cargo_manual(self):
+        import copy
+        import re
+        from documentos.models import ReferenciaDocumento, TipoDocumento
+
+        tipo_for, _ = TipoDocumento.objects.get_or_create(
+            key='formulario',
+            defaults={'codigo': 'FOR', 'nombre': 'Formulario', 'activo': True},
+        )
+        doc_ref = Documento.objects.create(
+            tipo=tipo_for,
+            nombre='Lista de Verificación Auditoría',
+            codigo='SGC-FOR-907',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            clasificacion='publico',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        datos_init = _payload_dpr_completo()
+        datos_init['informacion_documentada_extra'] = ['ISO 9001:2015', 'ISO 31000']
+        datos_init['interaccion_procesos'] = 'Interactúa con Auditoría y Dirección'
+        datos_init['cargos_afectados'] = ['GERENTE GENERAL']
+        borr = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Revisión por la Dirección Borrador',
+            descripcion='Borrador de prueba',
+            codigo='PTH-DPR-952',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='borrador',
+            clasificacion='interno',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=datos_init,
+        )
+        borr.documentos_relacionados.add(doc_ref)
+        ReferenciaDocumento.objects.create(
+            documento=borr, codigo_destino='SGC-PRG-907', creado_por=self.user_jefe_ti,
+        )
+        ReferenciaDocumento.objects.create(
+            documento=borr, codigo_destino='SGC-FOR-917', creado_por=self.user_jefe_ti,
+        )
+
+        self.client.force_login(self.user_jefe_ti)
+        url_edit = reverse('documentos:editar_borrador', args=['descripcion_procesos', borr.uuid])
+        with patch('documentos.views_dpr.listar_cargos_catalogo', return_value=['GERENTE GENERAL']):
+            r_get = self.client.get(url_edit)
+            self.assertEqual(r_get.status_code, 200)
+            html = r_get.content.decode('utf-8')
+            m = re.search(r'<script[^>]*class="js-ds-initial"[^>]*>(.*?)</script>', html, re.S)
+            self.assertIsNotNone(m)
+            parsed_rel = json.loads(m.group(1))
+            codigos_init = {it['codigo'] for it in parsed_rel}
+            self.assertEqual(codigos_init, {'SGC-FOR-907', 'SGC-PRG-907', 'SGC-FOR-917'})
+            self.assertIn('id="dpr-cargo-manual"', html)
+            self.assertIn('id="dpr-cargo-add-manual"', html)
+            self.assertIn('Interactúa con Auditoría y Dirección', html)
+            self.assertIn('ISO 9001:2015', html)
+
+            # Guardar quitando una pendiente (SGC-FOR-917) y agregando cargo manual fuera del catálogo
+            datos_upd = copy.deepcopy(datos_init)
+            datos_upd['cargos_afectados'] = ['GERENTE GENERAL', 'Coordinador Especial SGC']
+            datos_upd['informacion_documentada_extra'] = ['ISO 9001:2015', 'LOPCYMAT']
+            datos_upd['interaccion_procesos'] = 'Todos los procesos estratégicos'
+            r_post = self.client.post(
+                url_edit,
+                data={
+                    'accion': 'borrador',
+                    'nombre': borr.nombre,
+                    'descripcion': borr.descripcion,
+                    'clasificacion': 'interno',
+                    'documentos_relacionados': [str(doc_ref.id)],
+                    'referencias_pendientes_json': json.dumps(['SGC-PRG-907']),
+                    'cargos_afectados': ['GERENTE GENERAL', 'Coordinador Especial SGC'],
+                    'datos_dpr_json': json.dumps(datos_upd),
+                },
+            )
+            self.assertRedirects(
+                r_post,
+                reverse('documentos:detalle', args=['descripcion_procesos', borr.uuid]),
+            )
+            borr.refresh_from_db()
+            self.assertEqual(
+                borr.datos_dpr['cargos_afectados'],
+                ['GERENTE GENERAL', 'Coordinador Especial SGC'],
+            )
+            self.assertEqual(
+                borr.datos_dpr['informacion_documentada_extra'],
+                ['ISO 9001:2015', 'LOPCYMAT'],
+            )
+            self.assertEqual(
+                borr.datos_dpr['interaccion_procesos'],
+                'Todos los procesos estratégicos',
+            )
+            self.assertEqual(
+                set(borr.referencias_salientes.filter(documento_destino__isnull=True).values_list('codigo_destino', flat=True)),
+                {'SGC-PRG-907'},
+            )
+            self.assertEqual(list(borr.documentos_relacionados.values_list('id', flat=True)), [doc_ref.id])
+
+            from documentos.services.dpr import (
+                _items_informacion_documentada,
+                construir_contexto_pdf_dpr,
+                generar_archivo_pdf_dpr_bytes,
+            )
+
+            ctx_pdf = construir_contexto_pdf_dpr(borr, borr.datos_dpr)
+            self.assertEqual(ctx_pdf['fecha_vigencia'], '—')
+            items_info = _items_informacion_documentada(borr, borr.datos_dpr)
+            self.assertIn('SGC-PRG-907', items_info)
+            self.assertFalse(any('(pendiente)' in x.lower() for x in items_info))
+            pdf_bytes = generar_archivo_pdf_dpr_bytes(borr, borr.datos_dpr)
+            pdf_txt = '\n'.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
+            self.assertIn('SGC-PRG-907', pdf_txt)
+            self.assertNotIn('(pendiente)', pdf_txt.lower())
+            self.assertFalse(
+                any(ln.strip().lower() == 'pendiente' for ln in pdf_txt.splitlines())
+            )
+
+            # Siguiente GET rehidrata el cargo manual incluso si no está en SQL Server
+            r_get2 = self.client.get(url_edit)
+            self.assertEqual(r_get2.status_code, 200)
+            self.assertEqual(
+                r_get2.context['cargos_afectados_sel'],
+                ['GERENTE GENERAL', 'Coordinador Especial SGC'],
+            )
+            self.assertIn('Coordinador Especial SGC', r_get2.context['cargos_catalogo'])
+
+
+    def test_admin_sin_departamento_puede_editar_borrador_dpr(self):
+        perfil_admin = self.user_admin.perfil
+        perfil_admin.departamento = None
+        perfil_admin.save(update_fields=['departamento'])
+
+        doc = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='DPR Borrador Sin Depto Admin',
+            codigo='PTH-DPR-952',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=_payload_dpr_completo(),
+        )
+        self.client.force_login(self.user_admin)
+        url = reverse('documentos:editar_borrador', args=[doc.tipo_id, doc.uuid])
+
+        r_get = self.client.get(url)
+        self.assertEqual(r_get.status_code, 200)
+
+        payload_post = _payload_dpr_completo()
+        payload_post['objetivo_general'] = 'Objetivo actualizado por administrador.'
+        r_post = self.client.post(url, {
+            'nombre': 'DPR Borrador Editado Admin',
+            'descripcion': 'Descripción borrador',
+            'clasificacion': 'interno',
+            'accion': 'borrador',
+            'datos_dpr_json': json.dumps(payload_post),
+        })
+        self.assertEqual(r_post.status_code, 302)
+        doc.refresh_from_db()
+        self.assertEqual(doc.nombre, 'DPR Borrador Editado Admin')
+
+    def test_indicador_mismo_nombre_distintos_deptos_y_unico_en_mismo_depto(self):
+        nombre_comun = '% de Avance de los compromisos acordados'
+        self.client.force_login(self.user_jefe_ti)
+        r_ti = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': nombre_comun,
+                'objetivo': 'Seguimiento TI',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Cerrados',
+                'etiqueta_denominador': 'Acordados',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ti.status_code, 201)
+
+        # Duplicado en el mismo departamento -> 400
+        r_ti_dup = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': nombre_comun.upper(),
+                'objetivo': 'Duplicado mismo depto',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'A',
+                'etiqueta_denominador': 'B',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ti_dup.status_code, 400)
+
+        # Mismo nombre en departamento diferente (TH) -> 201 permitido
+        self.client.force_login(self.user_jefe_th)
+        r_th = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': nombre_comun,
+                'objetivo': 'Seguimiento TH',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Cerrados',
+                'etiqueta_denominador': 'Acordados',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_th.status_code, 201)
+        self.assertEqual(Indicador.objects.filter(nombre__iexact=nombre_comun).count(), 2)
+
+    def test_flujograma_lineal_compacto_en_pdf_sin_cajas_gigantes(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import FlujogramaFlowable, generar_pdf_dpr
+
+        flujo_lineal = {
+            'sections': [],
+            'nodes': [
+                {'id': 'n1', 'shape': 'pill', 'x': 140, 'y': 40, 'w': 140, 'h': 48, 'text': 'Inicio', 'style': {}},
+                {'id': 'n2', 'shape': 'rounded', 'x': 100, 'y': 120, 'w': 220, 'h': 72, 'text': 'Convocar a la Reunión', 'style': {}},
+                {'id': 'n3', 'shape': 'rounded', 'x': 100, 'y': 220, 'w': 220, 'h': 80, 'text': 'Revisar los puntos a tratar de acuerdo al cronograma establecido', 'style': {}},
+                {'id': 'n4', 'shape': 'rounded', 'x': 100, 'y': 320, 'w': 220, 'h': 80, 'text': 'Tomar decisiones', 'style': {}},
+                {'id': 'n5', 'shape': 'rounded', 'x': 100, 'y': 420, 'w': 220, 'h': 80, 'text': 'Elaborar minuta', 'style': {}},
+                {'id': 'n6', 'shape': 'pill', 'x': 140, 'y': 520, 'w': 140, 'h': 48, 'text': 'Fin', 'style': {}},
+            ],
+            'edges': [
+                {'id': 'e1', 'from': 'n1', 'to': 'n2', 'fromAnchor': 'bottom', 'toAnchor': 'top', 'arrowEnd': True},
+                {'id': 'e2', 'from': 'n2', 'to': 'n3', 'fromAnchor': 'bottom', 'toAnchor': 'top', 'arrowEnd': True},
+                {'id': 'e3', 'from': 'n3', 'to': 'n4', 'fromAnchor': 'bottom', 'toAnchor': 'top', 'arrowEnd': True},
+                {'id': 'e4', 'from': 'n4', 'to': 'n5', 'fromAnchor': 'bottom', 'toAnchor': 'top', 'arrowEnd': True},
+                {'id': 'e5', 'from': 'n5', 'to': 'n6', 'fromAnchor': 'bottom', 'toAnchor': 'top', 'arrowEnd': True},
+            ],
+        }
+        flowable = FlujogramaFlowable(flujo_lineal, width=242.0, max_height=460.0)
+        self.assertLess(flowable.height, 265.0)
+
+        payload = _payload_dpr_completo()
+        payload['flujograma'] = flujo_lineal
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Diagrama Lineal Compacto',
+            codigo='PTH-DPR-953',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        texto = '\n'.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
+        texto_norm = ' '.join(texto.split())
+        for fragmento in ('Convocar a la Reunión', 'cronograma establecido', 'Tomar decisiones', 'Elaborar minuta'):
+            self.assertIn(fragmento, texto_norm)
+
+    def test_elaborado_por_editable_en_dpr_no_sobrescribe_con_creador(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import generar_pdf_dpr
+
+        self.client.force_login(self.user_jefe_ti)
+        r_form = self.client.get(reverse('documentos:crear_documento', args=['descripcion_procesos']))
+        self.assertEqual(r_form.status_code, 200)
+        self.assertContains(r_form, 'id="id_elaborado_nombre"')
+        self.assertContains(r_form, 'id="id_elaborado_cargo"')
+        self.assertContains(r_form, 'Líder del proceso')
+
+        # 1. Solo cargo "Líder del proceso" (sin nombre) -> no inyecta al propietario creador
+        payload = _payload_dpr_completo()
+        payload['firmas'] = {'elaborado_nombre': '', 'elaborado_cargo': 'Líder del proceso'}
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='DPR Elaborado Editable',
+            codigo='PTH-DPR-954',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        texto = ' '.join((p.extract_text() or '') for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
+        self.assertIn('Líder del proceso', texto)
+        self.assertNotIn(self.user_jefe_ti.get_full_name() or self.user_jefe_ti.username, texto)
+
+        # 2. Nombre y cargo personalizados -> se imprimen exactamente
+        payload['firmas'] = {'elaborado_nombre': 'María Pérez', 'elaborado_cargo': 'Líder de Calidad'}
+        pdf_bytes_custom = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        texto_custom = ' '.join((p.extract_text() or '') for p in PdfReader(io.BytesIO(pdf_bytes_custom)).pages)
+        self.assertIn('María Pérez', texto_custom)
+        self.assertIn('Líder de Calidad', texto_custom)
+
+    def test_participa_compacto_y_responsables_ahorran_hojas_en_pdf_dpr(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import (
+            _calcular_anchos_dueno_participa_cliente,
+            generar_pdf_dpr,
+        )
+
+        # Con < 6 participantes mantiene los anchos originales
+        anchos_base = _calcular_anchos_dueno_participa_cliente(
+            'Junta Directiva (JD)', ['A', 'B', 'C'], 'Cliente', content_w=560.0,
+        )
+        self.assertEqual(anchos_base, [135.0, 215.0, 210.0])
+
+        # Con >= 6 participantes compacta Dueño y Cliente y suma exactamente 560.0
+        participantes = [f'Participante de Prueba {i:02d} (P{i:02d})' for i in range(1, 19)]
+        anchos_din = _calcular_anchos_dueno_participa_cliente(
+            'Gerente de Talento Humano',
+            participantes,
+            'Los departamentos y áreas de las estructuras organizativas',
+            content_w=560.0,
+        )
+        self.assertAlmostEqual(sum(anchos_din), 560.0, places=2)
+        self.assertLess(anchos_din[0], 135.0)
+        self.assertLess(anchos_din[2], 210.0)
+        self.assertGreater(anchos_din[1], 300.0)
+
+        payload = _payload_dpr_completo()
+        payload['dueno_proceso'] = 'Gerente de Talento Humano'
+        payload['participa'] = participantes
+        payload['cliente'] = 'Los departamentos y áreas de las estructuras organizativas'
+        payload['responsables_proceso'] = [
+            f'Responsable de actividad {i:02d} y coordinación general' for i in range(1, 12)
+        ]
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Provisión de Recursos Humanos',
+            codigo='PTH-DPR-955',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        self.assertLessEqual(len(reader.pages), 2)
+        texto = ' '.join((p.extract_text() or '') for p in reader.pages)
+        for p_item in participantes:
+            self.assertIn(p_item, texto)
+
+
+
 

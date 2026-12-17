@@ -449,7 +449,7 @@
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  padding: 14% 20%;
+  padding: 16% 18%;
 }
 
 .org-node-shape-svg {
@@ -489,7 +489,8 @@
   position: relative;
   z-index: 2;
   width: 100%;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
   white-space: pre-wrap;
   line-height: 1.25;
   pointer-events: none;

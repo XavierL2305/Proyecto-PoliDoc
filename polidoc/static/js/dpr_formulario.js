@@ -18,6 +18,7 @@
       Object.keys(attrs).forEach(function (k) {
         if (k === 'className') node.className = attrs[k];
         else if (k === 'value') node.value = attrs[k];
+        else if (k === 'textContent') node.textContent = String(attrs[k]);
         else node.setAttribute(k, attrs[k]);
       });
     }
@@ -88,13 +89,19 @@
       var addBtn = document.getElementById(addBtnId);
       if (!listEl) return function () { return []; };
 
-      function addRow(val) {
+      function addRow(val, shouldFocus) {
         var row = el('div', { className: 'dpr-dyn-row' });
         var inp = el('input', {
           type: 'text',
           className: 'form-input',
           placeholder: placeholder,
           value: val || '',
+        });
+        inp.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            if (inp.value.trim()) addRow('', true);
+          }
         });
         var rm = el('button', { type: 'button', className: 'btn btn--ghost btn--sm', title: 'Quitar' });
         rm.appendChild(el('i', { className: 'fa-solid fa-trash-can' }));
@@ -104,12 +111,16 @@
         row.appendChild(inp);
         row.appendChild(rm);
         listEl.appendChild(row);
+        if (shouldFocus) inp.focus();
       }
 
-      var seed = Array.isArray(initialItems) && initialItems.length ? initialItems : [''];
-      seed.forEach(addRow);
+      var normalizedInit = Array.isArray(initialItems)
+        ? initialItems
+        : (typeof initialItems === 'string' && initialItems.trim() ? [initialItems.trim()] : []);
+      var seed = normalizedInit.length ? normalizedInit : [''];
+      seed.forEach(function (item) { addRow(item, false); });
       if (addBtn) {
-        addBtn.addEventListener('click', function () { addRow(''); });
+        addBtn.addEventListener('click', function () { addRow('', true); });
       }
       return function collect() {
         var out = [];
@@ -133,6 +144,112 @@
     var collectInfoExtra = setupStringList(
       'dpr-info-extra-list', 'dpr-add-info-extra',
       initialDatos.informacion_documentada_extra, 'Ej. LOTTT / LOPCYMAT / Normativa externa'
+    );
+
+    var interaccionInput = document.getElementById('id_interaccion_procesos');
+    if (interaccionInput && !interaccionInput.value.trim() && initialDatos.interaccion_procesos) {
+      interaccionInput.value = initialDatos.interaccion_procesos;
+    }
+
+    // 2b. Riesgos (D / A) y Oportunidades (O) sincronizables con FODA (preservar id)
+    function setupFodaList(containerId, addBtnId, initialItems, mode) {
+      var listEl = document.getElementById(containerId);
+      var addBtn = document.getElementById(addBtnId);
+      if (!listEl) return function () { return []; };
+
+      var defaultClasif = mode === 'riesgos' ? 'D' : 'O';
+      var placeholder = mode === 'riesgos'
+        ? 'Ej. Dependencia de un único proveedor o falla en cadena de frío'
+        : 'Ej. Automatización de solicitudes o certificación de nuevos servicios';
+
+      function normNivel(val) {
+        var u = String(val || '').trim().toUpperCase();
+        if (u === 'MODERADO') return 'MEDIANO';
+        if (u === 'BAJO' || u === 'MEDIANO' || u === 'ALTO' || u === 'EXTREMO') return u;
+        return 'MEDIANO';
+      }
+
+      function addFodaRow(item) {
+        var data = (item && typeof item === 'object')
+          ? item
+          : { descripcion: String(item || ''), clasificacion: defaultClasif, nivel: 'MEDIANO' };
+        var row = el('div', { className: 'dpr-dyn-row' });
+        if (data.id) row.dataset.itemId = String(data.id);
+        row.dataset.clasificacion = (data.clasificacion === 'A') ? 'A' : defaultClasif;
+
+        if (mode === 'riesgos') {
+          var sel = el('select', { className: 'form-input form-select' });
+          sel.style.flex = '0 0 135px';
+          [
+            ['BAJO', 'Bajo'],
+            ['MEDIANO', 'Mediano'],
+            ['ALTO', 'Alto'],
+            ['EXTREMO', 'Extremo']
+          ].forEach(function (pair) {
+            sel.appendChild(el('option', { value: pair[0] }, pair[1]));
+          });
+          sel.value = normNivel(data.nivel || data.severidad);
+          row.appendChild(sel);
+        } else {
+          var badge = el('span', { className: 'badge badge--success' }, 'O · Oportunidad');
+          badge.style.flex = '0 0 auto';
+          row.appendChild(badge);
+        }
+
+        var inp = el('input', {
+          type: 'text',
+          className: 'form-input',
+          placeholder: placeholder,
+          value: data.descripcion || '',
+        });
+        inp.style.flex = '1';
+
+        var rm = el('button', { type: 'button', className: 'btn btn--ghost btn--sm', title: 'Quitar' });
+        rm.appendChild(el('i', { className: 'fa-solid fa-trash-can' }));
+        rm.addEventListener('click', function () {
+          listEl.removeChild(row);
+        });
+        row.appendChild(inp);
+        row.appendChild(rm);
+        listEl.appendChild(row);
+      }
+
+      var seed = Array.isArray(initialItems) && initialItems.length
+        ? initialItems
+        : [{ descripcion: '', clasificacion: defaultClasif, nivel: 'MEDIANO' }];
+      seed.forEach(addFodaRow);
+      if (addBtn) {
+        addBtn.addEventListener('click', function () {
+          addFodaRow({ descripcion: '', clasificacion: defaultClasif, nivel: 'MEDIANO' });
+        });
+      }
+
+      return function collectFoda() {
+        var out = [];
+        var rows = listEl.querySelectorAll('.dpr-dyn-row');
+        for (var i = 0; i < rows.length; i++) {
+          var row = rows[i];
+          var inp = row.querySelector('input');
+          var desc = inp ? inp.value.trim() : '';
+          if (!desc) continue;
+          var sel = row.querySelector('select');
+          var clasif = row.dataset.clasificacion || defaultClasif;
+          var obj = { descripcion: desc, clasificacion: clasif };
+          if (mode === 'riesgos') {
+            obj.nivel = sel ? normNivel(sel.value) : 'MEDIANO';
+          }
+          if (row.dataset.itemId) obj.id = row.dataset.itemId;
+          out.push(obj);
+        }
+        return out;
+      };
+    }
+
+    var collectRiesgos = setupFodaList(
+      'dpr-riesgos-list', 'dpr-add-riesgo', initialDatos.riesgos, 'riesgos'
+    );
+    var collectOportunidades = setupFodaList(
+      'dpr-oportunidades-list', 'dpr-add-oportunidad', initialDatos.oportunidades, 'oportunidades'
     );
 
     // 3. Pares SIPOC (Fuentes de la entrada + Entradas del proceso)
@@ -409,6 +526,7 @@
           meta_valor: (document.getElementById('m_ind_meta_val') || {}).value || '',
           frecuencia: (document.getElementById('m_ind_freq') || {}).value || 'mensual',
           responsable_cargo: (document.getElementById('m_ind_resp') || {}).value || '',
+          departamento_id: deptoId || '',
         };
 
         saveModalBtn.disabled = true;
@@ -430,6 +548,7 @@
               if (errBox) {
                 errBox.textContent = (res.data && res.data.error) || 'No se pudo crear el indicador.';
                 errBox.hidden = false;
+                errBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
               }
               return;
             }
@@ -446,6 +565,7 @@
             if (errBox) {
               errBox.textContent = 'Error de conexión al guardar el indicador.';
               errBox.hidden = false;
+              errBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
           });
       });
@@ -465,6 +585,15 @@
         flujoRaw = {};
       }
 
+      var cargosCollect = function () {
+        if (chkAfectaTodos && chkAfectaTodos.checked) return [];
+        if (cargoManual && cargoManual.value.trim()) {
+          addCargo(cargoManual.value);
+          cargoManual.value = '';
+        }
+        return Object.keys(selectedCargos).map(function (k) { return selectedCargos[k]; });
+      };
+
       var payload = {
         schema_version: 1,
         tipo_proceso: (document.getElementById('id_tipo_proceso') || {}).value || 'no_contratado',
@@ -479,6 +608,9 @@
         salidas_proceso: (document.getElementById('id_salidas_proceso') || {}).value || '',
         receptores_proceso: (document.getElementById('id_receptores_proceso') || {}).value || '',
         recursos: (document.getElementById('id_recursos') || {}).value || '',
+        cargos_afectados: cargosCollect(),
+        riesgos: collectRiesgos(),
+        oportunidades: collectOportunidades(),
         informacion_documentada_extra: collectInfoExtra(),
         interaccion_procesos: (document.getElementById('id_interaccion_procesos') || {}).value || 'Todos los procesos interactúan',
         indicadores_vinc: selectedInds.map(function (it, i) {
@@ -490,85 +622,113 @@
             meta_valor_override: it.meta_valor_override || null,
           };
         }),
-        firmas: initialDatos.firmas || {},
+        firmas: (function () {
+          var f = Object.assign({}, initialDatos.firmas || {});
+          var elabNom = document.getElementById('id_elaborado_nombre');
+          var elabCar = document.getElementById('id_elaborado_cargo');
+          if (elabNom) f.elaborado_nombre = elabNom.value.trim();
+          if (elabCar) f.elaborado_cargo = elabCar.value.trim();
+          return f;
+        })(),
       };
 
       var outInput = document.getElementById('id_datos_dpr_json');
       if (outInput) outInput.value = JSON.stringify(payload);
     });
 
-    // 7. Selector con tags para Departamentos afectados + "Todos los departamentos"
+    // 7. Selector con tags para Cargos afectados (catálogo + entrada manual) + "Todos los cargos"
     var chkAfectaTodos = document.getElementById('id_afecta_todos');
-    var deptoSelect = document.getElementById('dpr-depto-select');
-    var deptoTags = document.getElementById('dpr-depto-tags');
-    var deptoHidden = document.getElementById('dpr-depto-hidden');
-    var initialDeptosIds = readJsonScript('dpr-initial-deptos-afectados', []);
-    var selectedDeptos = {};
+    var cargoSelect = document.getElementById('dpr-cargo-select');
+    var cargoManual = document.getElementById('dpr-cargo-manual');
+    var cargoAddBtn = document.getElementById('dpr-cargo-add-manual');
+    var cargoTags = document.getElementById('dpr-cargo-tags');
+    var cargoHidden = document.getElementById('dpr-cargo-hidden');
+    var initialCargos = readJsonScript('dpr-initial-cargos-afectados', []);
+    var selectedCargos = {}; // clave normalizada -> nombre visible
 
-    function renderDeptos() {
-      if (!deptoTags || !deptoHidden) return;
-      deptoTags.innerHTML = '';
-      deptoHidden.innerHTML = '';
-      Object.keys(selectedDeptos).forEach(function (id) {
-        var tag = el('span', { className: 'depto-tag' }, selectedDeptos[id]);
+    function addCargo(rawCargo) {
+      var nombre = String(rawCargo || '').trim().slice(0, 200);
+      if (!nombre) return false;
+      var key = nombre.toLocaleLowerCase();
+      if (selectedCargos[key]) return false;
+      selectedCargos[key] = nombre;
+      renderCargos();
+      return true;
+    }
+
+    function renderCargos() {
+      if (!cargoTags || !cargoHidden) return;
+      cargoTags.innerHTML = '';
+      cargoHidden.innerHTML = '';
+      Object.keys(selectedCargos).forEach(function (key) {
+        var cargoNombre = selectedCargos[key];
+        var tag = el('span', { className: 'depto-tag' }, cargoNombre);
         var btnRm = el('button', {
           type: 'button',
           className: 'depto-tag-remove',
           title: 'Quitar',
-          'aria-label': 'Quitar departamento',
+          'aria-label': 'Quitar cargo',
         });
         btnRm.appendChild(el('i', { className: 'fa-solid fa-xmark' }));
         btnRm.addEventListener('click', function () {
-          delete selectedDeptos[id];
-          renderDeptos();
+          delete selectedCargos[key];
+          renderCargos();
         });
         tag.appendChild(btnRm);
-        deptoTags.appendChild(tag);
-        deptoHidden.appendChild(el('input', {
+        cargoTags.appendChild(tag);
+        cargoHidden.appendChild(el('input', {
           type: 'hidden',
-          name: 'departamentos_afectados',
-          value: id,
+          name: 'cargos_afectados',
+          value: cargoNombre,
         }));
       });
     }
 
-    if (deptoSelect) {
-      if (Array.isArray(initialDeptosIds)) {
-        initialDeptosIds.forEach(function (rawId) {
-          var idStr = String(rawId || '');
-          if (!idStr) return;
-          for (var i = 0; i < deptoSelect.options.length; i++) {
-            var opt = deptoSelect.options[i];
-            if (opt.value === idStr) {
-              selectedDeptos[idStr] = opt.dataset.nombre || opt.textContent;
-              break;
-            }
+    if (cargoSelect || cargoManual) {
+      if (Array.isArray(initialCargos)) {
+        initialCargos.forEach(function (rawCargo) {
+          var nombre = String(rawCargo || '').trim().slice(0, 200);
+          if (nombre) selectedCargos[nombre.toLocaleLowerCase()] = nombre;
+        });
+      }
+      if (cargoSelect) {
+        cargoSelect.addEventListener('change', function () {
+          addCargo(cargoSelect.value);
+          cargoSelect.value = '';
+        });
+      }
+      var addManualCargo = function () {
+        if (!cargoManual) return;
+        addCargo(cargoManual.value);
+        cargoManual.value = '';
+        cargoManual.focus();
+      };
+      if (cargoAddBtn) {
+        cargoAddBtn.addEventListener('click', addManualCargo);
+      }
+      if (cargoManual) {
+        cargoManual.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            addManualCargo();
           }
         });
       }
-      deptoSelect.addEventListener('change', function () {
-        var val = deptoSelect.value;
-        if (!val) return;
-        if (!selectedDeptos[val]) {
-          var opt = deptoSelect.options[deptoSelect.selectedIndex];
-          selectedDeptos[val] = (opt && (opt.dataset.nombre || opt.textContent)) || val;
-          renderDeptos();
-        }
-        deptoSelect.value = '';
-      });
-      renderDeptos();
+      renderCargos();
     }
 
-    if (chkAfectaTodos && deptoSelect) {
+    if (chkAfectaTodos && (cargoSelect || cargoManual)) {
       var syncAfectaTodos = function () {
-        if (chkAfectaTodos.checked) {
-          selectedDeptos = {};
-          renderDeptos();
-          deptoSelect.value = '';
-          deptoSelect.disabled = true;
-        } else {
-          deptoSelect.disabled = false;
+        var dis = Boolean(chkAfectaTodos.checked);
+        if (dis) {
+          selectedCargos = {};
+          renderCargos();
+          if (cargoSelect) cargoSelect.value = '';
+          if (cargoManual) cargoManual.value = '';
         }
+        if (cargoSelect) cargoSelect.disabled = dis;
+        if (cargoManual) cargoManual.disabled = dis;
+        if (cargoAddBtn) cargoAddBtn.disabled = dis;
       };
       chkAfectaTodos.addEventListener('change', syncAfectaTodos);
       if (chkAfectaTodos.checked) syncAfectaTodos();

@@ -78,14 +78,10 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=${DEBUG:-False}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
-      - EMAIL_HOST=${EMAIL_HOST:-mailpit}
-      - EMAIL_PORT=${EMAIL_PORT:-1025}
-      - EMAIL_USE_TLS=${EMAIL_USE_TLS:-False}
     depends_on:
       - rabbitmq
       - redis
       - mongodb
-      - mailpit
     deploy:
       resources:
         limits:
@@ -106,15 +102,11 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=${DEBUG:-False}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
-      - EMAIL_HOST=${EMAIL_HOST:-mailpit}
-      - EMAIL_PORT=${EMAIL_PORT:-1025}
-      - EMAIL_USE_TLS=${EMAIL_USE_TLS:-False}
     depends_on:
       - rabbitmq
       - redis
       - mongodb
       - web
-      - mailpit
 
   # 6b. Celery Beat (Programador de tareas periódicas) — debe correr UNA sola instancia
   celery_beat:
@@ -131,24 +123,11 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=${DEBUG:-False}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
-      - EMAIL_HOST=${EMAIL_HOST:-mailpit}
-      - EMAIL_PORT=${EMAIL_PORT:-1025}
-      - EMAIL_USE_TLS=${EMAIL_USE_TLS:-False}
     depends_on:
       - rabbitmq
       - redis
       - mongodb
       - web
-      - mailpit
-
-  # 7. Mailpit (SMTP de captura para desarrollo)
-  mailpit:
-    image: axllent/mailpit
-    container_name: polidoc_mailpit
-    restart: always
-    ports:
-      - "1025:1025"   # SMTP
-      - "8025:8025"   # UI web -> http://localhost:8025
 
 volumes:
   rabbitmq_data:

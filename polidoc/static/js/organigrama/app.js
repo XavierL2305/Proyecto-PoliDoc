@@ -666,6 +666,41 @@
         });
       }
 
+      var autoFitBtn = document.getElementById('org-btn-autofit-nodes');
+      if (autoFitBtn) {
+        autoFitBtn.addEventListener('click', function () {
+          if (typeof PoliOrg.computeNodeAutoSize !== 'function') return;
+          var nodes = store.state.datos.nodes || [];
+          if (!nodes.length) return;
+          store.commitCheckpoint();
+          var changed = 0;
+          for (var i = 0; i < nodes.length; i++) {
+            var n = nodes[i];
+            var sz = PoliOrg.computeNodeAutoSize(n, { shrink: true });
+            if (sz.w !== n.w || sz.h !== n.h) {
+              store.updateNode(
+                n.id,
+                {
+                  w: sz.w,
+                  h: sz.h,
+                  x: store.snap(n.x - (sz.w - n.w) / 2),
+                  y: store.snap(n.y - (sz.h - n.h) / 2),
+                },
+                { silent: true, skipHistory: true }
+              );
+              changed += 1;
+            }
+          }
+          store.emit('render');
+          if (changed > 0) store.markDirty();
+          if (statusTextEl) {
+            statusTextEl.textContent = changed > 0
+              ? 'Se autoajustaron ' + changed + ' figura(s) a su texto'
+              : 'Todas las figuras ya están ajustadas a su texto';
+          }
+        });
+      }
+
       // === Modal Guardar y Versionamiento ===
       var saveBtn = document.getElementById('org-btn-save');
       var saveModal = document.getElementById('org-save-modal');

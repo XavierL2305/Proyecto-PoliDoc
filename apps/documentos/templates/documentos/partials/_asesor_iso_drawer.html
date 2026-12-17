@@ -1,0 +1,92 @@
+<div id="asesor-iso-backdrop" class="asesor-backdrop" aria-hidden="true"></div>
+
+<aside id="asesor-iso-drawer"
+       class="asesor-drawer"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="asesor-drawer-title"
+       aria-hidden="true"
+       inert>
+  <input type="hidden" id="asesor-iso-csrf" value="{{ csrf_token }}">
+
+  <header class="asesor-drawer-hd">
+    <div class="asesor-drawer-brand">
+      <div class="asesor-drawer-avatar" aria-hidden="true">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+      </div>
+      <div class="asesor-drawer-titles">
+        <h2 id="asesor-drawer-title">Asesor ISO 9001</h2>
+        <div class="asesor-drawer-sub">
+          <span class="asesor-pill-scope" id="asesor-scope-badge">
+            Alcance: {{ asesor_iso_nav.alcance|default:"general" }}
+          </span>
+          <span class="asesor-pill-context" id="asesor-context-chip" hidden></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="asesor-drawer-tools">
+      <button type="button" class="asesor-icon-btn" id="asesor-new-chat-btn" title="Nueva conversación" aria-label="Nueva conversación">
+        <i class="fa-solid fa-plus"></i>
+      </button>
+      <button type="button" class="asesor-icon-btn" id="asesor-history-toggle" title="Conversaciones recientes" aria-label="Conversaciones recientes" aria-expanded="false">
+        <i class="fa-solid fa-clock-rotate-left"></i>
+      </button>
+      <button type="button" class="asesor-icon-btn" id="asesor-drawer-close" title="Cerrar Asesor ISO" aria-label="Cerrar Asesor ISO">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+  </header>
+
+  <div class="asesor-history-panel" id="asesor-history-panel" hidden>
+    <div class="asesor-history-hd">
+      <strong>Conversaciones recientes</strong>
+      <small id="asesor-quota-label"></small>
+    </div>
+    <div class="asesor-history-list" id="asesor-history-list"></div>
+  </div>
+
+  <div class="asesor-chat-scroll" id="asesor-chat-scroll" aria-live="polite">
+    <div class="asesor-welcome" id="asesor-welcome">
+      <div class="asesor-welcome-glow" aria-hidden="true">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+      </div>
+      <h3>Tu Asesor SGC bajo ISO 9001:2015</h3>
+      <p>
+        Consulta documentos vigentes, analiza brechas de DPR o Contexto Anual y valida cumplimiento con datos reales de PoliDoc.
+      </p>
+    </div>
+
+    <div class="asesor-messages" id="asesor-messages"></div>
+  </div>
+
+  <div class="asesor-quick-prompts" id="asesor-quick-prompts"></div>
+
+  <footer class="asesor-drawer-ft">
+    {% if asesor_iso_nav.chat_habilitado %}
+    <form id="asesor-chat-form" class="asesor-composer">
+      <textarea id="asesor-chat-input"
+                class="asesor-textarea"
+                rows="1"
+                maxlength="2000"
+                placeholder="Pregunta al Asesor ISO (Enter para enviar)…"
+                aria-label="Consulta al Asesor ISO"></textarea>
+      <button type="submit" class="asesor-send-btn" id="asesor-chat-send" title="Enviar consulta" aria-label="Enviar consulta">
+        <i class="fa-solid fa-paper-plane"></i>
+      </button>
+    </form>
+    {% else %}
+    <div class="asesor-chat-disabled-note">
+      <i class="fa-solid fa-circle-info"></i>
+      <span>Chat libre desactivado en Configuración IA. Usa las acciones contextuales disponibles arriba.</span>
+    </div>
+    {% endif %}
+    <div class="asesor-disclaimer">
+      <i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>
+      <span>IA de apoyo ISO 9001: la aprobación y decisión final corresponde al responsable humano (cl. 5.1 / 9.3).</span>
+    </div>
+  </footer>
+</aside>
+
+{{ asesor_iso_nav|json_script:"asesor-nav-config" }}
+<script type="application/json" id="asesor-api-urls">{"chat":"{% url 'documentos:api_asesor_chat' %}","historial":"{% url 'documentos:api_asesor_historial' %}","nueva":"{% url 'documentos:api_asesor_nueva_conversacion' %}","briefing_9_3":"{% url 'documentos:api_asesor_briefing_9_3' %}"}</script>

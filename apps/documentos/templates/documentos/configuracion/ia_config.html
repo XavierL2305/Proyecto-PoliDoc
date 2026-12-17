@@ -1,0 +1,709 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Configuración de Inteligencia Artificial - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ia-cfg-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .ia-cfg-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .ia-cfg-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+  .ia-cfg-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .ia-cfg-span-2 {
+    grid-column: span 2;
+  }
+  .ia-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .ia-card-hd {
+    padding: 0.95rem 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .ia-card-hd h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--color-text);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ia-card-bd {
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .ia-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    padding: 0.85rem 1rem;
+  }
+  .ia-status-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .ia-feedback {
+    border-radius: var(--radius);
+    padding: 0.7rem 0.95rem;
+    font-size: 0.85rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-bg);
+  }
+  .ia-feedback--ok {
+    border-color: rgba(16, 185, 129, 0.45);
+    color: var(--color-success);
+  }
+  .ia-feedback--error {
+    border-color: rgba(239, 68, 68, 0.45);
+    color: var(--color-danger);
+  }
+  .ia-switch-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .ia-switch-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.9rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    cursor: pointer;
+    transition: border-color var(--transition), background-color var(--transition);
+  }
+  .ia-switch-item:hover {
+    border-color: var(--color-primary);
+  }
+  .ia-switch-item:has(.ia-toggle:checked) {
+    border-color: rgba(37, 99, 235, 0.45);
+    background: var(--color-primary-light);
+  }
+  [data-theme="dark"] .ia-switch-item:has(.ia-toggle:checked) {
+    border-color: rgba(96, 165, 250, 0.45);
+    background: rgba(96, 165, 250, 0.08);
+  }
+  .ia-switch-item--master {
+    border-left: 4px solid var(--color-primary);
+  }
+  .ia-switch-text strong {
+    display: block;
+    font-size: 0.88rem;
+    color: var(--color-text);
+  }
+  .ia-switch-text small {
+    display: block;
+    font-size: 0.77rem;
+    color: var(--color-muted);
+  }
+  .ia-switch-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-shrink: 0;
+  }
+  .ia-toggle {
+    -webkit-appearance: none;
+    appearance: none;
+    position: relative;
+    width: 42px;
+    height: 24px;
+    min-width: 42px;
+    margin: 0;
+    padding: 0;
+    border-radius: 999px;
+    background-color: var(--color-border);
+    border: 1px solid var(--color-border);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--transition), border-color var(--transition), box-shadow var(--transition);
+  }
+  .ia-toggle::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform var(--transition);
+  }
+  .ia-toggle:checked {
+    background-color: var(--color-primary);
+    border-color: var(--color-primary);
+  }
+  .ia-toggle:checked::after {
+    transform: translateX(18px);
+  }
+  .ia-toggle:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+  }
+  .ia-model-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+  }
+  .ia-model-select-line {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .ia-model-select-line select {
+    flex: 1;
+    min-width: 0;
+  }
+  .ia-two-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+  .ia-roles-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .ia-role-check {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    font-size: 0.84rem;
+    color: var(--color-text);
+    cursor: pointer;
+    transition: border-color var(--transition), background-color var(--transition);
+  }
+  .ia-role-check:hover {
+    border-color: var(--color-primary);
+  }
+  .ia-role-check:has(.form-checkbox:checked) {
+    border-color: var(--color-primary);
+    background: var(--color-primary-light);
+  }
+  [data-theme="dark"] .ia-role-check:has(.form-checkbox:checked) {
+    background: rgba(96, 165, 250, 0.12);
+  }
+  .ia-role-check .form-checkbox {
+    margin-top: 0;
+    flex-shrink: 0;
+  }
+  .ia-kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+  .ia-kpi-box {
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    padding: 0.85rem 1rem;
+  }
+  .ia-kpi-box strong {
+    display: block;
+    font-size: 1.35rem;
+    color: var(--color-text);
+    line-height: 1.1;
+  }
+  .ia-kpi-box span {
+    font-size: 0.76rem;
+    color: var(--color-muted);
+  }
+  .ia-field-error {
+    color: var(--color-danger);
+    font-size: 0.78rem;
+    margin-top: 0.25rem;
+  }
+  .ia-help {
+    font-size: 0.76rem;
+    color: var(--color-muted);
+    margin: 0;
+  }
+  .ia-save-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 1rem 1.25rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+  }
+  @media (max-width: 1024px) {
+    .ia-cfg-grid { grid-template-columns: 1fr; }
+    .ia-cfg-span-2 { grid-column: span 1; }
+    .ia-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .ia-two-cols, .ia-roles-grid, .ia-kpi-strip { grid-template-columns: 1fr; }
+  }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="ia-cfg-wrap">
+  <div class="ia-cfg-head">
+    <div>
+      <a href="{% url 'documentos:configuracion' %}" class="btn btn--ghost btn--sm" style="margin-bottom: 0.5rem;">
+        <i class="fa-solid fa-arrow-left"></i> Volver a Configuración
+      </a>
+      <h1 style="margin:0;">Configuración de Inteligencia Artificial (Gemini)</h1>
+      <div class="ia-cfg-badges">
+        <span class="badge {% if cfg.ia_habilitada and cfg.tiene_key %}badge--success{% else %}badge--warning{% endif %}">
+          {% if cfg.ia_habilitada and cfg.tiene_key %}IA Activa{% elif not cfg.tiene_key %}Falta GEMINI_API_KEY{% else %}IA Pausada{% endif %}
+        </span>
+        <span class="badge badge--info">
+          Origen: {% if cfg.origen == 'bd' %}Panel Admin (BD){% else %}Variables .env (inicial){% endif %}
+        </span>
+        <span class="badge badge--secondary">
+          SDK google-genai {{ estado.sdk_version }}
+        </span>
+        {% if cfg.actualizado_en %}
+        <span class="badge badge--secondary">
+          Editado {{ cfg.actualizado_en|date:"d/m/Y H:i" }}{% if cfg.actualizado_por_nombre %} por {{ cfg.actualizado_por_nombre }}{% endif %}
+        </span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <section class="ia-card" aria-label="Conexión y catálogo de modelos Gemini">
+    <div class="ia-card-hd">
+      <h2><i class="fa-solid fa-plug-circle-check" style="color: var(--color-primary);"></i> Estado y conexión segura</h2>
+      <div class="ia-status-actions">
+        <button type="button" class="btn btn--ghost btn--sm" id="btn-probar-ia-principal"
+                data-url="{% url 'documentos:api_ia_probar_conexion' %}">
+          <i class="fa-solid fa-bolt"></i> Probar modelo seleccionado
+        </button>
+        <button type="button" class="btn btn--primary btn--sm" id="btn-actualizar-modelos"
+                data-url="{% url 'documentos:api_ia_actualizar_modelos' %}">
+          <i class="fa-solid fa-rotate"></i> Actualizar modelos desde Gemini
+        </button>
+      </div>
+    </div>
+    <div class="ia-card-bd">
+      <div class="ia-status-row">
+        <div>
+          <strong style="font-size:0.88rem; color:var(--color-text);">Credencial GEMINI_API_KEY (solo en servidor <code>.env</code>)</strong>
+          <p class="ia-help">
+            {% if cfg.tiene_key %}
+              Clave detectada: <strong>{{ cfg.key_prefijo }}</strong>. Nunca se almacena ni se expone en base de datos.
+            {% else %}
+              No hay <code>GEMINI_API_KEY</code> configurada en <code>.env</code>. Configúrala en el servidor para habilitar llamadas a Gemini.
+            {% endif %}
+          </p>
+        </div>
+        <span class="badge {% if cfg.tiene_key %}badge--success{% else %}badge--danger{% endif %}">
+          {% if cfg.tiene_key %}API Key presente{% else %}Sin API Key{% endif %}
+        </span>
+      </div>
+      {% if cfg.modelos_actualizados_en %}
+      <p class="ia-help" id="ia-catalogo-timestamp">
+        Última sincronización de modelos compatibles desde Google AI Studio: <strong>{{ cfg.modelos_actualizados_en|date:"d/m/Y H:i" }}</strong> ({{ cfg.modelos_cacheados|length }} modelos compatibles en caché).
+      </p>
+      {% else %}
+      <p class="ia-help" id="ia-catalogo-timestamp">
+        Mostrando modelos recomendados preinstalados. Usa <strong>Actualizar modelos desde Gemini</strong> para consultar los disponibles en tu cuenta.
+      </p>
+      {% endif %}
+      <div id="ia-conexion-feedback" class="ia-feedback" hidden></div>
+    </div>
+  </section>
+
+  <form method="post" id="form-ia-config" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+    <div class="ia-feedback ia-feedback--error" style="margin-bottom: 1rem;">
+      {{ form.non_field_errors }}
+    </div>
+    {% endif %}
+
+    <div class="ia-cfg-grid">
+      <section class="ia-card">
+        <div class="ia-card-hd">
+          <h2><i class="fa-solid fa-sliders" style="color: var(--color-primary);"></i> Módulos e interruptores</h2>
+        </div>
+        <div class="ia-card-bd">
+          <div class="ia-switch-list">
+            <label class="ia-switch-item ia-switch-item--master">
+              <div class="ia-switch-text">
+                <strong>Habilitar Inteligencia Artificial (Interruptor global)</strong>
+                <small>Apaga de inmediato toda función de IA en PoliDoc sin reiniciar contenedores.</small>
+              </div>
+              <div class="ia-switch-meta">
+                <input type="checkbox" class="ia-toggle" name="ia_habilitada" {% if form.ia_habilitada.value %}checked{% endif %}>
+              </div>
+            </label>
+
+            <label class="ia-switch-item">
+              <div class="ia-switch-text">
+                <strong>Resúmenes de documentos</strong>
+                <small>Generación y actualización de resúmenes JSON sobre PDFs autorizados.</small>
+              </div>
+              <div class="ia-switch-meta">
+                <span class="badge badge--success">Operativo</span>
+                <input type="checkbox" class="ia-toggle" name="resumen_habilitado" {% if form.resumen_habilitado.value %}checked{% endif %}>
+              </div>
+            </label>
+
+            <label class="ia-switch-item">
+              <div class="ia-switch-text">
+                <strong>Asesor contextual DPR (SGC-FOR-017)</strong>
+                <small>Pre-auditoría de coherencia entre objetivo, SIPOC, riesgos e indicadores.</small>
+              </div>
+              <div class="ia-switch-meta">
+                <span class="badge badge--success">Operativo</span>
+                <input type="checkbox" class="ia-toggle" name="asesor_dpr_habilitado" {% if form.asesor_dpr_habilitado.value %}checked{% endif %}>
+              </div>
+            </label>
+
+            <label class="ia-switch-item">
+              <div class="ia-switch-text">
+                <strong>Asesor Contexto Anual (FODA / PTR / PAO)</strong>
+                <small>Sugerencia de cruces FODA y borradores de mitigación para riesgos altos.</small>
+              </div>
+              <div class="ia-switch-meta">
+                <span class="badge badge--success">Operativo</span>
+                <input type="checkbox" class="ia-toggle" name="asesor_contexto_habilitado" {% if form.asesor_contexto_habilitado.value %}checked{% endif %}>
+              </div>
+            </label>
+
+            <label class="ia-switch-item">
+              <div class="ia-switch-text">
+                <strong>Briefing Dirección ISO 9.3</strong>
+                <small>Resumen ejecutivo multi-departamento para GG, SGC y Auditoría.</small>
+              </div>
+              <div class="ia-switch-meta">
+                <span class="badge badge--success">Operativo</span>
+                <input type="checkbox" class="ia-toggle" name="briefing_direccion_habilitado" {% if form.briefing_direccion_habilitado.value %}checked{% endif %}>
+              </div>
+            </label>
+
+            <label class="ia-switch-item">
+              <div class="ia-switch-text">
+                <strong>Chat Asesor ISO 9001</strong>
+                <small>Asistente conversacional de solo lectura sujeto al alcance de cada rol.</small>
+              </div>
+              <div class="ia-switch-meta">
+                <span class="badge badge--success">Operativo</span>
+                <input type="checkbox" class="ia-toggle" name="chat_asesor_habilitado" {% if form.chat_asesor_habilitado.value %}checked{% endif %}>
+              </div>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="ia-card">
+        <div class="ia-card-hd">
+          <h2><i class="fa-solid fa-microchip" style="color: var(--color-primary);"></i> Selección de modelos Gemini</h2>
+        </div>
+        <div class="ia-card-bd">
+          <div class="ia-model-row" data-model-group="modelo_principal">
+            <label class="form-label" for="{{ form.modelo_principal.id_for_label }}">Modelo principal *</label>
+            <div class="ia-model-select-line">
+              <select name="modelo_principal" id="{{ form.modelo_principal.id_for_label }}" class="form-input js-model-select" data-custom-target="wrap-custom-principal">
+                {% for val, label in form.modelo_principal.field.choices %}
+                <option value="{{ val }}" {% if form.modelo_principal.value == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn--ghost btn--sm js-test-model" data-select-id="{{ form.modelo_principal.id_for_label }}" data-custom-id="{{ form.modelo_principal_custom.id_for_label }}" data-url="{% url 'documentos:api_ia_probar_conexion' %}" title="Probar este modelo">
+                <i class="fa-solid fa-play"></i>
+              </button>
+            </div>
+            <div id="wrap-custom-principal" {% if form.modelo_principal.value != valor_custom %}hidden{% endif %}>
+              <input type="text" name="modelo_principal_custom" id="{{ form.modelo_principal_custom.id_for_label }}" value="{{ form.modelo_principal_custom.value|default:'' }}" class="form-input" placeholder="Ej. gemini-4-hydrogen">
+            </div>
+            {% if form.modelo_principal.errors %}<div class="ia-field-error">{{ form.modelo_principal.errors|join:", " }}</div>{% endif %}
+            {% if form.modelo_principal_custom.errors %}<div class="ia-field-error">{{ form.modelo_principal_custom.errors|join:", " }}</div>{% endif %}
+            <p class="ia-help">Se usa por defecto en resúmenes documentales y consultas del Asesor ISO.</p>
+          </div>
+
+          <div class="ia-model-row" data-model-group="modelo_fallback">
+            <label class="form-label" for="{{ form.modelo_fallback.id_for_label }}">Modelo fallback (respaldo)</label>
+            <div class="ia-model-select-line">
+              <select name="modelo_fallback" id="{{ form.modelo_fallback.id_for_label }}" class="form-input js-model-select" data-custom-target="wrap-custom-fallback">
+                {% for val, label in form.modelo_fallback.field.choices %}
+                <option value="{{ val }}" {% if form.modelo_fallback.value == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn--ghost btn--sm js-test-model" data-select-id="{{ form.modelo_fallback.id_for_label }}" data-custom-id="{{ form.modelo_fallback_custom.id_for_label }}" data-url="{% url 'documentos:api_ia_probar_conexion' %}" title="Probar este modelo">
+                <i class="fa-solid fa-play"></i>
+              </button>
+            </div>
+            <div id="wrap-custom-fallback" {% if form.modelo_fallback.value != valor_custom %}hidden{% endif %}>
+              <input type="text" name="modelo_fallback_custom" id="{{ form.modelo_fallback_custom.id_for_label }}" value="{{ form.modelo_fallback_custom.value|default:'' }}" class="form-input" placeholder="Ej. gemini-3.5-flash-lite">
+            </div>
+            {% if form.modelo_fallback.errors %}<div class="ia-field-error">{{ form.modelo_fallback.errors|join:", " }}</div>{% endif %}
+            {% if form.modelo_fallback_custom.errors %}<div class="ia-field-error">{{ form.modelo_fallback_custom.errors|join:", " }}</div>{% endif %}
+            <p class="ia-help">Se activa automáticamente cuando el modelo principal devuelve error 429/503.</p>
+          </div>
+
+          <div class="ia-model-row" data-model-group="modelo_avanzado">
+            <label class="form-label" for="{{ form.modelo_avanzado.id_for_label }}">Modelo avanzado (Briefing Dirección 9.3)</label>
+            <div class="ia-model-select-line">
+              <select name="modelo_avanzado" id="{{ form.modelo_avanzado.id_for_label }}" class="form-input js-model-select" data-custom-target="wrap-custom-avanzado">
+                {% for val, label in form.modelo_avanzado.field.choices %}
+                <option value="{{ val }}" {% if form.modelo_avanzado.value == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn--ghost btn--sm js-test-model" data-select-id="{{ form.modelo_avanzado.id_for_label }}" data-custom-id="{{ form.modelo_avanzado_custom.id_for_label }}" data-url="{% url 'documentos:api_ia_probar_conexion' %}" title="Probar este modelo">
+                <i class="fa-solid fa-play"></i>
+              </button>
+            </div>
+            <div id="wrap-custom-avanzado" {% if form.modelo_avanzado.value != valor_custom %}hidden{% endif %}>
+              <input type="text" name="modelo_avanzado_custom" id="{{ form.modelo_avanzado_custom.id_for_label }}" value="{{ form.modelo_avanzado_custom.value|default:'' }}" class="form-input" placeholder="Ej. gemini-4-neon">
+            </div>
+            {% if form.modelo_avanzado.errors %}<div class="ia-field-error">{{ form.modelo_avanzado.errors|join:", " }}</div>{% endif %}
+            {% if form.modelo_avanzado_custom.errors %}<div class="ia-field-error">{{ form.modelo_avanzado_custom.errors|join:", " }}</div>{% endif %}
+            <p class="ia-help">Opcional. Si se deja vacío, utiliza el modelo principal para optimizar costos.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="ia-card">
+        <div class="ia-card-hd">
+          <h2><i class="fa-solid fa-gauge-high" style="color: var(--color-primary);"></i> Cuotas por rol y parámetros operativos</h2>
+        </div>
+        <div class="ia-card-bd">
+          <div class="ia-two-cols">
+            <div>
+              <label class="form-label" for="{{ form.cuota_trabajador.id_for_label }}">Cuota diaria Trabajador</label>
+              <input type="number" name="cuota_trabajador" id="{{ form.cuota_trabajador.id_for_label }}" value="{{ form.cuota_trabajador.value }}" min="0" max="10000" class="form-input">
+              {% if form.cuota_trabajador.errors %}<div class="ia-field-error">{{ form.cuota_trabajador.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.cuota_coordinador.id_for_label }}">Cuota diaria Coordinador</label>
+              <input type="number" name="cuota_coordinador" id="{{ form.cuota_coordinador.id_for_label }}" value="{{ form.cuota_coordinador.value }}" min="0" max="10000" class="form-input">
+              {% if form.cuota_coordinador.errors %}<div class="ia-field-error">{{ form.cuota_coordinador.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.cuota_jefe.id_for_label }}">Cuota diaria Jefe</label>
+              <input type="number" name="cuota_jefe" id="{{ form.cuota_jefe.id_for_label }}" value="{{ form.cuota_jefe.value }}" min="0" max="10000" class="form-input">
+              {% if form.cuota_jefe.errors %}<div class="ia-field-error">{{ form.cuota_jefe.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.cuota_estrategico.id_for_label }}">Cuota GG / SGC / Auditoría</label>
+              <input type="number" name="cuota_estrategico" id="{{ form.cuota_estrategico.id_for_label }}" value="{{ form.cuota_estrategico.value }}" min="0" max="10000" class="form-input">
+              {% if form.cuota_estrategico.errors %}<div class="ia-field-error">{{ form.cuota_estrategico.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.cuota_administrador.id_for_label }}">Cuota Administrador (0 = sin límite)</label>
+              <input type="number" name="cuota_administrador" id="{{ form.cuota_administrador.id_for_label }}" value="{{ form.cuota_administrador.value }}" min="0" max="10000" class="form-input">
+              {% if form.cuota_administrador.errors %}<div class="ia-field-error">{{ form.cuota_administrador.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.tope_global_diario.id_for_label }}">Tope global diario institucional</label>
+              <input type="number" name="tope_global_diario" id="{{ form.tope_global_diario.id_for_label }}" value="{{ form.tope_global_diario.value }}" min="0" max="100000" class="form-input">
+              {% if form.tope_global_diario.errors %}<div class="ia-field-error">{{ form.tope_global_diario.errors|join:", " }}</div>{% endif %}
+            </div>
+          </div>
+
+          <div>
+            <span class="form-label">Roles habilitados para el Asesor IA ISO</span>
+            <p class="ia-help" style="margin-bottom: 0.45rem;">
+              Controla qué roles pueden ver y usar el Asesor ISO (chat, análisis DPR, Contexto Anual y Briefing 9.3).
+            </p>
+            <div class="ia-roles-grid">
+              {% with seleccionados=form.roles_chat_permitidos.value %}
+              {% for rol_id, rol_nombre in roles_opciones %}
+              <label class="ia-role-check">
+                <input type="checkbox" class="form-checkbox" name="roles_chat_permitidos" value="{{ rol_id }}" {% if seleccionados and rol_id in seleccionados %}checked{% endif %}>
+                <span>{{ rol_nombre }}</span>
+              </label>
+              {% endfor %}
+              {% endwith %}
+            </div>
+          </div>
+
+          <div class="ia-two-cols" style="padding-top: 0.4rem; border-top: 1px solid var(--color-border);">
+            <div>
+              <label class="form-label" for="{{ form.temperatura.id_for_label }}">Temperatura (0.00 a 0.50)</label>
+              <input type="number" step="0.05" min="0.00" max="0.50" name="temperatura" id="{{ form.temperatura.id_for_label }}" value="{{ form.temperatura.value|default:'0.20' }}" class="form-input">
+              {% if form.temperatura.errors %}<div class="ia-field-error">{{ form.temperatura.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.max_tokens.id_for_label }}">Máximo de tokens (512 a 16384)</label>
+              <input type="number" min="512" max="16384" name="max_tokens" id="{{ form.max_tokens.id_for_label }}" value="{{ form.max_tokens.value }}" class="form-input">
+              {% if form.max_tokens.errors %}<div class="ia-field-error">{{ form.max_tokens.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.reintentos.id_for_label }}">Reintentos automáticos (1 a 6)</label>
+              <input type="number" min="1" max="6" name="reintentos" id="{{ form.reintentos.id_for_label }}" value="{{ form.reintentos.value }}" class="form-input">
+              {% if form.reintentos.errors %}<div class="ia-field-error">{{ form.reintentos.errors|join:", " }}</div>{% endif %}
+            </div>
+            <div>
+              <label class="form-label" for="{{ form.max_mb_archivo.id_for_label }}">Peso máximo archivo PDF (1 a 50 MB)</label>
+              <input type="number" min="1" max="50" name="max_mb_archivo" id="{{ form.max_mb_archivo.id_for_label }}" value="{{ form.max_mb_archivo.value }}" class="form-input">
+              {% if form.max_mb_archivo.errors %}<div class="ia-field-error">{{ form.max_mb_archivo.errors|join:", " }}</div>{% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="ia-card">
+        <div class="ia-card-hd">
+          <h2><i class="fa-solid fa-shield-halved" style="color: var(--color-primary);"></i> Privacidad y contexto institucional</h2>
+        </div>
+        <div class="ia-card-bd">
+          <div class="ia-feedback">
+            <strong style="display:block; margin-bottom:0.2rem;"><i class="fa-solid fa-lock"></i> Documentos <code>Restringido</code> bloqueados en servidor</strong>
+            Ningún documento clasificado como <strong>Restringido</strong> puede enviarse a Gemini, sin excepción. El control de acceso de usuario (<code>puede_ver_documento</code>) siempre prevalece.
+          </div>
+
+          <label class="ia-switch-item">
+            <div class="ia-switch-text">
+              <strong>Permitir analizar documentos <code>Confidencial</code></strong>
+              <small>Déjalo desactivado salvo aprobación expresa de Dirección. Por defecto solo se analizan documentos Públicos e Internos.</small>
+            </div>
+            <div class="ia-switch-meta">
+              <input type="checkbox" class="ia-toggle" name="permitir_confidencial" {% if form.permitir_confidencial.value %}checked{% endif %}>
+            </div>
+          </label>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label class="form-label" for="{{ form.contexto_institucional.id_for_label }}">Contexto institucional del SGC (opcional)</label>
+              <small class="ia-help" id="ia-ctx-counter">0 / 1500</small>
+            </div>
+            <textarea name="contexto_institucional" id="{{ form.contexto_institucional.id_for_label }}" rows="5" maxlength="1500" class="form-input form-textarea" placeholder="Ej.: Grupo Policlínica Táchira (PTCA, PTH, FP, FS). Sistema de Gestión de Calidad bajo norma ISO 9001:2015 en servicios clínico-asistenciales y administrativos.">{{ form.contexto_institucional.value|default:'' }}</textarea>
+            {% if form.contexto_institucional.errors %}<div class="ia-field-error">{{ form.contexto_institucional.errors|join:", " }}</div>{% endif %}
+            <p class="ia-help" style="margin-top:0.3rem;">Este contexto complementa las indicaciones del Asesor ISO sin reemplazar las reglas de seguridad anti-alucinación.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="ia-card ia-cfg-span-2">
+        <div class="ia-card-hd">
+          <h2><i class="fa-solid fa-chart-column" style="color: var(--color-primary);"></i> Monitor de consumo IA (últimos 30 días)</h2>
+        </div>
+        <div class="ia-card-bd">
+          <div class="ia-kpi-strip">
+            <div class="ia-kpi-box">
+              <strong>{{ metricas.peticiones_hoy }}{% if metricas.tope_global_diario %} / {{ metricas.tope_global_diario }}{% endif %}</strong>
+              <span>Peticiones hoy {% if metricas.tope_global_diario %}({{ metricas.pct_tope }}% del tope){% else %}(sin tope global){% endif %}</span>
+            </div>
+            <div class="ia-kpi-box">
+              <strong>{{ metricas.total_30d }}</strong>
+              <span>Peticiones totales (30 días)</span>
+            </div>
+            <div class="ia-kpi-box">
+              <strong>{{ metricas.tasa_exito }}%</strong>
+              <span>Tasa de éxito (30 días)</span>
+            </div>
+            <div class="ia-kpi-box">
+              <strong>{{ metricas.errores_30d }}</strong>
+              <span>Fallos registrados (30 días)</span>
+            </div>
+          </div>
+
+          <div class="ia-two-cols">
+            <div>
+              <h3 style="font-size:0.88rem; margin:0 0 0.5rem;">Consumo por módulo (30d)</h3>
+              {% if metricas.por_operacion %}
+              <div class="table-wrapper">
+                <table class="table">
+                  <thead><tr><th>Módulo</th><th>Total</th><th>Exitosas</th></tr></thead>
+                  <tbody>
+                    {% for item in metricas.por_operacion %}
+                    <tr>
+                      <td>{{ item.etiqueta }}</td>
+                      <td><strong>{{ item.total }}</strong></td>
+                      <td>{{ item.exitosas }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              {% else %}
+              <p class="ia-help">Aún no hay peticiones IA registradas en los últimos 30 días.</p>
+              {% endif %}
+            </div>
+            <div>
+              <h3 style="font-size:0.88rem; margin:0 0 0.5rem;">Usuarios con mayor uso (30d)</h3>
+              {% if metricas.top_usuarios %}
+              <div class="table-wrapper">
+                <table class="table">
+                  <thead><tr><th>Usuario</th><th>Depto</th><th>Peticiones</th></tr></thead>
+                  <tbody>
+                    {% for u in metricas.top_usuarios %}
+                    <tr>
+                      <td>{{ u.usuario__first_name }} {{ u.usuario__last_name|default:"" }} <small class="ia-help">({{ u.usuario__username }})</small></td>
+                      <td>{{ u.usuario__perfil__departamento__codigo|default:"—" }}</td>
+                      <td><strong>{{ u.total }}</strong></td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              {% else %}
+              <p class="ia-help">Sin actividad registrada por usuario todavía.</p>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="ia-save-bar" style="margin-top: 1.25rem;">
+      <p class="ia-help">Cada cambio queda auditado en el registro ISO de PoliDoc con trazabilidad antes → después.</p>
+      <div style="display:flex; gap:0.65rem; flex-wrap:wrap;">
+        <a href="{% url 'documentos:configuracion' %}" class="btn btn--ghost">Cancelar</a>
+        <button type="submit" class="btn btn--primary">
+          <i class="fa-solid fa-floppy-disk"></i> Guardar configuración IA
+        </button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script defer src="{% static 'js/ia_config.js' %}?v=1"></script>
+{% endblock %}

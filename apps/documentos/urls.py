@@ -1,10 +1,12 @@
 from django.urls import path
 from . import views
 from . import api
+from . import views_asesor_iso
 from . import views_contexto
 from . import views_dpr
 from . import views_empresas
 from . import views_hub_formatos
+from . import views_ia_config
 from . import views_indicadores
 from . import views_organigrama
 
@@ -202,19 +204,24 @@ urlpatterns = [
     path('api/indicadores/buscar/', views_indicadores.api_indicadores_buscar, name='api_indicadores_buscar'),
     path('api/indicadores/crear/', views_indicadores.api_indicador_crear, name='api_indicador_crear'),
     path('dpr/<uuid:documento_id>/modificar/', views_dpr.dpr_modificar, name='dpr_modificar'),
+    path('dpr/<uuid:documento_id>/riesgos-oportunidades/', views_dpr.dpr_adecuar_riesgos_oportunidades, name='dpr_adecuar_riesgos_oportunidades'),
 
     # Fase 0: Contexto Anual de la Organización (Porter + PESTEL -> FODA -> Riesgos -> PTR/PAO)
     path('contexto-anual/', views_contexto.contexto_lista, name='contexto_lista'),
     path('contexto-anual/iniciar/', views_contexto.contexto_iniciar, name='contexto_iniciar'),
+    path('contexto-anual/consolidado/iniciar/', views_contexto.contexto_iniciar_consolidado, name='contexto_iniciar_consolidado'),
     path('contexto-anual/accesos/', views_contexto.contexto_accesos, name='contexto_accesos'),
     path('contexto-anual/accesos/<int:acceso_id>/revocar/', views_contexto.contexto_acceso_revocar, name='contexto_acceso_revocar'),
     path('contexto-anual/<uuid:analisis_uuid>/', views_contexto.contexto_workspace, name='contexto_workspace'),
     path('contexto-anual/<uuid:analisis_uuid>/estado/', views_contexto.contexto_cambiar_estado, name='contexto_cambiar_estado'),
     path('contexto-anual/<uuid:analisis_uuid>/descargar/<str:formato>/', views_contexto.contexto_descargar, name='contexto_descargar'),
+    path('api/contexto-anual/estilo/', views_contexto.api_contexto_estilo, name='api_contexto_estilo'),
     path('api/contexto-anual/<uuid:analisis_uuid>/factores/', views_contexto.api_contexto_guardar_factores, name='api_contexto_guardar_factores'),
     path('api/contexto-anual/<uuid:analisis_uuid>/riesgos/', views_contexto.api_contexto_guardar_riesgos, name='api_contexto_guardar_riesgos'),
     path('api/contexto-anual/<uuid:analisis_uuid>/planes/', views_contexto.api_contexto_guardar_planes, name='api_contexto_guardar_planes'),
     path('api/contexto-anual/<uuid:analisis_uuid>/meta/', views_contexto.api_contexto_guardar_meta, name='api_contexto_guardar_meta'),
+    path('api/contexto-anual/<uuid:analisis_uuid>/decidir-aporte/', views_contexto.api_contexto_decidir_aporte, name='api_contexto_decidir_aporte'),
+    path('api/contexto-anual/<uuid:analisis_uuid>/sincronizar-dprs/', views_contexto.api_contexto_sincronizar_dprs, name='api_contexto_sincronizar_dprs'),
 
     # Detalle, editar, eliminar (genérico - DEBE ir después de rutas específicas)
     path('<str:tipo>/<uuid:documento_id>/', views.detalle_documento, name='detalle'),
@@ -308,6 +315,17 @@ urlpatterns = [
     path('configuracion/empresas/api/mover-departamento/', views_empresas.api_empresa_mover_departamento, name='api_empresa_mover_departamento'),
     path('configuracion/transferencia-masiva/', views.transferencia_masiva, name='transferencia_masiva'),
     path('configuracion/roles-permisos/', views.roles_permisos, name='roles_permisos'),
+    path('configuracion/ia/', views_ia_config.configuracion_ia, name='configuracion_ia'),
+    path('configuracion/ia/api/probar-conexion/', views_ia_config.api_ia_probar_conexion, name='api_ia_probar_conexion'),
+    path('configuracion/ia/api/actualizar-modelos/', views_ia_config.api_ia_actualizar_modelos, name='api_ia_actualizar_modelos'),
+
+    # Asesor IA ISO 9001 (Contextual embebido, chat y APIs)
+    path('asesor-iso/api/dpr/<uuid:documento_id>/', views_asesor_iso.api_asesor_dpr, name='api_asesor_dpr'),
+    path('asesor-iso/api/contexto/<uuid:analisis_uuid>/', views_asesor_iso.api_asesor_contexto, name='api_asesor_contexto'),
+    path('asesor-iso/api/briefing-9-3/', views_asesor_iso.api_asesor_briefing_9_3, name='api_asesor_briefing_9_3'),
+    path('asesor-iso/api/chat/', views_asesor_iso.api_asesor_chat, name='api_asesor_chat'),
+    path('asesor-iso/api/historial/', views_asesor_iso.api_asesor_historial, name='api_asesor_historial'),
+    path('asesor-iso/api/nueva/', views_asesor_iso.api_asesor_nueva_conversacion, name='api_asesor_nueva_conversacion'),
     path('configuracion/formatos/', views.formatos_lista, name='formatos_lista'),
     path('configuracion/formatos/api/siguiente-codigo/', views_hub_formatos.api_formato_siguiente_codigo, name='api_formato_siguiente_codigo'),
     path('configuracion/formatos/nuevo/', views.formato_crear, name='formato_crear'),

@@ -1077,6 +1077,44 @@ class OptimizacionLote2AutenticacionTest(BaseDocumentosTest):
             propios.filter(estado='borrador').count(),
         )
 
+    def test_dashboard_muestra_tipo_scroll_vertical_y_boton_ver(self):
+        from django.urls import reverse
+        from documentos.models import Documento, VersionDocumento
+
+        tipo_proc, _ = TipoDocumento.objects.get_or_create(
+            key='procedimiento',
+            defaults={'codigo': 'PRO', 'nombre': 'Procedimiento', 'activo': True},
+        )
+        doc = Documento.objects.create(
+            tipo=tipo_proc,
+            codigo='TI-PRO-955',
+            nombre='Procedimiento Dashboard Scroll',
+            estado='activo',
+            clasificacion='interno',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            version_actual='1',
+        )
+        VersionDocumento.objects.create(
+            documento=doc,
+            numero_version='1',
+            activa=True,
+            creado_por=self.user_jefe_ti,
+        )
+
+        self.client.force_login(self.user_jefe_ti)
+        resp = self.client.get('/inicio/')
+        self.assertEqual(resp.status_code, 200)
+        url_det = reverse('documentos:detalle', args=[doc.tipo_id, doc.uuid])
+        self.assertContains(resp, 'dashboard-recent-table')
+        self.assertContains(resp, 'title="Procedimiento"')
+        self.assertContains(resp, '>PRO</span>')
+        self.assertContains(resp, 'title="Procedimiento Dashboard Scroll"')
+        self.assertContains(resp, f'href="{url_det}"')
+        self.assertContains(resp, 'title="Ver documento"')
+        self.assertContains(resp, 'Procedimiento: Procedimiento Dashboard Scroll')
+        self.assertNotContains(resp, '<p class="activity-text">: ')
+
     def test_gestionar_usuarios_sin_warning_paginacion_y_conteos_exactos(self):
         import warnings
         from django.core.paginator import UnorderedObjectListWarning
@@ -1264,4 +1302,296 @@ class FotoPerfilOptimizacionLote3Test(BaseDocumentosTest):
         )
         self.assertFalse(form.is_valid())
         self.assertIn('El archivo no es una imagen válida.', form.errors['foto_perfil'])
+
+    def test_guardar_contexto_estilo_en_preferencias_perfil(self):
+        from django.urls import reverse
+
+        client = Client()
+        client.force_login(self.user_jefe_ti)
+        resp = client.post(
+            reverse('autenticacion:perfil'),
+            {
+                'accion': 'guardar_sidebar',
+                'sidebar_estilo': 'clasico',
+                'sidebar_acordeon': 'independiente',
+                'perfil_estilo': 'hero_tabs',
+                'contexto_estilo': 'ejecutivo',
+            },
+        )
+        self.assertRedirects(resp, reverse('autenticacion:perfil'))
+        self.user_jefe_ti.perfil.refresh_from_db()
+        self.assertEqual(self.user_jefe_ti.perfil.contexto_estilo, 'ejecutivo')
+
+
+class TestVerDocumentosUsuario(BaseDocumentosTest):
+    """Pruebas de /usuarios/<id>/documentos/ para revisión de documentos por el admin."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+        self.tipo_proc, _ = TipoDocumento.objects.get_or_create(
+            key='procedimiento',
+            defaults={'codigo': 'PRO', 'nombre': 'Procedimiento', 'activo': True},
+        )
+        self.tipo_for, _ = TipoDocumento.objects.get_or_create(
+            key='formulario',
+            defaults={'codigo': 'FOR', 'nombre': 'Formulario', 'activo': True},
+        )
+
+    def _crear_doc(self, propietario, codigo, nombre, **kwargs):
+        from documentos.models import Documento
+        defaults = {
+            'tipo': self.tipo_proc,
+            'codigo': codigo,
+            'nombre': nombre,
+            'estado': 'activo',
+            'clasificacion': 'interno',
+            'propietario': propietario,
+            'departamento': self.depto_ti,
+            'version_actual': '1',
+        }
+        defaults.update(kwargs)
+        return Documento.objects.create(**defaults)
+
+    def test_solo_admin_puede_acceder_y_usuario_inexistente_da_404(self):
+        from django.urls import reverse
+
+        url = reverse('autenticacion:ver_documentos_usuario', args=[self.user_jefe_ti.pk])
+        for user in (self.user_trabajador, self.user_jefe_ti):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(url).status_code, 403)
+
+        self.client.force_login(self.user_admin)
+        self.assertEqual(
+            self.client.get(reverse('autenticacion:ver_usuario', args=[999999])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse('autenticacion:ver_documentos_usuario', args=[999999])).status_code,
+            404,
+        )
+
+    def test_ver_usuario_enlaza_a_documentos_y_filtra_propios(self):
+        from django.urls import reverse
+
+        doc_activo = self._crear_doc(
+            self.user_jefe_ti, 'TI-PRO-901', 'Respaldo Diario', estado='activo',
+        )
+        doc_borr = self._crear_doc(
+            self.user_jefe_ti, 'TI-FOR-902', 'Lista Control Borrador',
+            tipo=self.tipo_for, estado='borrador', clasificacion='restringido',
+        )
+        doc_rev = self._crear_doc(
+            self.user_jefe_ti, 'TI-PRO-903', 'Auditoría Red', estado='en_revision',
+        )
+        doc_obs = self._crear_doc(
+            self.user_jefe_ti, 'TI-PRO-904', 'Manual Obsoleto', estado='obsoleto',
+        )
+        doc_ajeno = self._crear_doc(
+            self.user_admin, 'TI-PRO-999', 'Documento De Otro Usuario',
+        )
+
+        self.client.force_login(self.user_admin)
+        url_detalle_usuario = reverse('autenticacion:ver_usuario', args=[self.user_jefe_ti.pk])
+        url_docs = reverse('autenticacion:ver_documentos_usuario', args=[self.user_jefe_ti.pk])
+
+        resp_u = self.client.get(url_detalle_usuario)
+        self.assertEqual(resp_u.status_code, 200)
+        self.assertContains(resp_u, f'href="{url_docs}"')
+        self.assertContains(resp_u, f'href="{url_docs}?alcance=propios"')
+        self.assertContains(resp_u, f'href="{url_docs}?alcance=asignados"')
+
+        resp_d = self.client.get(url_docs)
+        self.assertEqual(resp_d.status_code, 200)
+        for doc in (doc_activo, doc_borr, doc_rev, doc_obs):
+            self.assertContains(resp_d, doc.codigo)
+            self.assertContains(
+                resp_d,
+                reverse('documentos:detalle', args=[doc.tipo_id, doc.uuid]),
+            )
+        self.assertNotContains(resp_d, doc_ajeno.codigo)
+
+        # Filtros combinados
+        r_busq = self.client.get(url_docs, {'buscar': 'Borrador'})
+        self.assertContains(r_busq, doc_borr.codigo)
+        self.assertNotContains(r_busq, doc_activo.codigo)
+
+        r_filtros = self.client.get(
+            url_docs,
+            {'estado': 'borrador', 'tipo': 'formulario', 'clasificacion': 'restringido'},
+        )
+        self.assertContains(r_filtros, doc_borr.codigo)
+        self.assertNotContains(r_filtros, doc_rev.codigo)
+
+    def test_alcance_asignados_muestra_solo_activas_y_permisos(self):
+        from django.urls import reverse
+        from documentos.models import AsignacionDocumento
+
+        doc_asig_activa = self._crear_doc(
+            self.user_jefe_ti, 'TI-PRO-910', 'Procedimiento Asignado Activo',
+        )
+        doc_asig_inactiva = self._crear_doc(
+            self.user_jefe_ti, 'TI-PRO-911', 'Procedimiento Asignación Revocada',
+        )
+        AsignacionDocumento.objects.create(
+            documento=doc_asig_activa,
+            coordinador=self.user_coordinador,
+            jefe_asignador=self.user_jefe_ti,
+            puede_leer=True,
+            puede_editar=True,
+            puede_eliminar=False,
+            activa=True,
+        )
+        AsignacionDocumento.objects.create(
+            documento=doc_asig_inactiva,
+            coordinador=self.user_coordinador,
+            jefe_asignador=self.user_jefe_ti,
+            puede_leer=True,
+            activa=False,
+        )
+
+        self.client.force_login(self.user_admin)
+        url_asig = reverse('autenticacion:ver_documentos_usuario', args=[self.user_coordinador.pk])
+        resp = self.client.get(url_asig, {'alcance': 'asignados'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, doc_asig_activa.codigo)
+        self.assertContains(resp, 'Editar')
+        self.assertContains(
+            resp,
+            reverse('documentos:detalle', args=[doc_asig_activa.tipo_id, doc_asig_activa.uuid]),
+        )
+        self.assertNotContains(resp, doc_asig_inactiva.codigo)
+
+
+class DashboardTresEstilosTest(BaseDocumentosTest):
+    """Pruebas de los 3 diseños configurables de /inicio/ desde /perfil/."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+
+    def test_guardar_y_preservar_dashboard_estilo_desde_perfil(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.user_jefe_ti)
+        url_perfil = reverse('autenticacion:perfil')
+
+        resp_get = self.client.get(url_perfil)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, 'name="dashboard_estilo"')
+
+        for estilo in ('ejecutivo', 'bento', 'operaciones'):
+            resp = self.client.post(
+                url_perfil,
+                {
+                    'accion': 'guardar_sidebar',
+                    'sidebar_estilo': 'clasico',
+                    'sidebar_acordeon': 'independiente',
+                    'perfil_estilo': 'hero_tabs',
+                    'contexto_estilo': 'interactivo',
+                    'dashboard_estilo': estilo,
+                },
+            )
+            self.assertRedirects(resp, url_perfil)
+            self.user_jefe_ti.perfil.refresh_from_db()
+            self.assertEqual(self.user_jefe_ti.perfil.dashboard_estilo, estilo)
+
+        # Enviar guardar_sidebar sin dashboard_estilo preserva el último valor guardado ('operaciones')
+        self.user_jefe_ti.perfil.dashboard_estilo = 'bento'
+        self.user_jefe_ti.perfil.save(update_fields=['dashboard_estilo'])
+        resp_keep = self.client.post(
+            url_perfil,
+            {
+                'accion': 'guardar_sidebar',
+                'sidebar_estilo': 'clasico',
+                'sidebar_acordeon': 'independiente',
+            },
+        )
+        self.assertRedirects(resp_keep, url_perfil)
+        self.user_jefe_ti.perfil.refresh_from_db()
+        self.assertEqual(self.user_jefe_ti.perfil.dashboard_estilo, 'bento')
+
+    def test_renderizado_tres_vistas_dashboard_y_pendientes_pulso_sgc(self):
+        from decimal import Decimal
+        from django.urls import reverse
+        from documentos.models import (
+            AnalisisContextoAnual,
+            Documento,
+            Indicador,
+            MedicionIndicador,
+            SolicitudAprobacionDocumento,
+        )
+
+        tipo_proc, _ = TipoDocumento.objects.get_or_create(
+            key='procedimiento',
+            defaults={'codigo': 'PRO', 'nombre': 'Procedimiento', 'activo': True},
+        )
+        doc = Documento.objects.create(
+            tipo=tipo_proc,
+            codigo='TI-PRO-960',
+            nombre='Procedimiento Control SGC',
+            estado='en_revision',
+            clasificacion='interno',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            version_actual='1',
+        )
+        SolicitudAprobacionDocumento.objects.create(
+            documento=doc,
+            accion_solicitud='creacion',
+            solicitante=self.user_trabajador,
+            propietario=self.user_jefe_ti,
+            aprobador=self.user_jefe_ti,
+            departamento_origen=self.depto_ti,
+            rol_aprobador='evaluador',
+            estado='pendiente',
+        )
+        ind = Indicador.objects.create(
+            nombre='Indicador Dashboard TI',
+            objetivo='Medir cumplimiento',
+            tipo_calculo='valor_directo',
+            meta_operador='gte',
+            meta_valor=Decimal('80.00'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        MedicionIndicador.objects.create(
+            indicador=ind,
+            periodo_inicio=date.today() - timedelta(days=30),
+            periodo_fin=date.today(),
+            valor_numerador=Decimal('90.00'),
+        )
+        AnalisisContextoAnual.objects.create(
+            departamento=self.depto_ti,
+            anio=timezone.localdate().year,
+            ambito='departamental',
+            estado='borrador',
+            creado_por=self.user_jefe_ti,
+        )
+
+        self.client.force_login(self.user_jefe_ti)
+        url_detalle = reverse('documentos:detalle', args=[doc.tipo_id, doc.uuid])
+
+        for estilo, titulo_esperado in (
+            ('operaciones', 'Centro de Operaciones SGC'),
+            ('ejecutivo', 'Tablero Ejecutivo ISO 9001'),
+            ('bento', 'Balance SGC'),
+        ):
+            self.user_jefe_ti.perfil.dashboard_estilo = estilo
+            self.user_jefe_ti.perfil.save(update_fields=['dashboard_estilo'])
+
+            resp = self.client.get(reverse('autenticacion:dashboard'))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, f'data-dashboard-layout="{estilo}"')
+            self.assertContains(resp, titulo_esperado)
+            self.assertContains(resp, '/perfil/#preferencias-navegacion')
+            self.assertContains(resp, 'Requiere tu atención')
+            self.assertContains(resp, 'Aprobación de documentos')
+            self.assertContains(resp, 'Pulso SGC')
+            self.assertContains(resp, '100% en meta')
+            self.assertContains(resp, f'href="{url_detalle}"')
+            self.assertContains(resp, 'title="Ver documento"')
+
+
+
 

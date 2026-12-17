@@ -3,12 +3,14 @@ import os
 import random
 import re
 import time
+import unicodedata
 import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, models, transaction
 from django.db.models import Max
+from django.db.models.functions import Lower
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -16,6 +18,34 @@ from .apartados import VISIBILIDAD_CHOICES
 from .validators import validar_archivo_acuse, validar_archivo_documento
 
 logger = logging.getLogger(__name__)
+
+_INVISIBLE_UNICODE_TRANS = dict.fromkeys(
+    [0x200B, 0x200C, 0x200D, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xFEFF, 0x00AD],
+    None,
+)
+_NBSP_TRANS = {0x00A0: ' ', 0x2007: ' ', 0x202F: ' '}
+
+
+def normalizar_texto_unicode_sgc(valor):
+    """Convierte caracteres matemáticos/invisibles (p. ej. copiados de Word) a Unicode imprimible.
+
+    Preserva operadores y símbolos estándar (``×``, ``≥``, ``≤``, ``²``, ``³``, ``±``, ``%``)
+    y normaliza el bloque ``U+1D400..U+1D7FF`` y fullwidth ``U+FF01..U+FF5E`` vía NFKC.
+    """
+    if valor is None:
+        return ''
+    txt = valor if isinstance(valor, str) else str(valor)
+    if not txt:
+        return ''
+    txt = txt.translate(_INVISIBLE_UNICODE_TRANS).translate(_NBSP_TRANS)
+    out = []
+    for ch in txt:
+        cp = ord(ch)
+        if (0x1D400 <= cp <= 0x1D7FF) or (0xFF01 <= cp <= 0xFF5E):
+            out.append(unicodedata.normalize('NFKC', ch))
+        else:
+            out.append(ch)
+    return ''.join(out)
 
 
 TIPOS_UNICOS_POR_EMPRESA = (
@@ -273,6 +303,23 @@ class Periodo(models.Model):
 
     def __str__(self):
         return self.nombre
+
+    def save(self, *args, **kwargs):
+        for campo in (
+            'nombre',
+            'objetivo',
+            'etiqueta_numerador',
+            'etiqueta_denominador',
+            'formula_texto',
+            'unidad',
+            'responsable_cargo',
+        ):
+            val = getattr(self, campo, None)
+            if isinstance(val, str) and val:
+                norm = normalizar_texto_unicode_sgc(val)
+                if norm != val:
+                    setattr(self, campo, norm)
+        super().save(*args, **kwargs)
 
 
 class TipoDocumento(models.Model):
@@ -2014,7 +2061,15 @@ class SolicitudAprobacionDocumento(models.Model):
             invalidar_planillas_documento(doc)
             if doc.tipo_id == 'descripcion_procesos' and doc.datos_dpr:
                 try:
-                    from .services.dpr import regenerar_pdf_dpr_aprobado
+                    from .services.dpr import (
+                        regenerar_pdf_dpr_aprobado,
+                        sincronizar_riesgos_oportunidades_dpr,
+                    )
+                    sincronizar_riesgos_oportunidades_dpr(
+                        doc,
+                        doc.datos_dpr,
+                        usuario=self.aprobador or doc.propietario,
+                    )
                     regenerar_pdf_dpr_aprobado(doc)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
@@ -4022,7 +4077,7 @@ class Indicador(models.Model):
 
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     nombre = models.CharField(
-        max_length=255, unique=True, verbose_name='Nombre del indicador',
+        max_length=255, verbose_name='Nombre del indicador',
     )
     objetivo = models.TextField(verbose_name='Objetivo del indicador')
     tipo_calculo = models.CharField(
@@ -4076,9 +4131,39 @@ class Indicador(models.Model):
         verbose_name = 'Indicador de Gestión'
         verbose_name_plural = 'Indicadores de Gestión'
         ordering = ['nombre', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                Lower('nombre'),
+                'departamento',
+                condition=models.Q(departamento__isnull=False),
+                name='uniq_indicador_nombre_depto_ci',
+            ),
+            models.UniqueConstraint(
+                Lower('nombre'),
+                condition=models.Q(departamento__isnull=True),
+                name='uniq_indicador_nombre_global_ci',
+            ),
+        ]
 
     def __str__(self):
         return self.nombre
+
+    def save(self, *args, **kwargs):
+        for campo in (
+            'nombre',
+            'objetivo',
+            'etiqueta_numerador',
+            'etiqueta_denominador',
+            'formula_texto',
+            'unidad',
+            'responsable_cargo',
+        ):
+            val = getattr(self, campo, None)
+            if isinstance(val, str) and val:
+                norm = normalizar_texto_unicode_sgc(val)
+                if norm != val:
+                    setattr(self, campo, norm)
+        super().save(*args, **kwargs)
 
     def formula_legible(self):
         libre = (self.formula_texto or '').strip()
@@ -4270,6 +4355,10 @@ class AnalisisContextoAnual(models.Model):
         ('en_revision', 'En Revisión'),
         ('aprobado', 'Aprobado'),
     ]
+    AMBITO_CHOICES = [
+        ('departamental', 'Departamental'),
+        ('gerencia_consolidado', 'Consolidado Gerencia General'),
+    ]
 
     uuid = models.UUIDField(
         default=uuid.uuid4, editable=False, unique=True, verbose_name='UUID',
@@ -4279,6 +4368,10 @@ class AnalisisContextoAnual(models.Model):
         verbose_name='Departamento / Empresa',
     )
     anio = models.PositiveSmallIntegerField(db_index=True, verbose_name='Año')
+    ambito = models.CharField(
+        max_length=25, choices=AMBITO_CHOICES, default='departamental',
+        db_index=True, verbose_name='Ámbito',
+    )
     codigo_contexto = models.CharField(
         max_length=40, blank=True, default='',
         verbose_name='Código Contexto / FODA',
@@ -4343,27 +4436,35 @@ class AnalisisContextoAnual(models.Model):
         ordering = ['-anio', 'departamento__nombre']
         constraints = [
             models.UniqueConstraint(
-                fields=['departamento', 'anio'],
-                name='contexto_anual_depto_anio_unico',
+                fields=['departamento', 'anio', 'ambito'],
+                name='contexto_anual_depto_anio_ambito_unico',
             ),
         ]
 
     def __str__(self):
+        if self.ambito == 'gerencia_consolidado':
+            return f'{self.departamento.codigo} · Consolidado GG {self.anio}'
         return f'{self.departamento.codigo} · Contexto {self.anio}'
 
 
 class FactorContexto(models.Model):
-    """Causa detectada en 5 Fuerzas de Porter o PESTEL, clasificada en F/D/O/A."""
+    """Causa detectada en 5 Fuerzas de Porter, PESTEL o DPR, clasificada en F/D/O/A."""
 
     HERRAMIENTA_CHOICES = [
         ('porter', '5 Fuerzas de Porter'),
         ('pestel', 'PESTEL'),
+        ('dpr', 'DPR (Proceso)'),
     ]
     CLASIFICACION_CHOICES = [
         ('F', 'Fortaleza'),
         ('D', 'Debilidad'),
         ('O', 'Oportunidad'),
         ('A', 'Amenaza'),
+    ]
+    DECISION_GG_CHOICES = [
+        ('pendiente', 'Pendiente'),
+        ('aceptado', 'Aceptado'),
+        ('descartado', 'Descartado'),
     ]
 
     analisis = models.ForeignKey(
@@ -4383,7 +4484,48 @@ class FactorContexto(models.Model):
     )
     descripcion = models.TextField(verbose_name='Descripción / Causa')
     orden = models.PositiveIntegerField(default=0, verbose_name='Orden')
+    creado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='factores_contexto_creados', verbose_name='Creado por',
+    )
+    actualizado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='factores_contexto_actualizados',
+        verbose_name='Actualizado por',
+    )
+    origen_dpr = models.ForeignKey(
+        'Documento', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='factores_contexto_dpr', verbose_name='DPR de origen',
+    )
+    origen_dpr_item_id = models.CharField(
+        max_length=40, blank=True, default='', verbose_name='ID ítem en DPR',
+    )
+    origen_departamento = models.ForeignKey(
+        Departamento, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='factores_contexto_origen',
+        verbose_name='Departamento de origen',
+    )
+    origen_factor = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='derivados_consolidado',
+        verbose_name='Factor origen (consolidado)',
+    )
+    decision_gerencia = models.CharField(
+        max_length=15, choices=DECISION_GG_CHOICES, default='pendiente',
+        db_index=True, verbose_name='Decisión Gerencia General',
+    )
+    decidido_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='factores_contexto_decididos', verbose_name='Decidido por',
+    )
+    decidido_en = models.DateTimeField(
+        null=True, blank=True, verbose_name='Fecha de decisión',
+    )
+    nota_decision = models.TextField(
+        blank=True, default='', verbose_name='Justificación / Decisión Gerencia',
+    )
     creado = models.DateTimeField(auto_now_add=True)
+    actualizado = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = 'Factor de Contexto'
@@ -4444,6 +4586,12 @@ class EvaluacionRiesgo(models.Model):
     accion_abordar = models.TextField(
         blank=True, default='', verbose_name='Acción para abordar el riesgo',
     )
+    actualizado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='evaluaciones_riesgo_actualizadas',
+        verbose_name='Actualizado por',
+    )
+    actualizado = models.DateTimeField(auto_now=True)
     activo = models.BooleanField(default=True, db_index=True, verbose_name='Activo')
 
     class Meta:
@@ -4508,6 +4656,12 @@ class PlanTratamientoContexto(models.Model):
     avance_promedio = models.PositiveSmallIntegerField(
         default=0, verbose_name='% Avance promedio',
     )
+    actualizado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='planes_contexto_actualizados',
+        verbose_name='Actualizado por',
+    )
+    actualizado = models.DateTimeField(auto_now=True)
     activo = models.BooleanField(default=True, db_index=True, verbose_name='Activo')
 
     class Meta:
@@ -4527,3 +4681,283 @@ class PlanTratamientoContexto(models.Model):
 
     def __str__(self):
         return f'{self.codigo_plan} ({self.factor.codigo_foda})'
+
+
+class ConfiguracionIA(models.Model):
+    """Configuración institucional singleton de Inteligencia Artificial (Gemini)."""
+
+    ia_habilitada = models.BooleanField(
+        default=False,
+        verbose_name='IA habilitada globalmente',
+    )
+    resumen_habilitado = models.BooleanField(
+        default=True,
+        verbose_name='Resúmenes de documentos',
+    )
+    asesor_dpr_habilitado = models.BooleanField(
+        default=False,
+        verbose_name='Asesor contextual DPR',
+    )
+    asesor_contexto_habilitado = models.BooleanField(
+        default=False,
+        verbose_name='Asesor Contexto Anual (FODA/PTR)',
+    )
+    briefing_direccion_habilitado = models.BooleanField(
+        default=False,
+        verbose_name='Briefing Revisión por Dirección 9.3',
+    )
+    chat_asesor_habilitado = models.BooleanField(
+        default=False,
+        verbose_name='Chat Asesor ISO 9001',
+    )
+
+    modelo_principal = models.CharField(
+        max_length=100,
+        default='gemini-4-hydrogen',
+        verbose_name='Modelo principal',
+    )
+    modelo_fallback = models.CharField(
+        max_length=100,
+        blank=True,
+        default='gemini-3.5-flash-lite',
+        verbose_name='Modelo fallback',
+    )
+    modelo_avanzado = models.CharField(
+        max_length=100,
+        blank=True,
+        default='gemini-4-neon',
+        verbose_name='Modelo avanzado (Briefing 9.3)',
+    )
+
+    temperatura = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        default=Decimal('0.20'),
+        verbose_name='Temperatura',
+    )
+    max_tokens = models.PositiveIntegerField(
+        default=4096,
+        verbose_name='Máximo de tokens de salida',
+    )
+    reintentos = models.PositiveSmallIntegerField(
+        default=4,
+        verbose_name='Reintentos ante fallos transitorios',
+    )
+    max_mb_archivo = models.PositiveSmallIntegerField(
+        default=20,
+        verbose_name='Peso máximo de archivo (MB)',
+    )
+
+    cuota_trabajador = models.PositiveIntegerField(
+        default=8,
+        verbose_name='Cuota diaria Trabajador',
+    )
+    cuota_coordinador = models.PositiveIntegerField(
+        default=10,
+        verbose_name='Cuota diaria Coordinador',
+    )
+    cuota_jefe = models.PositiveIntegerField(
+        default=25,
+        verbose_name='Cuota diaria Jefe',
+    )
+    cuota_estrategico = models.PositiveIntegerField(
+        default=60,
+        verbose_name='Cuota diaria GG / SGC / Auditoría',
+    )
+    cuota_administrador = models.PositiveIntegerField(
+        default=0,
+        verbose_name='Cuota diaria Administrador',
+    )
+    tope_global_diario = models.PositiveIntegerField(
+        default=500,
+        verbose_name='Tope global diario institucional',
+    )
+    roles_chat_permitidos = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Roles habilitados para Chat Asesor ISO',
+    )
+
+    permitir_confidencial = models.BooleanField(
+        default=False,
+        verbose_name='Permitir procesar documentos confidenciales',
+    )
+    contexto_institucional = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Contexto institucional para el Asesor ISO',
+    )
+
+    modelos_cacheados = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Modelos compatibles obtenidos de Gemini',
+    )
+    modelos_actualizados_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Última actualización del catálogo de modelos',
+    )
+
+    actualizado_por = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='configuraciones_ia_editadas',
+        verbose_name='Actualizado por',
+    )
+    actualizado_en = models.DateTimeField(auto_now=True, verbose_name='Actualizado el')
+
+    class Meta:
+        verbose_name = 'Configuración de IA'
+        verbose_name_plural = 'Configuración de IA'
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        estado = 'Activa' if self.ia_habilitada else 'Pausada'
+        return f'Configuración IA ({estado} · {self.modelo_principal})'
+
+
+class UsoIA(models.Model):
+    """Bitácora de peticiones IA para métricas del panel de administración."""
+
+    OPERACION_CHOICES = [
+        ('resumen_documento', 'Resumen de documento'),
+        ('asesor_dpr', 'Asesor DPR'),
+        ('asesor_contexto', 'Asesor Contexto Anual'),
+        ('briefing_9_3', 'Briefing Dirección 9.3'),
+        ('chat_iso', 'Chat Asesor ISO'),
+    ]
+
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='usos_ia',
+        verbose_name='Usuario',
+    )
+    fecha = models.DateField(db_index=True, verbose_name='Fecha')
+    operacion = models.CharField(
+        max_length=32,
+        choices=OPERACION_CHOICES,
+        db_index=True,
+        verbose_name='Operación',
+    )
+    modelo = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name='Modelo utilizado',
+    )
+    exito = models.BooleanField(default=True, verbose_name='Exitosa')
+    tokens_entrada = models.PositiveIntegerField(default=0, verbose_name='Tokens entrada')
+    tokens_salida = models.PositiveIntegerField(default=0, verbose_name='Tokens salida')
+    latencia_ms = models.PositiveIntegerField(default=0, verbose_name='Latencia (ms)')
+    creado_en = models.DateTimeField(auto_now_add=True, verbose_name='Registrado el')
+
+    class Meta:
+        verbose_name = 'Registro de Uso IA'
+        verbose_name_plural = 'Registros de Uso IA'
+        ordering = ['-creado_en']
+        indexes = [
+            models.Index(fields=['fecha', 'operacion']),
+            models.Index(fields=['usuario', 'fecha']),
+        ]
+
+    def __str__(self):
+        return f'{self.usuario.username} · {self.operacion} ({self.fecha})'
+
+
+class ConversacionAsesorIA(models.Model):
+    """Hilo de conversación local del usuario con el Asesor IA ISO 9001."""
+
+    uuid = models.UUIDField(
+        default=uuid.uuid4,
+        editable=False,
+        unique=True,
+        verbose_name='UUID',
+    )
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='conversaciones_asesor_ia',
+        verbose_name='Usuario',
+    )
+    titulo = models.CharField(
+        max_length=160,
+        default='Nueva conversación',
+        verbose_name='Título',
+    )
+    contexto_tipo = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        verbose_name='Tipo de contexto',
+    )
+    contexto_codigo = models.CharField(
+        max_length=60,
+        blank=True,
+        default='',
+        verbose_name='Código de contexto',
+    )
+    activa = models.BooleanField(default=True, db_index=True, verbose_name='Activa')
+    creada_en = models.DateTimeField(auto_now_add=True, verbose_name='Creada el')
+    actualizada_en = models.DateTimeField(auto_now=True, verbose_name='Actualizada el')
+
+    class Meta:
+        verbose_name = 'Conversación Asesor IA'
+        verbose_name_plural = 'Conversaciones Asesor IA'
+        ordering = ['-actualizada_en']
+        indexes = [
+            models.Index(fields=['usuario', 'activa', '-actualizada_en']),
+        ]
+
+    def __str__(self):
+        return f'{self.usuario.username} · {self.titulo}'
+
+
+class MensajeAsesorIA(models.Model):
+    """Mensaje individual dentro de una conversación local del Asesor IA."""
+
+    ROL_CHOICES = [
+        ('usuario', 'Usuario'),
+        ('asesor', 'Asesor ISO'),
+    ]
+
+    conversacion = models.ForeignKey(
+        ConversacionAsesorIA,
+        on_delete=models.CASCADE,
+        related_name='mensajes',
+        verbose_name='Conversación',
+    )
+    rol = models.CharField(max_length=16, choices=ROL_CHOICES, verbose_name='Rol')
+    tipo_respuesta = models.CharField(
+        max_length=32,
+        default='texto',
+        verbose_name='Tipo de respuesta',
+    )
+    texto = models.TextField(blank=True, default='', verbose_name='Texto')
+    datos_estructurados = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name='Datos estructurados',
+    )
+    modelo = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name='Modelo utilizado',
+    )
+    latencia_ms = models.PositiveIntegerField(default=0, verbose_name='Latencia (ms)')
+    creado_en = models.DateTimeField(auto_now_add=True, verbose_name='Creado el')
+
+    class Meta:
+        verbose_name = 'Mensaje Asesor IA'
+        verbose_name_plural = 'Mensajes Asesor IA'
+        ordering = ['creado_en', 'id']
+
+    def __str__(self):
+        return f'{self.rol}: {self.texto[:50]}'

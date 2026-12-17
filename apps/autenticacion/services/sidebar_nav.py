@@ -67,6 +67,7 @@ URLS_CONFIGURACION: frozenset[str] = frozenset({
     'empresas_lista', 'empresa_crear', 'empresa_editar',
     'empresa_cambiar_estado', 'api_empresa_mover_departamento',
     'roles_permisos',
+    'configuracion_ia', 'api_ia_probar_conexion', 'api_ia_actualizar_modelos',
     'formatos_lista', 'formato_crear', 'formato_editar', 'formato_eliminar',
     'formato_reactivar', 'formato_constructor', 'formato_publicar',
     'formato_preview', 'formato_regenerar_preview',
@@ -363,6 +364,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         owned_url_names=frozenset({
             'contexto_lista',
             'contexto_iniciar',
+            'contexto_iniciar_consolidado',
             'contexto_accesos',
             'contexto_acceso_revocar',
             'contexto_workspace',
@@ -584,6 +586,24 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         aria_current=_eq('auditoria_reportes_lista'),
         owned_url_names=frozenset({'auditoria_reportes_lista', 'auditoria_reporte_descarga'}),
     ),
+    'configuracion_ia': ItemSidebarDef(
+        id='configuracion_ia',
+        titulo='Inteligencia Artificial',
+        icono='fa-solid fa-robot',
+        url_name='documentos:configuracion_ia',
+        visible=_solo_admin,
+        activo=_en(frozenset({
+            'configuracion_ia',
+            'api_ia_probar_conexion',
+            'api_ia_actualizar_modelos',
+        })),
+        aria_current=_eq('configuracion_ia'),
+        owned_url_names=frozenset({
+            'configuracion_ia',
+            'api_ia_probar_conexion',
+            'api_ia_actualizar_modelos',
+        }),
+    ),
 }
 
 _ENTRADAS_CONFIG_COMPLETA: tuple[str | tuple[str, str], ...] = (
@@ -601,6 +621,7 @@ _ENTRADAS_CONFIG_COMPLETA: tuple[str | tuple[str, str], ...] = (
     'departamentos',
     'usuarios',
     'auditoria_reportes',
+    'configuracion_ia',
 )
 
 _ENTRADAS_CONFIG_ISO: tuple[str | tuple[str, str], ...] = (
@@ -619,6 +640,7 @@ _ENTRADAS_CONFIG_ISO: tuple[str | tuple[str, str], ...] = (
     'departamentos',
     'usuarios',
     'auditoria_reportes',
+    'configuracion_ia',
 )
 
 _ENTRADAS_CONFIG_COMPACTA: tuple[str | tuple[str, str], ...] = (
@@ -628,6 +650,7 @@ _ENTRADAS_CONFIG_COMPACTA: tuple[str | tuple[str, str], ...] = (
     'empresas',
     'departamentos',
     'usuarios',
+    'configuracion_ia',
 )
 
 ESTILOS_SIDEBAR: tuple[EstiloSidebarDef, ...] = (
@@ -913,6 +936,44 @@ ESTILOS_PERFIL: tuple[dict[str, str], ...] = (
 )
 
 PERFIL_ESTILOS_VALIDOS: frozenset[str] = frozenset(e['id'] for e in ESTILOS_PERFIL)
+
+ESTILOS_CONTEXTO: tuple[dict[str, str], ...] = (
+    {
+        'id': 'interactivo',
+        'titulo': 'Interactivo (Espacio dinámico)',
+        'badge': 'Recomendado',
+        'descripcion': 'Pestañas reactivas, tarjetas FODA, trazabilidad rápida y filtros dinámicos.',
+    },
+    {
+        'id': 'ejecutivo',
+        'titulo': 'Clásico / Ejecutivo (Tablas de reunión)',
+        'badge': 'Directorio',
+        'descripcion': 'Vista continua en tablas formales orientada a revisión directiva y trazabilidad completa.',
+    },
+)
+
+ESTILOS_DASHBOARD: tuple[dict[str, str], ...] = (
+    {
+        'id': 'operaciones',
+        'titulo': 'Centro de Operaciones SGC',
+        'badge': 'Recomendado',
+        'descripcion': 'Pendientes por rol arriba, 4 KPIs clicables, pulso SGC, accesos rápidos y actividad.',
+    },
+    {
+        'id': 'ejecutivo',
+        'titulo': 'Ejecutivo Analítico ISO 9001',
+        'badge': 'Analítico ISO',
+        'descripcion': 'Gráfico de estados, barras por tipo, termómetro de vigencia y métricas directivas.',
+    },
+    {
+        'id': 'bento',
+        'titulo': 'Bento Moderno',
+        'badge': 'Tarjetas Bento',
+        'descripcion': 'Mosaico equilibrado sin huecos laterales, alineado visualmente con tu perfil.',
+    },
+)
+
+DASHBOARD_ESTILOS_VALIDOS: frozenset[str] = frozenset(e['id'] for e in ESTILOS_DASHBOARD)
 
 
 def obtener_estilo_sidebar(estilo: str | None) -> EstiloSidebarDef:

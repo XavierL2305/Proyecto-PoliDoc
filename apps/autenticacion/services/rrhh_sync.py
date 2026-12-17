@@ -13,6 +13,7 @@ import logging
 import re
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -438,3 +439,52 @@ def vincular_datos_rrhh(
         'departamento_rrhh': perfil.departamento_rrhh,
         'verificado': perfil.cedula_verificada_rrhh,
     }
+
+
+CARGOS_CACHE_KEY = 'rrhh_catalogo_cargos_v1'
+CARGOS_CACHE_TTL = 600
+
+
+def listar_cargos_catalogo(*, usar_cache=True):
+    """Lista ordenada de cargos únicos desde ``cargos`` en RRHH (con respaldo local).
+
+    Se usa para poblar selectores como Distribución / Cargos afectados en DPR.
+    Ante error de conexión con RRHH, degrada sin error devolviendo los cargos
+    ya registrados localmente en ``PerfilUsuario``.
+    """
+    if usar_cache:
+        en_cache = cache.get(CARGOS_CACHE_KEY)
+        if en_cache is not None:
+            return list(en_cache)
+
+    cargos = []
+    if rrhh_habilitado():
+        try:
+            filas = _leer(
+                'SELECT DISTINCT LTRIM(RTRIM(nombre)) AS cargo '
+                'FROM cargos '
+                "WHERE nombre IS NOT NULL AND LTRIM(RTRIM(nombre)) <> '' "
+                'ORDER BY LTRIM(RTRIM(nombre))'
+            )
+            cargos = [_texto(fila.get('cargo')) for fila in filas if _texto(fila.get('cargo'))]
+        except RRHHConexionError:
+            logger.warning('No se pudo cargar catálogo de cargos desde RRHH; usando respaldo local.')
+
+    if not cargos:
+        from ..models import PerfilUsuario
+
+        vistos = set()
+        for c in (
+            PerfilUsuario.objects.exclude(cargo='')
+            .values_list('cargo', flat=True)
+            .distinct()
+            .order_by('cargo')
+        ):
+            limpio = _texto(c)
+            if limpio and limpio not in vistos:
+                vistos.add(limpio)
+                cargos.append(limpio)
+
+    if usar_cache and cargos:
+        cache.set(CARGOS_CACHE_KEY, cargos, CARGOS_CACHE_TTL)
+    return cargos

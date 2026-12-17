@@ -3,6 +3,9 @@
 
 {% block content %}
 <script src="{% static 'js/xss.js' %}"></script>
+{% if asesor_iso_nav.visible %}
+<link rel="stylesheet" href="{% static 'css/asesor_iso.css' %}?v=5">
+{% endif %}
 <style>
   .app-layout { display: flex; height: 100vh; overflow: hidden; }
   .app-content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -64,6 +67,20 @@
       </div>
 
       <div class="navbar-right">
+        {% if asesor_iso_nav.visible %}
+        <button type="button"
+                class="navbar-ai-btn"
+                id="asesor-iso-nav-btn"
+                aria-expanded="false"
+                aria-controls="asesor-iso-drawer"
+                data-tooltip="Abrir Asesor IA ISO 9001"
+                data-tooltip-position="bottom">
+          <span class="navbar-ai-orb" aria-hidden="true">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+          </span>
+          <span class="navbar-ai-label">Asesor ISO</span>
+        </button>
+        {% endif %}
         <button class="navbar-icon" onclick="toggleTheme()" data-tooltip="Cambiar tema" data-tooltip-position="bottom">
           <i class="fa-solid fa-sun" id="theme-icon-sun"></i>
           <i class="fa-solid fa-moon" id="theme-icon-moon" style="display: none;"></i>
@@ -200,4 +217,8 @@
 <script src="{% static 'js/search.js' %}" defer></script>
 <script src="{% static 'js/sidebar.js' %}" defer></script>
 <script src="{% static 'js/accordion.js' %}" defer></script>
+{% if asesor_iso_nav.visible %}
+{% include 'documentos/partials/_asesor_iso_drawer.html' %}
+<script src="{% static 'js/asesor_iso_drawer.js' %}?v=3" defer></script>
+{% endif %}
 {% endblock %}

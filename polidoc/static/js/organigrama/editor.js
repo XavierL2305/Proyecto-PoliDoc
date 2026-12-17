@@ -61,12 +61,27 @@
       textarea.focus();
       textarea.select();
 
+      function buildAutoFitPatch(baseNode, overrides, shrink) {
+        var patch = Object.assign({}, overrides);
+        if (typeof PoliOrg.computeNodeAutoSize !== 'function') return patch;
+        var simStyle = Object.assign({}, baseNode.style || {}, patch.style || {});
+        var simNode = Object.assign({}, baseNode, patch, { style: simStyle });
+        var fitted = PoliOrg.computeNodeAutoSize(simNode, { shrink: Boolean(shrink) });
+        if (fitted.w !== baseNode.w || fitted.h !== baseNode.h) {
+          patch.w = fitted.w;
+          patch.h = fitted.h;
+          patch.x = store.snap(baseNode.x - (fitted.w - baseNode.w) / 2);
+          patch.y = store.snap(baseNode.y - (fitted.h - baseNode.h) / 2);
+        }
+        return patch;
+      }
+
       var committed = false;
       function commit(save) {
         if (committed) return;
         committed = true;
         if (save && textarea.value !== node.text) {
-          store.updateNode(nodeId, { text: textarea.value });
+          store.updateNode(nodeId, buildAutoFitPatch(node, { text: textarea.value }, false));
           renderInspector();
         } else {
           store.emit('render');
@@ -675,12 +690,30 @@
       inspectorTitleEl.textContent = 'Figura seleccionada';
       var st = node.style || {};
 
+      function applyAutoFitUpdate(baseId, overrides, extraOpts) {
+        var cur = store.findNode(baseId);
+        if (!cur) return;
+        var patch = Object.assign({}, overrides);
+        if (typeof PoliOrg.computeNodeAutoSize === 'function') {
+          var simStyle = Object.assign({}, cur.style || {}, patch.style || {});
+          var simNode = Object.assign({}, cur, patch, { style: simStyle });
+          var fitted = PoliOrg.computeNodeAutoSize(simNode, { shrink: false });
+          if (fitted.w !== cur.w || fitted.h !== cur.h) {
+            patch.w = fitted.w;
+            patch.h = fitted.h;
+            patch.x = store.snap(cur.x - (fitted.w - cur.w) / 2);
+            patch.y = store.snap(cur.y - (fitted.h - cur.h) / 2);
+          }
+        }
+        store.updateNode(baseId, patch, extraOpts);
+      }
+
       var textArea = document.createElement('textarea');
       textArea.className = 'form-input';
       textArea.rows = 3;
       textArea.value = node.text || '';
       var onTextBurst = makeBurstUpdater(function (val) {
-        store.updateNode(node.id, { text: val }, { skipHistory: true });
+        applyAutoFitUpdate(node.id, { text: val }, { skipHistory: true });
       });
       textArea.addEventListener('input', function () {
         onTextBurst(textArea.value);
@@ -700,7 +733,8 @@
             ],
             node.shape,
             function (v) {
-              store.updateNode(node.id, { shape: v });
+              applyAutoFitUpdate(node.id, { shape: v });
+              renderInspector();
             }
           )
         )
@@ -748,7 +782,7 @@
       var fontRow = document.createElement('div');
       fontRow.className = 'org-prop-row';
       var onFontSzBurst = makeBurstUpdater(function (v) {
-        store.updateNode(node.id, { style: { fontSize: v } }, { skipHistory: true });
+        applyAutoFitUpdate(node.id, { style: { fontSize: v } }, { skipHistory: true });
       });
       fontRow.appendChild(
         propGroup('Tamaño (px)', makeNumber(st.fontSize || 13, 9, 48, 1, onFontSzBurst))
@@ -820,6 +854,23 @@
 
       var actions = document.createElement('div');
       actions.className = 'org-inspector-actions';
+      var btnFitText = document.createElement('button');
+      btnFitText.type = 'button';
+      btnFitText.className = 'btn btn--ghost btn--sm';
+      btnFitText.textContent = 'Ajustar al texto';
+      btnFitText.addEventListener('click', function () {
+        if (typeof PoliOrg.computeNodeAutoSize !== 'function') return;
+        var cur = store.findNode(node.id);
+        if (!cur) return;
+        var sz = PoliOrg.computeNodeAutoSize(cur, { shrink: true });
+        store.updateNode(cur.id, {
+          w: sz.w,
+          h: sz.h,
+          x: store.snap(cur.x - (sz.w - cur.w) / 2),
+          y: store.snap(cur.y - (sz.h - cur.h) / 2),
+        });
+        renderInspector();
+      });
       var btnDup = document.createElement('button');
       btnDup.type = 'button';
       btnDup.className = 'btn btn--ghost btn--sm';
@@ -841,6 +892,7 @@
       btnDel.addEventListener('click', function () {
         store.deleteSelection();
       });
+      actions.appendChild(btnFitText);
       actions.appendChild(btnDup);
       actions.appendChild(btnFront);
       actions.appendChild(btnDel);

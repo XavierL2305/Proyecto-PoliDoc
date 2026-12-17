@@ -1,0 +1,58 @@
+<section class="section-card">
+  <div class="section-header">
+    <h3><i class="fa-solid fa-heart-pulse" style="color: var(--color-success);"></i> Pulso SGC</h3>
+    <a href="{% url 'documentos:contexto_lista' %}" class="btn btn--ghost btn--sm">Contexto</a>
+  </div>
+  <div class="section-body dash-pulse-split">
+    <div class="dash-pulse-box">
+      <div class="dash-pulse-head">
+        <span><i class="fa-solid fa-compass" style="color: var(--color-primary);"></i> Contexto Anual</span>
+        {% if pulso_contexto %}
+        <span class="badge {% if pulso_contexto.estado == 'aprobado' %}badge--success{% elif pulso_contexto.estado == 'en_revision' %}badge--info{% else %}badge--warning{% endif %}">
+          {{ pulso_contexto.anio }} · {{ pulso_contexto.estado_display }}
+        </span>
+        {% else %}
+        <span class="badge badge--secondary">Sin iniciar</span>
+        {% endif %}
+      </div>
+      {% if pulso_contexto %}
+      <div class="dash-pulse-metrics">
+        <span><strong>{{ pulso_contexto.factores_count }}</strong> factores FODA</span>
+        <span><strong>{{ pulso_contexto.riesgos_criticos }}</strong> riesgos críticos</span>
+        <span><strong>{{ pulso_contexto.avance_promedio }}%</strong> avance PTR/PAO</span>
+      </div>
+      <div>
+        <a href="{{ pulso_contexto.url }}" class="btn btn--ghost btn--sm" style="padding-left:0;">
+          Abrir espacio {{ pulso_contexto.departamento }} <i class="fa-solid fa-arrow-right"></i>
+        </a>
+      </div>
+      {% else %}
+      <div class="dash-pulse-metrics">
+        <span>Aún no hay análisis departamental iniciado para este año.</span>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="dash-pulse-box">
+      <div class="dash-pulse-head">
+        <span><i class="fa-solid fa-chart-line" style="color: var(--color-success);"></i> Indicadores de Gestión</span>
+        <span class="badge {% if pulso_indicadores.alerta > 0 %}badge--warning{% elif pulso_indicadores.total > 0 %}badge--success{% else %}badge--secondary{% endif %}">
+          {% if pulso_indicadores.total %}{{ pulso_indicadores.pct_cumplimiento }}% en meta{% else %}Sin indicadores{% endif %}
+        </span>
+      </div>
+      <div class="dash-pulse-metrics">
+        <span><strong>{{ pulso_indicadores.total }}</strong> activos</span>
+        <span><strong>{{ pulso_indicadores.cumplen }}</strong> en meta</span>
+        <span><strong>{{ pulso_indicadores.alerta }}</strong> en alerta</span>
+        {% if pulso_indicadores.sin_medicion %}
+        <span><strong>{{ pulso_indicadores.sin_medicion }}</strong> sin medir</span>
+        {% endif %}
+      </div>
+      <div>
+        <a href="{{ pulso_indicadores.url }}" class="btn btn--ghost btn--sm" style="padding-left:0;">
+          Ver tablero de indicadores <i class="fa-solid fa-arrow-right"></i>
+        </a>
+      </div>
+    </div>
+  </div>
+</section>

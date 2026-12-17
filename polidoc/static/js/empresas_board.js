@@ -98,6 +98,9 @@
     card.dataset.empresaId = destVal;
     refreshCountsAndStates();
     cerrarModal();
+    if (typeof card.scrollIntoView === 'function') {
+      card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
 
     var codDepto = card.dataset.deptoCodigo || '';
     setStatus('Moviendo ' + codDepto + '…', '');

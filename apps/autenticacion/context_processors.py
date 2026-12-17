@@ -128,7 +128,14 @@ def navegacion(request):
             estilo=estilo,
             acordeon=acordeon,
         )
+        try:
+            from documentos.services.asesor_iso import construir_contexto_navbar_asesor
+
+            contexto['asesor_iso_nav'] = construir_contexto_navbar_asesor(usuario)
+        except Exception:  # noqa: BLE001 - el navbar nunca debe romper la página
+            contexto['asesor_iso_nav'] = {'visible': False}
     else:
+        contexto['asesor_iso_nav'] = {'visible': False}
         contexto['sidebar_nav'] = {
             'estilo': estilo,
             'acordeon': acordeon,

@@ -1,0 +1,189 @@
+{% extends 'base_app.html' %}
+
+{% block title %}Riesgos y Oportunidades — {{ documento.codigo }} - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .dpr-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  @media (max-width:900px) { .dpr-grid-2 { grid-template-columns:1fr; } }
+  .dpr-dyn-row { display:flex; gap:.5rem; align-items:center; margin-bottom:.5rem; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
+  <div>
+    <h1 style="font-size:1.4rem; font-weight:700; margin:0;">
+      <i class="fa-solid fa-shield-halved" style="color:var(--color-primary);"></i>
+      Riesgos y Oportunidades (Sección 3) — {{ documento.codigo }}
+    </h1>
+    <p style="margin:.25rem 0 0; color:var(--color-muted); font-size:.875rem;">
+      {{ documento.nombre }} · Departamento: <strong>{{ documento.departamento.codigo }}</strong>
+    </p>
+  </div>
+  <a href="{% url 'documentos:detalle' tipo=documento.tipo_id documento_id=documento.uuid %}" class="btn btn--ghost btn--sm">
+    <i class="fa-solid fa-arrow-left"></i> Volver al documento
+  </a>
+</div>
+
+<div class="alert alert--info" style="margin-bottom:1rem;">
+  <i class="fa-solid fa-circle-info"></i>
+  <div>
+    Estos campos actualizan la <strong>Sección 3 del formato SGC-FOR-017</strong>, regeneran el PDF vigente sin alterar la versión y sincronizan automáticamente la <strong>Matriz FODA del Contexto Anual</strong> del departamento <strong>{{ documento.departamento.codigo }}</strong>.
+  </div>
+</div>
+
+<form method="post" id="dpr-ro-form">
+  {% csrf_token %}
+  <input type="hidden" name="riesgos_oportunidades_json" id="id_riesgos_oportunidades_json">
+
+  <div class="form-card">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-list-check"></i> Matriz de Riesgos y Oportunidades del Proceso</h3>
+    </div>
+    <div class="form-card-body">
+      <div class="dpr-grid-2">
+        <div>
+          <label class="form-label">Riesgos del proceso <span style="color:var(--color-danger);">*</span></label>
+          <p style="font-size:.78rem; color:var(--color-muted); margin:0 0 .5rem;">Selecciona el nivel de severidad del riesgo: <strong>Bajo, Mediano, Alto o Extremo</strong>.</p>
+          <div id="dpr-ro-riesgos-list"></div>
+          <button type="button" id="dpr-ro-add-riesgo" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-plus"></i> Agregar riesgo
+          </button>
+        </div>
+
+        <div>
+          <label class="form-label">Oportunidades del proceso (O) <span style="color:var(--color-danger);">*</span></label>
+          <p style="font-size:.78rem; color:var(--color-muted); margin:0 0 .5rem;">Se incorporan en la Matriz FODA como <strong>O (Oportunidad)</strong> para su Plan de Acción (PAO).</p>
+          <div id="dpr-ro-oportunidades-list"></div>
+          <button type="button" id="dpr-ro-add-oportunidad" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-plus"></i> Agregar oportunidad (O)
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="form-card-footer" style="display:flex; justify-content:flex-end; gap:.65rem; flex-wrap:wrap;">
+      <a href="{% url 'documentos:detalle' tipo=documento.tipo_id documento_id=documento.uuid %}" class="btn btn--ghost">Cancelar</a>
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-check"></i> Guardar, regenerar PDF y sincronizar FODA
+      </button>
+    </div>
+  </div>
+</form>
+
+{{ riesgos_iniciales|json_script:"dpr-ro-init-riesgos" }}
+{{ oportunidades_iniciales|json_script:"dpr-ro-init-oportunidades" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  function readJson(id, fallback) {
+    var node = document.getElementById(id);
+    if (!node) return fallback;
+    try { return JSON.parse(node.textContent) || fallback; } catch (e) { return fallback; }
+  }
+  function el(tag, props) {
+    var n = document.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach(function (k) { n[k] = props[k]; });
+    }
+    return n;
+  }
+  function normNivel(val) {
+    var u = String(val || '').trim().toUpperCase();
+    if (u === 'MODERADO') return 'MEDIANO';
+    if (u === 'BAJO' || u === 'MEDIANO' || u === 'ALTO' || u === 'EXTREMO') return u;
+    return 'MEDIANO';
+  }
+  function setupList(containerId, addBtnId, initialItems, mode) {
+    var listEl = document.getElementById(containerId);
+    var addBtn = document.getElementById(addBtnId);
+    var def = mode === 'riesgos' ? 'D' : 'O';
+    var ph = mode === 'riesgos'
+      ? 'Ej. Falla de proveedor crítico o rotación de personal'
+      : 'Ej. Digitalización de controles o ampliación de servicio';
+
+    function addRow(item) {
+      var data = (item && typeof item === 'object') ? item : { descripcion: '', clasificacion: def, nivel: 'MEDIANO' };
+      var row = el('div', { className: 'dpr-dyn-row' });
+      if (data.id) row.dataset.itemId = String(data.id);
+      row.dataset.clasificacion = (data.clasificacion === 'A') ? 'A' : def;
+
+      if (mode === 'riesgos') {
+        var sel = el('select', { className: 'form-input form-select' });
+        sel.style.flex = '0 0 135px';
+        [
+          ['BAJO', 'Bajo'],
+          ['MEDIANO', 'Mediano'],
+          ['ALTO', 'Alto'],
+          ['EXTREMO', 'Extremo']
+        ].forEach(function (pair) {
+          sel.appendChild(el('option', { value: pair[0], textContent: pair[1] }));
+        });
+        sel.value = normNivel(data.nivel || data.severidad);
+        row.appendChild(sel);
+      } else {
+        var badge = el('span', { className: 'badge badge--success', textContent: 'O · Oportunidad' });
+        badge.style.flex = '0 0 auto';
+        row.appendChild(badge);
+      }
+
+      var inp = el('input', {
+        type: 'text',
+        className: 'form-input',
+        placeholder: ph,
+        value: data.descripcion || '',
+      });
+      inp.style.flex = '1';
+
+      var rm = el('button', { type: 'button', className: 'btn btn--ghost btn--sm', title: 'Quitar' });
+      rm.appendChild(el('i', { className: 'fa-solid fa-trash-can' }));
+      rm.addEventListener('click', function () { listEl.removeChild(row); });
+
+      row.appendChild(inp);
+      row.appendChild(rm);
+      listEl.appendChild(row);
+    }
+
+    var seed = Array.isArray(initialItems) && initialItems.length
+      ? initialItems
+      : [{ descripcion: '', clasificacion: def, nivel: 'MEDIANO' }];
+    seed.forEach(addRow);
+    if (addBtn) addBtn.addEventListener('click', function () { addRow({ descripcion: '', clasificacion: def, nivel: 'MEDIANO' }); });
+
+    return function collect() {
+      var out = [];
+      var rows = listEl.querySelectorAll('.dpr-dyn-row');
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var inp = row.querySelector('input');
+        var desc = inp ? inp.value.trim() : '';
+        if (!desc) continue;
+        var sel = row.querySelector('select');
+        var obj = {
+          descripcion: desc,
+          clasificacion: row.dataset.clasificacion || def,
+        };
+        if (mode === 'riesgos') {
+          obj.nivel = sel ? normNivel(sel.value) : 'MEDIANO';
+        }
+        if (row.dataset.itemId) obj.id = row.dataset.itemId;
+        out.push(obj);
+      }
+      return out;
+    };
+  }
+
+  var collectR = setupList('dpr-ro-riesgos-list', 'dpr-ro-add-riesgo', readJson('dpr-ro-init-riesgos', []), 'riesgos');
+  var collectO = setupList('dpr-ro-oportunidades-list', 'dpr-ro-add-oportunidad', readJson('dpr-ro-init-oportunidades', []), 'oportunidades');
+  var form = document.getElementById('dpr-ro-form');
+  var out = document.getElementById('id_riesgos_oportunidades_json');
+  if (form && out) {
+    form.addEventListener('submit', function () {
+      out.value = JSON.stringify({ riesgos: collectR(), oportunidades: collectO() });
+    });
+  }
+})();
+</script>
+{% endblock %}

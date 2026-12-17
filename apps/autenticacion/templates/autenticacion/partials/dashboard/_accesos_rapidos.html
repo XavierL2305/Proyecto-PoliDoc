@@ -1,0 +1,18 @@
+<section class="section-card">
+  <div class="section-header">
+    <h3><i class="fa-solid fa-bolt" style="color: var(--color-primary);"></i> Accesos Rápidos</h3>
+  </div>
+  <div class="section-body">
+    <div class="dash-quick-grid">
+      {% for acc in accesos_rapidos %}
+      <a href="{{ acc.url }}" class="dash-quick-tile">
+        <i class="fa-solid {{ acc.icono }}" aria-hidden="true"></i>
+        <span>
+          <strong>{{ acc.titulo }}</strong>
+          <small>{{ acc.subtitulo }}</small>
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+</section>

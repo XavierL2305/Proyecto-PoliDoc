@@ -1,0 +1,109 @@
+<div class="dash-root" data-dashboard-layout="operaciones">
+  <header class="dash-hero dash-hero--accent">
+    <div class="dash-hero-main">
+      <div class="dash-avatar">
+        {% if user.perfil.foto_perfil %}
+        <img src="{{ user.perfil.foto_perfil.url }}" alt="{{ user.get_full_name|default:user.username }}">
+        {% else %}
+        {{ user.first_name|first|default:user.username|first|upper }}
+        {% endif %}
+      </div>
+      <div class="dash-hero-text">
+        <h1>Centro de Operaciones SGC · {{ user.first_name|default:user.username }}</h1>
+        <div class="dash-hero-meta">
+          <span class="badge badge--info">{{ user.perfil.get_rol_display|default:"Usuario" }}</span>
+          {% if user.perfil.departamento %}
+          <span><i class="fa-solid fa-building"></i> {{ user.perfil.departamento }}</span>
+          {% endif %}
+          <span>· Gestión documental e indicadores ISO 9001</span>
+        </div>
+      </div>
+    </div>
+    <div class="dash-hero-actions">
+      <a href="{% url 'documentos:seleccionar_tipo' %}" class="btn btn--primary btn--sm" data-motion="new">
+        <i class="fa-solid fa-plus"></i> Nuevo Documento
+      </a>
+      <a href="{% url 'documentos:lista_maestra' %}" class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-table-list"></i> Lista Maestra
+      </a>
+      <a href="{% url 'autenticacion:perfil' %}#preferencias-navegacion" class="btn btn--ghost btn--sm" title="Cambiar diseño del panel principal">
+        <i class="fa-solid fa-sliders"></i> Personalizar vista
+      </a>
+    </div>
+  </header>
+
+  {% include 'autenticacion/partials/dashboard/_pendientes_banner.html' %}
+
+  <section class="dash-kpi-grid" aria-label="Indicadores personales">
+    <a href="{% url 'documentos:mis_documentos' %}" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--primary"><i class="fa-solid fa-file-lines"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ total_mis_documentos }}</span>
+          <span class="stat-label">Mis Documentos</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>Ver catálogo completo</span><i class="fa-solid fa-arrow-right"></i></div>
+    </a>
+
+    <a href="{% url 'documentos:mis_documentos' %}?estado=activo" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--success"><i class="fa-solid fa-check-circle"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ total_activos }}</span>
+          <span class="stat-label">Documentos Activos</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>Vigentes bajo control</span><i class="fa-solid fa-arrow-right"></i></div>
+    </a>
+
+    <a href="{% url 'documentos:mis_documentos' %}?estado=borrador" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--warning"><i class="fa-solid fa-clock"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ total_borradores|add:total_en_revision }}</span>
+          <span class="stat-label">Borradores / Revisión</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>{{ total_borradores }} borr. · {{ total_en_revision }} rev.</span><i class="fa-solid fa-arrow-right"></i></div>
+    </a>
+
+    {% if user.perfil.puede_aprobar or user.perfil.ejerce_jefatura %}
+    <a href="{% url 'documentos:bandeja_aprobaciones' %}" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--danger"><i class="fa-solid fa-bell"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ total_pendientes_atencion }}</span>
+          <span class="stat-label">Pendientes de Atención</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>Ir a bandeja de gestión</span><i class="fa-solid fa-arrow-right"></i></div>
+    </a>
+    {% else %}
+    <a href="{% url 'documentos:mis_solicitudes' %}" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--danger"><i class="fa-solid fa-bell"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ notificaciones_no_leidas }}</span>
+          <span class="stat-label">Notificaciones</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>Mis solicitudes y acuses</span><i class="fa-solid fa-arrow-right"></i></div>
+    </a>
+    {% endif %}
+  </section>
+
+  {% if user.perfil.ejerce_jefatura and conteos_vigencia %}
+  {% include 'documentos/_vigencia_panel.html' with conteos_vigencia=conteos_vigencia modo='redirect' %}
+  {% endif %}
+
+  <section class="dash-top-pair" aria-label="Pulso SGC y accesos rápidos">
+    {% include 'autenticacion/partials/dashboard/_pulso_sgc.html' %}
+    {% include 'autenticacion/partials/dashboard/_accesos_rapidos.html' %}
+  </section>
+
+  <div class="sections-grid">
+    {% include 'autenticacion/partials/dashboard/_tabla_documentos.html' %}
+    {% include 'autenticacion/partials/dashboard/_actividad_tabs.html' %}
+  </div>
+</div>

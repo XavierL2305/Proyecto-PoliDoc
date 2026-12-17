@@ -429,10 +429,19 @@ def aplicar_planilla_al_documento(planilla, usuario=None):
     )
 
     if documento.tipo_id == 'descripcion_procesos' and planilla.datos_dpr_propuestos:
-        from .dpr import guardar_pdf_dpr, sincronizar_indicadores_dpr
+        from .dpr import (
+            guardar_pdf_dpr,
+            sincronizar_indicadores_dpr,
+            sincronizar_riesgos_oportunidades_dpr,
+        )
 
         sincronizar_indicadores_dpr(
             documento, planilla.datos_dpr_propuestos.get('indicadores_vinc') or [],
+        )
+        sincronizar_riesgos_oportunidades_dpr(
+            documento,
+            planilla.datos_dpr_propuestos,
+            usuario=usuario or planilla.responsable,
         )
         guardar_pdf_dpr(
             documento, planilla.datos_dpr_propuestos, version_obj=version_creada,

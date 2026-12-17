@@ -49,6 +49,17 @@ class PerfilUsuario(models.Model):
         ('minimal', 'Minimalista (3 pestañas)'),
     ]
 
+    CONTEXTO_ESTILO_CHOICES = [
+        ('interactivo', 'Interactivo (Espacio dinámico)'),
+        ('ejecutivo', 'Clásico / Ejecutivo (Tablas de reunión)'),
+    ]
+
+    DASHBOARD_ESTILO_CHOICES = [
+        ('operaciones', 'Centro de Operaciones SGC'),
+        ('ejecutivo', 'Ejecutivo Analítico ISO 9001'),
+        ('bento', 'Bento Moderno'),
+    ]
+
     usuario = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
@@ -166,6 +177,18 @@ class PerfilUsuario(models.Model):
         choices=PERFIL_ESTILO_CHOICES,
         default='hero_tabs',
         verbose_name='Diseño de la vista de perfil',
+    )
+    contexto_estilo = models.CharField(
+        max_length=20,
+        choices=CONTEXTO_ESTILO_CHOICES,
+        default='interactivo',
+        verbose_name='Estilo de Contexto Anual',
+    )
+    dashboard_estilo = models.CharField(
+        max_length=20,
+        choices=DASHBOARD_ESTILO_CHOICES,
+        default='operaciones',
+        verbose_name='Diseño del panel principal',
     )
 
     class Meta:

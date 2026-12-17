@@ -1,0 +1,182 @@
+<div class="dash-root" data-dashboard-layout="ejecutivo">
+  <header class="dash-hero dash-hero--accent">
+    <div class="dash-hero-main">
+      <div class="dash-avatar">
+        <i class="fa-solid fa-chart-pie"></i>
+      </div>
+      <div class="dash-hero-text">
+        <h1>Tablero Ejecutivo ISO 9001</h1>
+        <div class="dash-hero-meta">
+          <span class="badge badge--info">{{ user.perfil.get_rol_display|default:"Usuario" }}</span>
+          {% if user.perfil.departamento %}
+          <span><i class="fa-solid fa-building"></i> {{ user.perfil.departamento }}</span>
+          {% endif %}
+          <span>· Visión analítica documental y cumplimiento</span>
+        </div>
+      </div>
+    </div>
+    <div class="dash-hero-actions">
+      <a href="{% url 'documentos:lista_maestra' %}" class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-table-list"></i> Lista Maestra
+      </a>
+      <a href="{% url 'documentos:contexto_lista' %}" class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-compass"></i> Contexto Anual
+      </a>
+      <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--primary btn--sm">
+        <i class="fa-solid fa-chart-line"></i> Indicadores
+      </a>
+      <a href="{% url 'autenticacion:perfil' %}#preferencias-navegacion" class="btn btn--ghost btn--sm" title="Cambiar diseño del panel principal">
+        <i class="fa-solid fa-sliders"></i> Personalizar vista
+      </a>
+    </div>
+  </header>
+
+  {% include 'autenticacion/partials/dashboard/_pendientes_banner.html' %}
+
+  <section class="dash-kpi-grid" aria-label="KPIs ejecutivos">
+    <a href="{% url 'documentos:mis_documentos' %}" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--primary"><i class="fa-solid fa-layer-group"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ total_mis_documentos }}</span>
+          <span class="stat-label">Portafolio Documental</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>{{ total_activos }} vigentes · {{ total_obsoletos }} obsoletos</span></div>
+    </a>
+
+    <a href="{% url 'documentos:mis_documentos' %}?estado=en_revision" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--info"><i class="fa-solid fa-magnifying-glass-chart"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ total_en_revision }}</span>
+          <span class="stat-label">En Flujo de Revisión</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>{{ total_borradores }} en borrador</span></div>
+    </a>
+
+    <a href="{{ pulso_indicadores.url }}" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--success"><i class="fa-solid fa-gauge-high"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{{ pulso_indicadores.pct_cumplimiento }}%</span>
+          <span class="stat-label">Indicadores en Meta</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub"><span>{{ pulso_indicadores.cumplen }} en meta · {{ pulso_indicadores.alerta }} alerta</span></div>
+    </a>
+
+    <a href="{% if pulso_contexto %}{{ pulso_contexto.url }}{% else %}{% url 'documentos:contexto_lista' %}{% endif %}" class="dash-kpi-card">
+      <div class="dash-kpi-top">
+        <div class="stat-icon stat-icon--warning"><i class="fa-solid fa-shield-halved"></i></div>
+        <div class="stat-info">
+          <span class="stat-value">{% if pulso_contexto %}{{ pulso_contexto.avance_promedio }}%{% else %}—{% endif %}</span>
+          <span class="stat-label">Avance Contexto Anual</span>
+        </div>
+      </div>
+      <div class="dash-kpi-sub">
+        <span>{% if pulso_contexto %}{{ pulso_contexto.riesgos_criticos }} riesgos críticos{% else %}Sin análisis activo{% endif %}</span>
+      </div>
+    </a>
+  </section>
+
+  <section class="dash-analytics-grid" aria-label="Analítica SGC">
+    <div class="section-card">
+      <div class="section-header">
+        <h3><i class="fa-solid fa-chart-pie" style="color: var(--color-primary);"></i> Estado del Portafolio</h3>
+      </div>
+      <div class="section-body">
+        <div class="dash-donut-wrap">
+          <div class="dash-donut-svg-box">
+            <svg viewBox="0 0 100 100" width="108" height="108" aria-label="Distribución por estado">
+              <circle cx="50" cy="50" r="38" fill="none" stroke="var(--color-border)" stroke-width="12"></circle>
+              {% if total_mis_documentos > 0 %}
+                <g transform="rotate(-90 50 50)">
+                  {% for est in estados_resumen %}
+                  {% if est.count > 0 %}
+                  <circle cx="50" cy="50" r="38" fill="none"
+                          stroke="{{ est.color }}" stroke-width="12"
+                          stroke-dasharray="{{ est.dash_len }} 238.76"
+                          stroke-dashoffset="{{ est.dash_offset }}"></circle>
+                  {% endif %}
+                  {% endfor %}
+                </g>
+              {% endif %}
+            </svg>
+            <div class="dash-donut-center">
+              <strong>{{ total_mis_documentos }}</strong>
+              <small>Total</small>
+            </div>
+          </div>
+          <div class="dash-legend">
+            {% for est in estados_resumen %}
+            <div class="dash-legend-item">
+              <span class="dash-legend-label">
+                <span class="dash-dot" style="background: {{ est.color }};"></span>
+                <span>{{ est.label }}</span>
+              </span>
+              <strong>{{ est.count }} ({{ est.pct }}%)</strong>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-header">
+        <h3><i class="fa-solid fa-bars-progress" style="color: var(--color-info);"></i> Documentos por Tipo</h3>
+      </div>
+      <div class="section-body dash-pulse-split">
+        {% if distribucion_tipos %}
+        <div class="dash-bar-list">
+          {% for tp in distribucion_tipos %}
+          <div class="dash-bar-row">
+            <div class="dash-bar-head">
+              <span title="{{ tp.nombre }}"><strong>{{ tp.codigo }}</strong> · {{ tp.nombre|truncatechars:22 }}</span>
+              <span>{{ tp.total }}</span>
+            </div>
+            <div class="dash-bar-track">
+              <div class="dash-bar-fill" style="width: {{ tp.pct }}%;"></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p style="margin:0; font-size:.84rem; color:var(--color-muted);">Sin documentos clasificados por tipo todavía.</p>
+        {% endif %}
+
+        {% if vigencia_pct and vigencia_pct.total > 0 %}
+        <div style="padding-top:.4rem; border-top:1px solid var(--color-border);">
+          <div class="dash-bar-head" style="margin-bottom:.35rem;">
+            <strong>Termómetro de Vigencia ({{ user.perfil.departamento.codigo }})</strong>
+            <span>{{ vigencia_pct.total }}</span>
+          </div>
+          <div class="dash-stacked-bar" title="Vigentes {{ conteos_vigencia.vigentes }} / Por vencer {{ conteos_vigencia.por_vencer }} / Vencidos {{ conteos_vigencia.vencidos }}">
+            <div style="width: {{ vigencia_pct.vigentes_pct }}%; background:#10B981;"></div>
+            <div style="width: {{ vigencia_pct.por_vencer_pct }}%; background:#F59E0B;"></div>
+            <div style="width: {{ vigencia_pct.vencidos_pct }}%; background:#EF4444;"></div>
+          </div>
+          <div class="dash-pulse-metrics" style="margin-top:.35rem;">
+            <span>Vigentes: <strong>{{ conteos_vigencia.vigentes }}</strong></span>
+            <span>Por vencer: <strong>{{ conteos_vigencia.por_vencer }}</strong></span>
+            <span>Vencidos: <strong>{{ conteos_vigencia.vencidos }}</strong></span>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% include 'autenticacion/partials/dashboard/_pulso_sgc.html' %}
+  </section>
+
+  <div class="sections-grid">
+    {% include 'autenticacion/partials/dashboard/_tabla_documentos.html' %}
+    {% include 'autenticacion/partials/dashboard/_actividad_tabs.html' %}
+  </div>
+
+  <div class="dash-quick-strip">
+    {% include 'autenticacion/partials/dashboard/_accesos_rapidos.html' %}
+  </div>
+</div>

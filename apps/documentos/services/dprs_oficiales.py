@@ -1510,7 +1510,9 @@ def construir_dprs_oficiales(empresa='FS'):
     nombres_ind = set()
     for item in crudos:
         datos_validados, errores = validar_datos_dpr(
-            copy.deepcopy(item['datos_dpr']), parcial=False,
+            copy.deepcopy(item['datos_dpr']),
+            parcial=False,
+            exigir_riesgos_oportunidades=False,
         )
         if errores:
             raise ValueError(f'{item["codigo"]} inválido: {"; ".join(errores)}')

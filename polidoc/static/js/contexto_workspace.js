@@ -16,13 +16,16 @@
   var cat = JSON.parse(catEl.textContent);
   var urls = JSON.parse(urlsEl.textContent);
   var puedeEditar = Boolean(window.CTX_PUEDE_EDITAR);
-  var activeTab = 'porter';
+  var esConsolidado = Boolean(window.CTX_ES_CONSOLIDADO);
+  var activeEstilo = window.CTX_ESTILO_INICIAL === 'ejecutivo' ? 'ejecutivo' : 'interactivo';
+  var activeTab = esConsolidado ? 'aportes' : 'porter';
   var dirty = { factores: false, riesgos: false, planes: false };
   var savingInProgress = false;
   var openGuides = {};
   var refTablasAbiertas = false;
   var DASH_STORAGE_KEY = 'polidoc_ctx_dash_open';
   var filtroSeveridadRiesgos = '';
+  var filtroAportes = { depto: '', clasif: '', decision: '', q: '' };
   var dashTimer = null;
 
   function leerPreferenciaDash() {
@@ -71,6 +74,84 @@
       .replace(/'/g, '&#39;');
   }
 
+  function renderTrazaHtml(item) {
+    if (!item) return '';
+    var pills = [];
+    if (item.origen_departamento_codigo) {
+      pills.push('<span class="ctx-traza-pill"><i class="fa-solid fa-building"></i> ' + esc(item.origen_departamento_codigo) + '</span>');
+    }
+    if (item.origen_dpr_codigo) {
+      var dprTxt = esc(item.origen_dpr_codigo);
+      if (item.origen_dpr_url) {
+        pills.push('<a class="ctx-traza-pill" href="' + esc(item.origen_dpr_url) + '" target="_blank" rel="noopener"><i class="fa-solid fa-file-lines"></i> ' + dprTxt + '</a>');
+      } else {
+        pills.push('<span class="ctx-traza-pill"><i class="fa-solid fa-file-lines"></i> ' + dprTxt + '</span>');
+      }
+    }
+    var autor = item.actualizado_por_nombre || item.creado_por_nombre;
+    if (autor) {
+      pills.push('<span class="ctx-traza-pill"><i class="fa-solid fa-user"></i> ' + esc(autor) + '</span>');
+    }
+    if (item.actualizado_display) {
+      pills.push('<span class="ctx-traza-pill"><i class="fa-regular fa-clock"></i> ' + esc(item.actualizado_display) + '</span>');
+    }
+    if (item.decision_gerencia === 'aceptado') {
+      pills.push('<span class="badge badge--success">Aceptado GG</span>');
+    } else if (item.decision_gerencia === 'descartado') {
+      pills.push('<span class="badge badge--danger">Descartado GG</span>');
+    }
+    return pills.length ? ('<div class="ctx-traza">' + pills.join('') + '</div>') : '';
+  }
+
+  function renderPreliminaresDprHtml(opts) {
+    var opciones = opts || {};
+    var lista = (state.dpr_preliminares || []).filter(function (it) {
+      if (opciones.soloRiesgos && it.tipo !== 'riesgo') return false;
+      return true;
+    });
+    if (!lista.length) return '';
+
+    var titulo = opciones.soloRiesgos
+      ? 'Riesgos preliminares de DPR en Borrador / En Revisión (' + lista.length + ')'
+      : 'Riesgos y Oportunidades preliminares de DPR en Borrador / En Revisión (' + lista.length + ')';
+    var nota = opciones.contextoGerencia
+      ? 'Estos elementos pertenecen a DPRs departamentales aún en Borrador o En Revisión. Solo son visibles como referencia anticipada: no pueden seleccionarse ni sumarse al Resumen Consolidado de Gerencia General hasta que el DPR sea aprobado.'
+      : 'Estos elementos provienen de DPRs que aún están en Borrador o En Revisión. No forman parte de la Matriz FODA oficial ni se toman en cuenta en el Resumen Consolidado de Gerencia General hasta que el DPR sea aprobado.';
+
+    var html = '<div class="ctx-prelim-box">';
+    html += '  <h4><i class="fa-solid fa-hourglass-half"></i> ' + esc(titulo) + '</h4>';
+    html += '  <p class="ctx-prelim-note">' + esc(nota) + '</p>';
+    html += '  <div class="ctx-prelim-list">';
+    lista.forEach(function (it) {
+      var clsBadge = it.clasificacion === 'O' ? 'badge--success' : 'badge--warning';
+      var stBadge = it.estado === 'en_revision' ? 'badge--info' : 'badge--secondary';
+      html += '<div class="ctx-prelim-item">';
+      html += '  <div style="flex:1 1 280px;">';
+      html += '    <div style="display:flex; gap:.35rem; flex-wrap:wrap; align-items:center; margin-bottom:.2rem;">';
+      if (it.departamento_codigo) {
+        html += '      <span class="badge badge--secondary">' + esc(it.departamento_codigo) + '</span>';
+      }
+      html += '      <span class="badge ' + clsBadge + '">' + esc(it.clasificacion) + '</span>';
+      if (it.nivel_display) {
+        var nCls = it.nivel === 'EXTREMO' ? 'badge--danger' : ((it.nivel === 'ALTO' || it.nivel === 'MEDIANO') ? 'badge--warning' : 'badge--info');
+        html += '      <span class="badge ' + nCls + '">' + esc(it.nivel_display) + '</span>';
+      }
+      html += '      <a href="' + esc(it.documento_url) + '" target="_blank" rel="noopener" style="font-weight:700;">' + esc(it.documento_codigo) + '</a>';
+      html += '      <span style="color:var(--color-muted); font-size:.76rem;">' + esc(it.documento_nombre) + '</span>';
+      html += '      <span class="badge ' + stBadge + '">' + esc(it.estado_display) + ' (No aprobado)</span>';
+      html += '    </div>';
+      html += '    <div>' + esc(it.descripcion) + '</div>';
+      html += '  </div>';
+      if (it.autor_nombre) {
+        html += '  <div style="font-size:.75rem; color:var(--color-muted); white-space:nowrap;"><i class="fa-solid fa-user"></i> ' + esc(it.autor_nombre) + '</div>';
+      }
+      html += '</div>';
+    });
+    html += '  </div>';
+    html += '</div>';
+    return html;
+  }
+
   function setStatus(msg, esError) {
     var el = document.getElementById('ctx-status-msg');
     if (!el) return;
@@ -87,8 +168,10 @@
     savingInProgress = guardando;
     var btnSave = document.getElementById('btn-guardar-activo');
     var btnMeta = document.getElementById('btn-guardar-meta');
+    var btnSyncDpr = document.getElementById('btn-sincronizar-dprs');
     if (btnSave) btnSave.disabled = guardando;
     if (btnMeta) btnMeta.disabled = guardando;
+    if (btnSyncDpr) btnSyncDpr.disabled = guardando;
   }
 
   function postJson(url, payload) {
@@ -132,6 +215,10 @@
     var cntRiesgos = state.riesgos.length;
     var cntPlanes = state.ptr.length + state.pao.length;
 
+    var elAportes = document.getElementById('cnt-aportes');
+    if (elAportes) {
+      elAportes.textContent = (state.aportes_departamentales || []).length;
+    }
     document.getElementById('cnt-porter').textContent = cntPorter;
     document.getElementById('cnt-pestel').textContent = cntPestel;
     document.getElementById('cnt-foda').textContent = cntFoda;
@@ -157,20 +244,22 @@
     var vacioDescPestel = false;
 
     state.factores.forEach(function (f) {
-      var dimMap = f.herramienta === 'porter' ? porDimPorter : porDimPestel;
-      dimMap[f.dimension] = (dimMap[f.dimension] || 0) + 1;
+      if (f.herramienta === 'porter' || f.herramienta === 'pestel') {
+        var dimMap = f.herramienta === 'porter' ? porDimPorter : porDimPestel;
+        dimMap[f.dimension] = (dimMap[f.dimension] || 0) + 1;
+      }
       var cl = (f.clasificacion || '').toUpperCase();
       if (Object.prototype.hasOwnProperty.call(foda, cl)) {
         foda[cl] += 1;
       } else {
         sinClasificar += 1;
         if (f.herramienta === 'porter') sinClasifPorter = true;
-        else sinClasifPestel = true;
+        else if (f.herramienta === 'pestel') sinClasifPestel = true;
       }
       if (!String(f.descripcion || '').trim()) {
         vaciosDesc += 1;
         if (f.herramienta === 'porter') vacioDescPorter = true;
-        else vacioDescPestel = true;
+        else if (f.herramienta === 'pestel') vacioDescPestel = true;
       }
     });
 
@@ -549,16 +638,21 @@
     var ordenPestel = {};
     cat.dimensiones_pestel.forEach(function (d, i) { ordenPestel[d.clave] = i; });
 
+    var rankTool = { porter: 0, pestel: 1, dpr: 2 };
     var ordenados = state.factores.slice().sort(function (a, b) {
-      var ga = a.herramienta === 'porter' ? 0 : 1;
-      var gb = b.herramienta === 'porter' ? 0 : 1;
+      var ga = rankTool[a.herramienta] !== undefined ? rankTool[a.herramienta] : 9;
+      var gb = rankTool[b.herramienta] !== undefined ? rankTool[b.herramienta] : 9;
       if (ga !== gb) return ga - gb;
       var da = a.herramienta === 'porter'
         ? (ordenPorter[a.dimension] !== undefined ? ordenPorter[a.dimension] : 99)
-        : (ordenPestel[a.dimension] !== undefined ? ordenPestel[a.dimension] : 99);
+        : (a.herramienta === 'pestel'
+          ? (ordenPestel[a.dimension] !== undefined ? ordenPestel[a.dimension] : 99)
+          : (a.dimension === 'riesgo' ? 0 : 1));
       var db = b.herramienta === 'porter'
         ? (ordenPorter[b.dimension] !== undefined ? ordenPorter[b.dimension] : 99)
-        : (ordenPestel[b.dimension] !== undefined ? ordenPestel[b.dimension] : 99);
+        : (b.herramienta === 'pestel'
+          ? (ordenPestel[b.dimension] !== undefined ? ordenPestel[b.dimension] : 99)
+          : (b.dimension === 'riesgo' ? 0 : 1));
       return da - db;
     });
     ordenados.forEach(function (f) {
@@ -647,15 +741,17 @@
         html += '<p style="margin:0; font-size:.83rem; color:var(--color-muted);">No hay elementos clasificados aún.</p>';
       } else {
         items.forEach(function (it) {
+          var toolLbl = it.herramienta === 'porter' ? 'Porter' : (it.herramienta === 'pestel' ? 'PESTEL' : 'DPR (Proceso)');
           html += '<div class="ctx-foda-item">';
           html += '  <span class="ctx-code-badge ctx-code--' + g.key + '">' + esc(it.codigo_foda || g.key) + '</span>';
-          html += '  <div><div>' + esc(it.descripcion) + '</div><small style="color:var(--color-muted);">' + (it.herramienta === 'porter' ? 'Porter' : 'PESTEL') + ' · ' + esc(it.dimension_nombre || it.dimension) + '</small></div>';
+          html += '  <div style="flex:1;"><div>' + esc(it.descripcion) + '</div><small style="color:var(--color-muted);">' + toolLbl + ' · ' + esc(it.dimension_nombre || it.dimension) + '</small>' + renderTrazaHtml(it) + '</div>';
           html += '</div>';
         });
       }
       html += '  </div></div>';
     });
     html += '</div>';
+    html += renderPreliminaresDprHtml({ contextoGerencia: esConsolidado });
     container.innerHTML = html;
   }
 
@@ -686,7 +782,8 @@
     html += '</ul></div></div></div>';
 
     if (!state.riesgos.length) {
-      html += '<p style="margin:0; font-size:.86rem; color:var(--color-muted);">Clasifica causas como <strong>Debilidad (D)</strong> o <strong>Amenaza (A)</strong> y guarda en Porter/PESTEL para poblar automáticamente los riesgos.</p></div>';
+      html += '<p style="margin:0; font-size:.86rem; color:var(--color-muted);">Clasifica causas como <strong>Debilidad (D)</strong> o <strong>Amenaza (A)</strong> y guarda en Porter/PESTEL (o sincroniza DPRs activos) para poblar automáticamente los riesgos.</p></div>';
+      html += renderPreliminaresDprHtml({ soloRiesgos: true, contextoGerencia: esConsolidado });
       container.innerHTML = html;
       return;
     }
@@ -729,7 +826,7 @@
       }
       html += '<tr data-ridx="' + idx + '">';
       html += '<td><span class="ctx-code-badge ctx-code--' + (r.origen === 'interno' ? 'D' : 'A') + '">' + esc(r.codigo_foda) + '</span></td>';
-      html += '<td><div style="font-size:.84rem;">' + esc(r.descripcion) + '</div><small style="color:var(--color-muted);">' + esc(r.dimension_nombre) + '</small></td>';
+      html += '<td><div style="font-size:.84rem;">' + esc(r.descripcion) + '</div><small style="color:var(--color-muted);">' + esc(r.dimension_nombre) + '</small>' + renderTrazaHtml(r) + '</td>';
       html += '<td><span style="font-size:.78rem;">' + esc(r.origen_label) + '</span></td>';
       html += '<td><select class="form-input form-select js-r-tipo" ' + (puedeEditar ? '' : 'disabled') + '><option value="">Seleccionar...</option>';
       cat.tipos_riesgo.forEach(function (t) {
@@ -756,6 +853,7 @@
     });
 
     html += '</tbody></table></div></div>';
+    html += renderPreliminaresDprHtml({ soloRiesgos: true, contextoGerencia: esConsolidado });
     container.innerHTML = html;
   }
 
@@ -787,7 +885,7 @@
       var letraFoda = (plan.codigo_foda || (tipo === 'PTR' ? 'A' : 'O')).charAt(0);
       html += '<div class="ctx-plan-card" data-ptype="' + tipo + '" data-pidx="' + idx + '">';
       html += '  <div class="ctx-plan-head">';
-      html += '    <div><strong>' + esc(plan.codigo_plan) + '</strong> · <span class="ctx-code-badge ctx-code--' + esc(letraFoda) + '">' + esc(plan.codigo_foda) + '</span> <span style="font-size:.9rem;">' + esc(plan.factor_descripcion) + '</span></div>';
+      html += '    <div><strong>' + esc(plan.codigo_plan) + '</strong> · <span class="ctx-code-badge ctx-code--' + esc(letraFoda) + '">' + esc(plan.codigo_foda) + '</span> <span style="font-size:.9rem;">' + esc(plan.factor_descripcion) + '</span>' + renderTrazaHtml(plan) + '</div>';
       html += '    <span class="badge badge--' + (plan.avance_promedio >= 80 ? 'success' : 'info') + ' js-p-avg">Avance: ' + plan.avance_promedio + '%</span>';
       html += '  </div>';
 
@@ -832,6 +930,250 @@
     return html;
   }
 
+  function aportesFiltrados() {
+    var lista = state.aportes_departamentales || [];
+    var qNorm = String(filtroAportes.q || '').trim().toLowerCase();
+    return lista.filter(function (ap) {
+      if (filtroAportes.depto && ap.departamento_codigo !== filtroAportes.depto) return false;
+      if (filtroAportes.clasif && ap.clasificacion !== filtroAportes.clasif) return false;
+      if (filtroAportes.decision && ap.decision_gerencia !== filtroAportes.decision) return false;
+      if (qNorm) {
+        var blob = (ap.descripcion + ' ' + ap.departamento_codigo + ' ' + (ap.origen_dpr_codigo || '') + ' ' + (ap.creado_por_nombre || '')).toLowerCase();
+        if (blob.indexOf(qNorm) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderAportesCardHtml(ap) {
+    var decBadge = '<span class="badge badge--secondary">Pendiente</span>';
+    if (ap.decision_gerencia === 'aceptado') decBadge = '<span class="badge badge--success">Aceptado en Consolidado</span>';
+    else if (ap.decision_gerencia === 'descartado') decBadge = '<span class="badge badge--danger">Descartado</span>';
+
+    var html = '<div class="ctx-aporte-item" data-ap-id="' + ap.id + '">';
+    html += '  <div class="ctx-aporte-top">';
+    html += '    <div style="display:flex; gap:.4rem; flex-wrap:wrap; align-items:center;">';
+    html += '      <span class="badge badge--info">' + esc(ap.departamento_codigo) + '</span>';
+    if (ap.clasificacion) {
+      html += '      <span class="ctx-code-badge ctx-code--' + esc(ap.clasificacion) + '">' + esc(ap.codigo_foda || ap.clasificacion) + '</span>';
+    }
+    html += '      <span style="font-size:.78rem; color:var(--color-muted);">' + esc(ap.herramienta_label || ap.herramienta) + ' · ' + esc(ap.dimension_nombre || ap.dimension) + '</span>';
+    html += '    </div>';
+    html += '    <div>' + decBadge + '</div>';
+    html += '  </div>';
+    html += '  <div style="font-size:.88rem; margin-bottom:.25rem;">' + esc(ap.descripcion) + '</div>';
+    html += renderTrazaHtml(ap);
+    if (ap.decidido_por_nombre) {
+      html += '<div style="font-size:.75rem; color:var(--color-muted); margin-top:.25rem;">Decisión por <strong>' + esc(ap.decidido_por_nombre) + '</strong>' + (ap.decidido_en_display ? (' · ' + esc(ap.decidido_en_display)) : '') + (ap.nota_decision ? (' — "' + esc(ap.nota_decision) + '"') : '') + '</div>';
+    }
+    if (puedeEditar) {
+      html += '  <div class="ctx-aporte-actions">';
+      html += '    <input type="text" class="form-input js-ap-nota" style="flex:1 1 220px;" placeholder="Justificación / acuerdo de reunión GG (opcional)..." value="' + esc(ap.nota_decision || '') + '">';
+      html += '    <button type="button" class="btn btn--sm ' + (ap.decision_gerencia === 'aceptado' ? 'btn--primary' : 'btn--ghost') + ' js-decidir-aporte" data-fid="' + ap.id + '" data-decision="aceptado"><i class="fa-solid fa-check"></i> Aceptar</button>';
+      html += '    <button type="button" class="btn btn--sm ' + (ap.decision_gerencia === 'descartado' ? 'btn--danger' : 'btn--ghost') + ' js-decidir-aporte" data-fid="' + ap.id + '" data-decision="descartado"><i class="fa-solid fa-xmark"></i> Descartar</button>';
+      html += '    <button type="button" class="btn btn--sm btn--ghost js-decidir-aporte" data-fid="' + ap.id + '" data-decision="pendiente">Pendiente</button>';
+      html += '  </div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderAportes() {
+    var container = document.getElementById('tab-aportes');
+    if (!container || !esConsolidado) return;
+    var todos = state.aportes_departamentales || [];
+    var deptosUnicos = [];
+    var seenD = {};
+    todos.forEach(function (a) {
+      if (!seenD[a.departamento_codigo]) {
+        seenD[a.departamento_codigo] = a.departamento_nombre;
+        deptosUnicos.push({ cod: a.departamento_codigo, nom: a.departamento_nombre });
+      }
+    });
+    var vis = aportesFiltrados();
+    var html = '<div class="ctx-dim-card">';
+    html += '<div class="ctx-dim-head"><h3><i class="fa-solid fa-layer-group"></i> Curación de Aportes Departamentales (Consolidado GG)</h3><span class="badge badge--secondary">' + vis.length + ' de ' + todos.length + '</span></div>';
+    html += '<p style="font-size:.82rem; color:var(--color-muted); margin-top:0;">Revisa con tu equipo los elementos reportados por cada área (Porter, PESTEL y DPR) y decide cuáles pasan al consolidado corporativo.</p>';
+    html += '<div class="ctx-filter-bar" style="gap:.5rem;">';
+    html += '  <select class="form-input form-select js-ap-f-depto" style="max-width:210px;"><option value="">Todos los deptos</option>';
+    deptosUnicos.forEach(function (d) {
+      html += '<option value="' + esc(d.cod) + '"' + (filtroAportes.depto === d.cod ? ' selected' : '') + '>' + esc(d.cod + ' — ' + d.nom) + '</option>';
+    });
+    html += '  </select>';
+    html += '  <select class="form-input form-select js-ap-f-clasif" style="max-width:165px;"><option value="">Todo FODA</option><option value="F"' + (filtroAportes.clasif === 'F' ? ' selected' : '') + '>Fortalezas (F)</option><option value="D"' + (filtroAportes.clasif === 'D' ? ' selected' : '') + '>Debilidades (D)</option><option value="O"' + (filtroAportes.clasif === 'O' ? ' selected' : '') + '>Oportunidades (O)</option><option value="A"' + (filtroAportes.clasif === 'A' ? ' selected' : '') + '>Amenazas (A)</option></select>';
+    html += '  <select class="form-input form-select js-ap-f-dec" style="max-width:170px;"><option value="">Todas las decisiones</option><option value="pendiente"' + (filtroAportes.decision === 'pendiente' ? ' selected' : '') + '>Pendientes</option><option value="aceptado"' + (filtroAportes.decision === 'aceptado' ? ' selected' : '') + '>Aceptados</option><option value="descartado"' + (filtroAportes.decision === 'descartado' ? ' selected' : '') + '>Descartados</option></select>';
+    html += '  <input type="text" class="form-input js-ap-f-q" style="flex:1 1 180px;" placeholder="Filtrar texto, DPR o autor..." value="' + esc(filtroAportes.q) + '">';
+    html += '</div>';
+    if (!vis.length) {
+      html += '<p style="margin:0; font-size:.85rem; color:var(--color-muted);">No hay aportes departamentales que coincidan con el filtro.</p>';
+    } else {
+      vis.forEach(function (ap) { html += renderAportesCardHtml(ap); });
+    }
+    html += '</div>';
+    html += renderPreliminaresDprHtml({ contextoGerencia: true });
+    container.innerHTML = html;
+  }
+
+  function decidirAporte(factorId, decision, nota) {
+    if (!puedeEditar || savingInProgress || !urls.decidir_aporte) return;
+    setSavingState(true);
+    setStatus('Registrando decisión de Gerencia General...', false);
+    postJson(urls.decidir_aporte, {
+      factor_id: factorId,
+      decision: decision,
+      nota: nota || '',
+    }).then(function (data) {
+      state = data.analisis;
+      renderAll();
+      setStatus('Decisión guardada y consolidado actualizado.', false);
+    }).catch(function (err) {
+      setStatus(err.message, true);
+    }).finally(function () {
+      setSavingState(false);
+    });
+  }
+
+  function renderEjecutivo() {
+    var viewExec = document.getElementById('ctx-view-ejecutivo');
+    if (!viewExec || viewExec.hidden) return;
+
+    if (esConsolidado) {
+      var hostAp = document.getElementById('exec-aportes-host');
+      if (hostAp) {
+        var todosAp = state.aportes_departamentales || [];
+        var hAp = '<div class="ctx-dim-head"><h3>Aportes Departamentales para Decisión GG (' + todosAp.length + ')</h3></div>';
+        if (!todosAp.length) {
+          hAp += '<p style="margin:0; font-size:.85rem; color:var(--color-muted);">Sin aportes departamentales registrados en este año.</p>';
+        } else {
+          hAp += '<div class="table-wrapper"><table class="ctx-exec-table"><thead><tr><th>Depto</th><th>FODA</th><th>Descripción y Trazabilidad</th><th>Decisión / Justificación</th></tr></thead><tbody>';
+          todosAp.forEach(function (ap) {
+            hAp += '<tr data-ap-id="' + ap.id + '">';
+            hAp += '<td><strong>' + esc(ap.departamento_codigo) + '</strong><div style="font-size:.73rem; color:var(--color-muted);">' + esc(ap.herramienta_label || ap.herramienta) + '</div></td>';
+            hAp += '<td><span class="ctx-code-badge ctx-code--' + esc(ap.clasificacion || 'F') + '">' + esc(ap.codigo_foda || ap.clasificacion || '—') + '</span></td>';
+            hAp += '<td>' + esc(ap.descripcion) + renderTrazaHtml(ap) + '</td>';
+            hAp += '<td>';
+            if (puedeEditar) {
+              hAp += '<input type="text" class="form-input js-ap-nota" style="margin-bottom:.35rem;" placeholder="Nota GG..." value="' + esc(ap.nota_decision || '') + '">';
+              hAp += '<div style="display:flex; gap:.3rem; flex-wrap:wrap;">';
+              hAp += '<button type="button" class="btn btn--sm ' + (ap.decision_gerencia === 'aceptado' ? 'btn--primary' : 'btn--ghost') + ' js-decidir-aporte" data-fid="' + ap.id + '" data-decision="aceptado">Aceptar</button>';
+              hAp += '<button type="button" class="btn btn--sm ' + (ap.decision_gerencia === 'descartado' ? 'btn--danger' : 'btn--ghost') + ' js-decidir-aporte" data-fid="' + ap.id + '" data-decision="descartado">Descartar</button>';
+              hAp += '</div>';
+            } else {
+              hAp += '<strong>' + esc(ap.decision_gerencia || 'pendiente') + '</strong>' + (ap.nota_decision ? ('<div>' + esc(ap.nota_decision) + '</div>') : '');
+            }
+            hAp += '</td></tr>';
+          });
+          hAp += '</tbody></table></div>';
+        }
+        hostAp.innerHTML = hAp;
+      }
+    }
+
+    var hostFoda = document.getElementById('exec-foda-host');
+    if (hostFoda) {
+      var fodaItems = state.factores.filter(function (f) { return Boolean(f.clasificacion); });
+      var hf = '<div class="ctx-dim-head"><h3>Matriz FODA Consolidada (' + fodaItems.length + ')</h3></div>';
+      if (!fodaItems.length) {
+        hf += '<p style="margin:0; font-size:.85rem; color:var(--color-muted);">Sin factores clasificados en FODA.</p>';
+      } else {
+        hf += '<div class="table-wrapper"><table class="ctx-exec-table"><thead><tr><th>Código</th><th>Categoría</th><th>Descripción</th><th>Origen / Herramienta</th><th>Trazabilidad</th></tr></thead><tbody>';
+        fodaItems.forEach(function (it) {
+          var toolLbl = it.herramienta === 'porter' ? 'Porter' : (it.herramienta === 'pestel' ? 'PESTEL' : 'DPR');
+          hf += '<tr><td><span class="ctx-code-badge ctx-code--' + esc(it.clasificacion) + '">' + esc(it.codigo_foda || it.clasificacion) + '</span></td>';
+          hf += '<td>' + esc(it.clasificacion) + '</td>';
+          hf += '<td>' + esc(it.descripcion) + '</td>';
+          hf += '<td>' + esc(toolLbl) + ' · ' + esc(it.dimension_nombre || it.dimension) + (it.origen_dpr_codigo ? (' (' + esc(it.origen_dpr_codigo) + ')') : '') + '</td>';
+          hf += '<td>' + esc(it.origen_departamento_codigo || '') + (it.actualizado_por_nombre ? (' · ' + esc(it.actualizado_por_nombre)) : '') + (it.actualizado_display ? (' · ' + esc(it.actualizado_display)) : '') + '</td></tr>';
+        });
+        hf += '</tbody></table></div>';
+      }
+      hostFoda.innerHTML = hf;
+    }
+
+    var hostOrig = document.getElementById('exec-origenes-host');
+    if (hostOrig) {
+      var ho = '<div class="ctx-dim-head"><h3>Causas Registradas: Porter, PESTEL y DPR (' + state.factores.length + ')</h3></div>';
+      if (!state.factores.length) {
+        ho += '<p style="margin:0; font-size:.85rem; color:var(--color-muted);">Sin causas registradas aún.</p>';
+      } else {
+        ho += '<div class="table-wrapper"><table class="ctx-exec-table"><thead><tr><th>Herramienta</th><th>Dimensión</th><th>FODA</th><th>Descripción</th><th>Autor / DPR</th></tr></thead><tbody>';
+        state.factores.forEach(function (f) {
+          var toolLbl = f.herramienta === 'porter' ? 'Porter' : (f.herramienta === 'pestel' ? 'PESTEL' : 'DPR');
+          ho += '<tr><td>' + esc(toolLbl) + '</td><td>' + esc(f.dimension_nombre || f.dimension) + '</td><td>' + esc(f.codigo_foda || '—') + '</td><td>' + esc(f.descripcion) + '</td><td>' + esc(f.creado_por_nombre || f.actualizado_por_nombre || '—') + (f.origen_dpr_codigo ? (' · ' + esc(f.origen_dpr_codigo)) : '') + '</td></tr>';
+        });
+        ho += '</tbody></table></div>';
+      }
+      hostOrig.innerHTML = ho;
+    }
+
+    var hostRie = document.getElementById('exec-riesgos-host');
+    if (hostRie) {
+      var hr = '<div class="ctx-dim-head"><h3>Evaluación de Riesgos (' + state.riesgos.length + ')</h3>' + (puedeEditar ? '<button type="button" class="btn btn--primary btn--sm js-exec-save" data-sec="riesgos"><i class="fa-solid fa-floppy-disk"></i> Guardar Riesgos</button>' : '') + '</div>';
+      if (!state.riesgos.length) {
+        hr += '<p style="margin:0; font-size:.85rem; color:var(--color-muted);">Sin riesgos activos para evaluar.</p>';
+      } else {
+        hr += '<div class="table-wrapper"><table class="ctx-exec-table"><thead><tr><th>FODA</th><th>Riesgo y Trazabilidad</th><th>Tipo</th><th>Prob.</th><th>Imp.</th><th>Severidad</th><th>Tratamiento y Acción</th></tr></thead><tbody>';
+        state.riesgos.forEach(function (r, idx) {
+          var sevHtml = r.severidad ? ('<span class="ctx-sev ctx-sev--' + r.severidad + '">' + esc(r.severidad) + ' (' + r.nivel_severidad + ')</span>') : 'Pendiente';
+          hr += '<tr data-ridx="' + idx + '">';
+          hr += '<td><span class="ctx-code-badge ctx-code--' + (r.origen === 'interno' ? 'D' : 'A') + '">' + esc(r.codigo_foda) + '</span></td>';
+          hr += '<td>' + esc(r.descripcion) + renderTrazaHtml(r) + '</td>';
+          hr += '<td><select class="form-input form-select js-exec-r-tipo" ' + (puedeEditar ? '' : 'disabled') + '><option value="">—</option>';
+          cat.tipos_riesgo.forEach(function (t) { hr += '<option value="' + esc(t.clave) + '"' + (r.tipo_riesgo === t.clave ? ' selected' : '') + '>' + esc(t.nombre) + '</option>'; });
+          hr += '</select></td>';
+          hr += '<td><select class="form-input form-select js-exec-r-prob" ' + (puedeEditar ? '' : 'disabled') + '><option value="">—</option>';
+          cat.escala_probabilidad.forEach(function (p) { hr += '<option value="' + p.valor + '"' + (Number(r.probabilidad) === p.valor ? ' selected' : '') + '>' + p.valor + '</option>'; });
+          hr += '</select></td>';
+          hr += '<td><select class="form-input form-select js-exec-r-imp" ' + (puedeEditar ? '' : 'disabled') + '><option value="">—</option>';
+          cat.escala_impacto.forEach(function (im) { hr += '<option value="' + im.valor + '"' + (Number(r.impacto) === im.valor ? ' selected' : '') + '>' + im.valor + '</option>'; });
+          hr += '</select></td>';
+          hr += '<td class="js-exec-r-sev">' + sevHtml + '</td>';
+          hr += '<td><select class="form-input form-select js-exec-r-trat" style="margin-bottom:.3rem;" ' + (puedeEditar ? '' : 'disabled') + '><option value="">—</option>';
+          cat.opciones_tratamiento.forEach(function (op) { hr += '<option value="' + esc(op.clave) + '"' + (r.opcion_tratamiento === op.clave ? ' selected' : '') + '>' + esc(op.nombre) + '</option>'; });
+          hr += '</select><input type="text" class="form-input js-exec-r-accion" placeholder="Acción..." value="' + esc(r.accion_abordar) + '" ' + (puedeEditar ? '' : 'disabled') + '></td>';
+          hr += '</tr>';
+        });
+        hr += '</tbody></table></div>';
+      }
+      hostRie.innerHTML = hr;
+    }
+
+    var hostPl = document.getElementById('exec-planes-host');
+    if (hostPl) {
+      var allP = state.ptr.concat(state.pao);
+      var hp = '<div class="ctx-dim-head"><h3>Planes PTR y PAO (' + allP.length + ')</h3>' + (puedeEditar ? '<button type="button" class="btn btn--primary btn--sm js-exec-save" data-sec="planes"><i class="fa-solid fa-floppy-disk"></i> Guardar Planes</button>' : '') + '</div>';
+      if (!allP.length) {
+        hp += '<p style="margin:0; font-size:.85rem; color:var(--color-muted);">Sin planes PTR/PAO activos.</p>';
+      } else {
+        hp += '<div class="table-wrapper"><table class="ctx-exec-table"><thead><tr><th>Plan</th><th>FODA</th><th>Cruce / Factores</th><th>Estrategia</th><th>Responsables</th><th>Avance</th></tr></thead><tbody>';
+        state.ptr.forEach(function (pl, idx) {
+          hp += '<tr data-ptype="PTR" data-pidx="' + idx + '"><td><strong>' + esc(pl.codigo_plan) + '</strong></td><td>' + esc(pl.codigo_foda) + '<div style="font-size:.75rem; color:var(--color-muted);">' + esc(pl.factor_descripcion) + '</div>' + renderTrazaHtml(pl) + '</td>';
+          hp += '<td><strong>' + esc(pl.tipo_cruce || '—') + '</strong><input type="text" class="form-input js-exec-p-rel" style="margin-top:.25rem;" value="' + esc(pl.factores_relacionados) + '" ' + (puedeEditar ? '' : 'disabled') + '></td>';
+          hp += '<td><textarea rows="2" class="form-input js-exec-p-est" ' + (puedeEditar ? '' : 'disabled') + '>' + esc(pl.estrategia) + '</textarea></td>';
+          hp += '<td><input type="text" class="form-input js-exec-p-resp" value="' + esc(pl.responsables) + '" ' + (puedeEditar ? '' : 'disabled') + '></td>';
+          hp += '<td><strong>' + pl.avance_promedio + '%</strong></td></tr>';
+        });
+        state.pao.forEach(function (pl, idx) {
+          hp += '<tr data-ptype="PAO" data-pidx="' + idx + '"><td><strong>' + esc(pl.codigo_plan) + '</strong></td><td>' + esc(pl.codigo_foda) + '<div style="font-size:.75rem; color:var(--color-muted);">' + esc(pl.factor_descripcion) + '</div>' + renderTrazaHtml(pl) + '</td>';
+          hp += '<td><strong>FO</strong><input type="text" class="form-input js-exec-p-rel" style="margin-top:.25rem;" value="' + esc(pl.factores_relacionados) + '" ' + (puedeEditar ? '' : 'disabled') + '></td>';
+          hp += '<td><textarea rows="2" class="form-input js-exec-p-est" ' + (puedeEditar ? '' : 'disabled') + '>' + esc(pl.estrategia) + '</textarea></td>';
+          hp += '<td><input type="text" class="form-input js-exec-p-resp" value="' + esc(pl.responsables) + '" ' + (puedeEditar ? '' : 'disabled') + '></td>';
+          hp += '<td><strong>' + pl.avance_promedio + '%</strong></td></tr>';
+        });
+        hp += '</tbody></table></div>';
+      }
+      hostPl.innerHTML = hp;
+    }
+
+    var secPrelim = document.getElementById('exec-preliminares');
+    var hostPrelim = document.getElementById('exec-preliminares-host');
+    if (secPrelim && hostPrelim) {
+      var prelimHtml = renderPreliminaresDprHtml({ contextoGerencia: esConsolidado });
+      hostPrelim.innerHTML = prelimHtml;
+      secPrelim.hidden = !prelimHtml;
+    }
+  }
+
   function renderPlanes() {
     var container = document.getElementById('tab-planes');
     if (!container) return;
@@ -844,11 +1186,13 @@
     previewCodigosEnVivo();
     actualizarContadores();
     renderDashboard();
+    renderAportes();
     renderHerramienta('porter', 'tab-porter', cat.dimensiones_porter);
     renderHerramienta('pestel', 'tab-pestel', cat.dimensiones_pestel);
     renderFoda();
     renderRiesgos();
     renderPlanes();
+    renderEjecutivo();
   }
 
   function mergePendingAfterServerSync(serverAnalisis, draftRiesgos, draftPlanes, conservarRiesgos, conservarPlanes) {
@@ -887,18 +1231,8 @@
     }
   }
 
-  function guardarTabActual() {
-    if (!puedeEditar || savingInProgress) return;
-    var secciones = [];
-    if (dirty.factores) secciones.push('factores');
-    if (dirty.riesgos) secciones.push('riesgos');
-    if (dirty.planes) secciones.push('planes');
-    if (!secciones.length) {
-      if (activeTab === 'porter' || activeTab === 'pestel' || activeTab === 'foda') secciones.push('factores');
-      else if (activeTab === 'riesgos') secciones.push('riesgos');
-      else if (activeTab === 'planes') secciones.push('planes');
-    }
-
+  function guardarSecciones(secciones) {
+    if (!puedeEditar || savingInProgress || !secciones.length) return;
     setSavingState(true);
     setStatus('Guardando...', false);
 
@@ -940,6 +1274,43 @@
       .finally(function () {
         setSavingState(false);
       });
+  }
+
+  function guardarTabActual() {
+    if (!puedeEditar || savingInProgress) return;
+    var secciones = [];
+    if (dirty.factores) secciones.push('factores');
+    if (dirty.riesgos) secciones.push('riesgos');
+    if (dirty.planes) secciones.push('planes');
+    if (!secciones.length) {
+      if (activeEstilo === 'ejecutivo') {
+        secciones = ['riesgos', 'planes'];
+      } else if (activeTab === 'porter' || activeTab === 'pestel' || activeTab === 'foda') {
+        secciones.push('factores');
+      } else if (activeTab === 'riesgos') {
+        secciones.push('riesgos');
+      } else if (activeTab === 'planes') {
+        secciones.push('planes');
+      }
+    }
+    guardarSecciones(secciones);
+  }
+
+  function aplicarEstilo(nuevoEstilo, persistir) {
+    activeEstilo = nuevoEstilo === 'ejecutivo' ? 'ejecutivo' : 'interactivo';
+    var vInt = document.getElementById('ctx-view-interactivo');
+    var vExec = document.getElementById('ctx-view-ejecutivo');
+    if (vInt) vInt.hidden = (activeEstilo === 'ejecutivo');
+    if (vExec) vExec.hidden = (activeEstilo !== 'ejecutivo');
+    document.querySelectorAll('.js-style-btn').forEach(function (btn) {
+      var activo = btn.dataset.estilo === activeEstilo;
+      btn.classList.toggle('btn--primary', activo);
+      btn.classList.toggle('btn--ghost', !activo);
+    });
+    if (activeEstilo === 'ejecutivo') renderEjecutivo();
+    if (persistir && urls.cambiar_estilo) {
+      postJson(urls.cambiar_estilo, { estilo: activeEstilo }).catch(function () {});
+    }
   }
 
   function activarTab(tabName, opts) {
@@ -1004,6 +1375,33 @@
 
   var btnSave = document.getElementById('btn-guardar-activo');
   if (btnSave) btnSave.addEventListener('click', guardarTabActual);
+
+  var btnSyncDprs = document.getElementById('btn-sincronizar-dprs');
+  if (btnSyncDprs) {
+    btnSyncDprs.addEventListener('click', function () {
+      if (!puedeEditar || savingInProgress || !urls.sincronizar_dprs) return;
+      if (hasUnsavedChanges()) {
+        setStatus('Guarda tus cambios pendientes antes de sincronizar los DPRs activos.', true);
+        return;
+      }
+      setSavingState(true);
+      setStatus('Sincronizando DPRs activos del departamento...', false);
+      postJson(urls.sincronizar_dprs, {}).then(function (data) {
+        state = data.analisis;
+        renderAll();
+        var r = data.resumen || {};
+        setStatus(
+          'Sincronización completada: ' + (r.factores_sincronizados || 0) +
+          ' ítem(s) desde ' + (r.dprs_procesados || 0) + ' DPR(s) activo(s).',
+          false
+        );
+      }).catch(function (err) {
+        setStatus(err.message, true);
+      }).finally(function () {
+        setSavingState(false);
+      });
+    });
+  }
 
   var metaPanel = document.getElementById('ctx-meta-panel');
   var btnToggleMeta = document.getElementById('btn-toggle-meta');
@@ -1283,6 +1681,85 @@
       ev.returnValue = '';
     }
   });
+
+  document.querySelectorAll('.js-style-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      aplicarEstilo(btn.dataset.estilo, true);
+    });
+  });
+
+  var tabAportes = document.getElementById('tab-aportes');
+  if (tabAportes) {
+    tabAportes.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('.js-decidir-aporte');
+      if (!btn) return;
+      var card = btn.closest('[data-ap-id]');
+      var notaInp = card ? card.querySelector('.js-ap-nota') : null;
+      decidirAporte(Number(btn.dataset.fid), btn.dataset.decision, notaInp ? notaInp.value : '');
+    });
+    tabAportes.addEventListener('change', function (ev) {
+      if (ev.target.classList.contains('js-ap-f-depto')) { filtroAportes.depto = ev.target.value; renderAportes(); }
+      if (ev.target.classList.contains('js-ap-f-clasif')) { filtroAportes.clasif = ev.target.value; renderAportes(); }
+      if (ev.target.classList.contains('js-ap-f-dec')) { filtroAportes.decision = ev.target.value; renderAportes(); }
+    });
+    tabAportes.addEventListener('input', function (ev) {
+      if (ev.target.classList.contains('js-ap-f-q')) { filtroAportes.q = ev.target.value; renderAportes(); }
+    });
+  }
+
+  var viewExecEl = document.getElementById('ctx-view-ejecutivo');
+  if (viewExecEl) {
+    viewExecEl.addEventListener('click', function (ev) {
+      var decBtn = ev.target.closest('.js-decidir-aporte');
+      if (decBtn) {
+        var row = decBtn.closest('[data-ap-id]');
+        var nota = row ? row.querySelector('.js-ap-nota') : null;
+        decidirAporte(Number(decBtn.dataset.fid), decBtn.dataset.decision, nota ? nota.value : '');
+        return;
+      }
+      var saveBtn = ev.target.closest('.js-exec-save');
+      if (saveBtn) {
+        guardarSecciones([saveBtn.dataset.sec]);
+      }
+    });
+    viewExecEl.addEventListener('change', function (ev) {
+      var tr = ev.target.closest('tr[data-ridx]');
+      if (tr) {
+        var r = state.riesgos[parseInt(tr.dataset.ridx, 10)];
+        if (ev.target.classList.contains('js-exec-r-tipo')) { r.tipo_riesgo = ev.target.value; markDirty('riesgos'); }
+        if (ev.target.classList.contains('js-exec-r-trat')) { r.opcion_tratamiento = ev.target.value; markDirty('riesgos'); }
+        if (ev.target.classList.contains('js-exec-r-prob') || ev.target.classList.contains('js-exec-r-imp')) {
+          if (ev.target.classList.contains('js-exec-r-prob')) r.probabilidad = ev.target.value ? Number(ev.target.value) : null;
+          if (ev.target.classList.contains('js-exec-r-imp')) r.impacto = ev.target.value ? Number(ev.target.value) : null;
+          markDirty('riesgos');
+          var calc = calcularSeveridadLocal(r.probabilidad, r.impacto);
+          r.severidad = calc.severidad;
+          r.nivel_severidad = calc.nivel;
+          r.requiere_ptr = calc.severidad === 'ALTO' || calc.severidad === 'EXTREMO';
+          var sevCell = tr.querySelector('.js-exec-r-sev');
+          if (sevCell) {
+            sevCell.innerHTML = r.severidad ? ('<span class="ctx-sev ctx-sev--' + r.severidad + '">' + esc(r.severidad) + ' (' + r.nivel_severidad + ')</span>') : 'Pendiente';
+          }
+        }
+        renderDashboard();
+      }
+    });
+    viewExecEl.addEventListener('input', function (ev) {
+      var trR = ev.target.closest('tr[data-ridx]');
+      if (trR && ev.target.classList.contains('js-exec-r-accion')) {
+        state.riesgos[parseInt(trR.dataset.ridx, 10)].accion_abordar = ev.target.value;
+        markDirty('riesgos');
+        return;
+      }
+      var trP = ev.target.closest('tr[data-ptype]');
+      if (trP) {
+        var pl = (trP.dataset.ptype === 'PTR' ? state.ptr : state.pao)[parseInt(trP.dataset.pidx, 10)];
+        if (ev.target.classList.contains('js-exec-p-rel')) { pl.factores_relacionados = ev.target.value; markDirty('planes'); }
+        if (ev.target.classList.contains('js-exec-p-est')) { pl.estrategia = ev.target.value; markDirty('planes'); }
+        if (ev.target.classList.contains('js-exec-p-resp')) { pl.responsables = ev.target.value; markDirty('planes'); }
+      }
+    });
+  }
 
   renderAll();
 })();

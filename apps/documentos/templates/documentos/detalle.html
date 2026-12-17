@@ -44,7 +44,7 @@
   .badge--revocada { background: var(--color-danger-light); color: var(--color-danger); font-size: 0.7rem; padding: 0.15rem 0.4rem; border-radius: var(--radius); margin-left: 0.5rem; }
 </style>
 {% if es_organigrama %}
-<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=5">
 {% else %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 {% endif %}
@@ -65,6 +65,23 @@
           <i class="fa-solid fa-signature"></i> Firmar
         </a>
         {% endfor %}
+      </div>
+      {% endif %}
+      {% if es_dpr_digital and dpr_pendiente_riesgos %}
+      <div style="margin-bottom: 1.25rem; padding: 1rem 1.25rem; border-radius: var(--radius);
+                  background: var(--color-warning-light); color: var(--color-warning);
+                  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+        <div style="display:flex; align-items:center; gap:.65rem;">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          <span style="font-size: 0.875rem; font-weight: 500;">
+            Este DPR aún no registra Riesgos y Oportunidades en la Sección 3 (requeridos para la Matriz FODA del Contexto Anual).
+          </span>
+        </div>
+        {% if puede_editar_riesgos_dpr %}
+        <a href="{% url 'documentos:dpr_adecuar_riesgos_oportunidades' documento_id=documento.uuid %}" class="btn btn--primary btn--sm">
+          <i class="fa-solid fa-shield-halved"></i> Completar Riesgos y Oportunidades
+        </a>
+        {% endif %}
       </div>
       {% endif %}
       <div class="page-header">
@@ -318,6 +335,10 @@
       </div>
       {% endif %}
 
+      {% if asesor_dpr_disponible %}
+      <script type="application/json" id="asesor-page-context">{"tipo":"dpr","codigo":"{{ documento.codigo|escapejs }}","nombre":"{{ documento.nombre|escapejs }}","url":"{% url 'documentos:api_asesor_dpr' documento_id=documento.uuid %}","etiqueta_accion":"Revisar coherencia ISO de {{ documento.codigo|escapejs }}"}</script>
+      {% endif %}
+
       {% if ia_habilitada or documento.resumen_ia or documento.resumen_ia_estado %}
       <div class="detail-card" style="margin-bottom: 1.5rem;" id="card-resumen-ia">
         <div class="detail-header" style="display:flex; align-items:center; justify-content:space-between; gap:.5rem;">
@@ -554,7 +575,22 @@
           <div class="detail-card" style="margin-bottom: 1.5rem;">
             <div class="detail-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
               <h3><i class="fa-solid fa-diagram-next" style="color:var(--color-primary); margin-right:.35rem;"></i> Estructura del Proceso (SGC-FOR-017)</h3>
-              <span class="badge badge--info">{{ dpr_datos.tipo_proceso|upper }}</span>
+              <div style="display:flex; align-items:center; gap:.45rem; flex-wrap:wrap;">
+                <span class="badge badge--info">{{ dpr_datos.tipo_proceso|upper }}</span>
+                {% if dpr_pendiente_riesgos %}
+                <span class="badge badge--warning">Falta Riesgos/Oportunidades</span>
+                {% endif %}
+                {% if puede_editar_riesgos_dpr %}
+                <a href="{% url 'documentos:dpr_adecuar_riesgos_oportunidades' documento_id=documento.uuid %}" class="btn btn--ghost btn--sm">
+                  <i class="fa-solid fa-shield-halved"></i> {% if dpr_pendiente_riesgos %}Completar R/O{% else %}Editar R/O{% endif %}
+                </a>
+                {% endif %}
+                {% if contexto_anual_url %}
+                <a href="{{ contexto_anual_url }}" class="btn btn--ghost btn--sm">
+                  <i class="fa-solid fa-sitemap"></i> Ver Contexto / FODA
+                </a>
+                {% endif %}
+              </div>
             </div>
             <div class="detail-body">
               <div class="detail-row">
@@ -581,6 +617,37 @@
                 <p style="margin:0.25rem 0 0; font-size:0.875rem;">{{ dpr_datos.alcance }}</p>
               </div>
               {% endif %}
+              <div style="margin-top:1rem; display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:.85rem;">
+                <div>
+                  <span class="detail-label">Riesgos del proceso</span>
+                  {% if dpr_riesgos %}
+                  <ul style="margin:.35rem 0 0; padding-left:1.1rem; font-size:.86rem;">
+                    {% for r in dpr_riesgos %}
+                    <li style="margin-bottom:.2rem;">
+                      {% with n=r.nivel|default:"MEDIANO" %}
+                      <span class="badge {% if n == 'EXTREMO' %}badge--danger{% elif n == 'ALTO' or n == 'MEDIANO' %}badge--warning{% else %}badge--info{% endif %}">{% if n == 'BAJO' %}Bajo{% elif n == 'ALTO' %}Alto{% elif n == 'EXTREMO' %}Extremo{% else %}Mediano{% endif %}</span>
+                      {% endwith %}
+                      {{ r.descripcion }}
+                    </li>
+                    {% endfor %}
+                  </ul>
+                  {% else %}
+                  <p style="margin:.25rem 0 0; font-size:.85rem; color:var(--color-muted);">Sin riesgos registrados aún.</p>
+                  {% endif %}
+                </div>
+                <div>
+                  <span class="detail-label">Oportunidades del proceso (O)</span>
+                  {% if dpr_oportunidades %}
+                  <ul style="margin:.35rem 0 0; padding-left:1.1rem; font-size:.86rem;">
+                    {% for o in dpr_oportunidades %}
+                    <li style="margin-bottom:.2rem;"><span class="badge badge--success">{{ o.clasificacion|default:"O" }}</span> {{ o.descripcion }}</li>
+                    {% endfor %}
+                  </ul>
+                  {% else %}
+                  <p style="margin:.25rem 0 0; font-size:.85rem; color:var(--color-muted);">Sin oportunidades registradas aún.</p>
+                  {% endif %}
+                </div>
+              </div>
               {% if indicadores_dpr %}
               <div style="margin-top:1rem;">
                 <span class="detail-label">Indicadores de Gestión Vinculados ({{ indicadores_dpr|length }})</span>
@@ -607,7 +674,26 @@
           </div>
           {% endif %}
 
-          {% if documento.afecta_todos or departamentos_afectados %}
+          {% if es_dpr_digital and dpr_datos.cargos_afectados or es_dpr_digital and documento.afecta_todos %}
+          <div class="detail-card" style="margin-bottom: 1.5rem;">
+            <div class="detail-header"><h3>Cargos Afectados</h3></div>
+            <div class="detail-body">
+              {% if documento.afecta_todos %}
+              <div class="detail-row">
+                <span class="detail-value"><i class="fa-solid fa-id-badge" style="color: var(--color-primary); margin-right: 0.5rem;"></i><strong>Todos los cargos</strong></span>
+              </div>
+              {% else %}
+              {% for cargo in dpr_datos.cargos_afectados %}
+              <div class="detail-row">
+                <span class="detail-value"><i class="fa-solid fa-id-badge" style="color: var(--color-primary); margin-right: 0.5rem;"></i>{{ cargo }}</span>
+              </div>
+              {% endfor %}
+              {% endif %}
+            </div>
+          </div>
+          {% endif %}
+
+          {% if documento.afecta_todos and not es_dpr_digital or departamentos_afectados %}
           <div class="detail-card" style="margin-bottom: 1.5rem;">
             <div class="detail-header"><h3>Departamentos Afectados</h3></div>
             <div class="detail-body">
@@ -1835,9 +1921,9 @@ window.addEventListener('pagehide', function() {
 {% if es_organigrama and puede_ver_org %}
 <script defer src="{% static 'js/organigrama/state.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/viewport.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/router.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/renderer.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/router.js' %}?v=5"></script>
+<script defer src="{% static 'js/organigrama/renderer.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/app.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
 {% endif %}
 {% endblock %}

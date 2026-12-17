@@ -20,7 +20,12 @@ from .models import AnalisisContextoAnual, Departamento
 from .services import acceso_apartado as svc_acc
 from .services import contexto_estrategico as svc
 from .services import contexto_export as export_svc
-from .services.cambios_estado import es_jefe_gg
+from .services.cambios_estado import (
+    es_auditoria_interna,
+    es_jefe_gg,
+    es_observador_contexto,
+    es_sistema_gestion_calidad,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +40,53 @@ def _es_jefe_gg(usuario):
     return bool(usuario and getattr(usuario, 'is_authenticated', False) and es_jefe_gg(usuario))
 
 
+def _es_ai(usuario):
+    """True para integrantes y jefatura de Auditoría Interna (acceso global solo lectura)."""
+    return bool(usuario and getattr(usuario, 'is_authenticated', False) and es_auditoria_interna(usuario))
+
+
+def _es_sgc(usuario):
+    """True para integrantes y jefatura de Sistema de Gestión de la Calidad."""
+    return bool(
+        usuario
+        and getattr(usuario, 'is_authenticated', False)
+        and es_sistema_gestion_calidad(usuario)
+    )
+
+
+def _es_observador_global(usuario):
+    """True para observadores globales de solo lectura (AI o SGC)."""
+    return bool(
+        usuario
+        and getattr(usuario, 'is_authenticated', False)
+        and es_observador_contexto(usuario)
+    )
+
+
+def _etiqueta_observador(usuario):
+    """Retorna ``(codigo, nombre_legible)`` del rol observador global."""
+    if _es_ai(usuario):
+        return ('AI', 'Auditoría Interna')
+    if _es_sgc(usuario):
+        return ('SGC', 'Sistema de Gestión de la Calidad')
+    return ('', '')
+
+
+def puede_ver_consolidado_gg(usuario):
+    """Consolidado GG es privado para Gerencia General, AI/SGC (observadores) y Admin."""
+    return bool(_es_admin(usuario) or _es_jefe_gg(usuario) or _es_observador_global(usuario))
+
+
+def puede_editar_consolidado_gg(usuario):
+    """Solo Gerencia General (titular) y Administrador editan el Consolidado GG."""
+    return bool(_es_admin(usuario) or _es_jefe_gg(usuario))
+
+
 def departamentos_visibles_contexto(usuario):
-    """``None`` para admin, jefe de ``GG`` o concesión global; set de IDs para el resto."""
+    """``None`` para admin, jefe de ``GG``, ``AI``/``SGC`` o concesión global; set de IDs para el resto."""
     if not usuario or not getattr(usuario, 'is_authenticated', False):
         return set()
-    if _es_admin(usuario) or _es_jefe_gg(usuario):
+    if _es_admin(usuario) or _es_jefe_gg(usuario) or _es_observador_global(usuario):
         return None
     concedidos = svc_acc.departamentos_concedidos(
         usuario, svc_acc.APARTADO_CONTEXTO_ANUAL, solo_edicion=False,
@@ -50,10 +97,10 @@ def departamentos_visibles_contexto(usuario):
 
 
 def departamentos_editables_contexto(usuario):
-    """``None`` para admin o concesión global de edición; set de IDs para el resto."""
+    """``None`` para admin, jefe de ``GG`` o concesión global de edición; set de IDs para el resto."""
     if not usuario or not getattr(usuario, 'is_authenticated', False):
         return set()
-    if _es_admin(usuario):
+    if _es_admin(usuario) or _es_jefe_gg(usuario):
         return None
     concedidos_edit = svc_acc.departamentos_concedidos(
         usuario, svc_acc.APARTADO_CONTEXTO_ANUAL, solo_edicion=True,
@@ -71,7 +118,12 @@ def departamentos_permitidos_contexto(usuario):
 def puede_acceder_contexto(usuario):
     if not usuario or not getattr(usuario, 'is_authenticated', False):
         return False
-    if _es_admin(usuario) or _es_jefe_gg(usuario) or departamentos_jefados(usuario):
+    if (
+        _es_admin(usuario)
+        or _es_jefe_gg(usuario)
+        or _es_observador_global(usuario)
+        or departamentos_jefados(usuario)
+    ):
         return True
     return svc_acc.tiene_acceso(usuario, svc_acc.APARTADO_CONTEXTO_ANUAL)
 
@@ -98,6 +150,8 @@ def _departamentos_editables_usuario(usuario):
 def puede_ver_analisis(usuario, analisis):
     if analisis is None:
         return False
+    if getattr(analisis, 'ambito', 'departamental') == 'gerencia_consolidado':
+        return puede_ver_consolidado_gg(usuario)
     permitidos = departamentos_visibles_contexto(usuario)
     if permitidos is None:
         return True
@@ -105,10 +159,12 @@ def puede_ver_analisis(usuario, analisis):
 
 
 def puede_editar_analisis(usuario, analisis):
-    """En ``aprobado`` nadie edita; ``jefe_gg`` solo edita ``GG`` (seguimiento en el resto)."""
+    """En ``aprobado`` nadie edita; Admin y GG editan en ``borrador`` y ``en_revision``."""
     if analisis is None or analisis.estado == 'aprobado':
         return False
-    if _es_admin(usuario):
+    if getattr(analisis, 'ambito', 'departamental') == 'gerencia_consolidado':
+        return puede_editar_consolidado_gg(usuario)
+    if _es_admin(usuario) or _es_jefe_gg(usuario):
         return True
     editables = departamentos_editables_contexto(usuario)
     if editables is not None and analisis.departamento_id not in editables:
@@ -159,6 +215,13 @@ def contexto_lista(request):
         return redirect('documentos:mis_documentos')
 
     es_admin = _es_admin(request.user)
+    es_jefe_gg_usr = _es_jefe_gg(request.user)
+    es_ai_usr = _es_ai(request.user)
+    es_sgc_usr = _es_sgc(request.user)
+    es_observador_usr = _es_observador_global(request.user)
+    observador_cod, observador_lbl = _etiqueta_observador(request.user)
+    puede_ver_consolidado = puede_ver_consolidado_gg(request.user)
+    puede_editar_consolidado = puede_editar_consolidado_gg(request.user)
     ve_todos_deptos = departamentos_visibles_contexto(request.user) is None
     anio_actual = timezone.localdate().year
     anio_sel = _resolver_anio(request.GET.get('anio'))
@@ -168,10 +231,18 @@ def contexto_lista(request):
     editables_ids = {d.id for d in deptos_editables}
 
     anios_existentes = set(
-        AnalisisContextoAnual.objects.filter(departamento__in=deptos_visibles)
+        AnalisisContextoAnual.objects.filter(
+            departamento__in=deptos_visibles, ambito='departamental',
+        )
         .values_list('anio', flat=True)
         .distinct()
     )
+    if puede_ver_consolidado:
+        anios_existentes |= set(
+            AnalisisContextoAnual.objects.filter(ambito='gerencia_consolidado')
+            .values_list('anio', flat=True)
+            .distinct()
+        )
     anios_opciones = sorted(
         anios_existentes | {anio_actual - 1, anio_actual, anio_actual + 1, anio_sel},
         reverse=True,
@@ -183,7 +254,7 @@ def contexto_lista(request):
     previos_disponibles = {
         a.departamento_id: a.anio
         for a in AnalisisContextoAnual.objects.filter(
-            departamento__in=deptos_editables, anio__lt=anio_sel,
+            departamento__in=deptos_editables, anio__lt=anio_sel, ambito='departamental',
         ).order_by('anio')
         if a.departamento_id
     }
@@ -198,8 +269,54 @@ def contexto_lista(request):
         if fila['analisis'] is not None:
             deptos_iniciados.append(fila['departamento'].id)
 
+    consolidado_gg = None
+    consolidado_resumen = None
+    if puede_ver_consolidado:
+        consolidado_gg = (
+            AnalisisContextoAnual.objects
+            .filter(anio=anio_sel, ambito='gerencia_consolidado')
+            .select_related('departamento', 'actualizado_por')
+            .first()
+        )
+        if consolidado_gg is not None:
+            datos_cons = svc.serializar_analisis(consolidado_gg)
+            consolidado_resumen = {
+                'F': len(datos_cons['foda']['F']),
+                'D': len(datos_cons['foda']['D']),
+                'O': len(datos_cons['foda']['O']),
+                'A': len(datos_cons['foda']['A']),
+                'riesgos': len(datos_cons['riesgos']),
+                'ptr': len(datos_cons['ptr']),
+                'pao': len(datos_cons['pao']),
+            }
+
+    from .services.configuracion_ia import (
+        obtener_configuracion_ia,
+        rol_permitido_asesor_ia,
+    )
+
+    cfg_ia = obtener_configuracion_ia()
+    briefing_9_3_disponible = bool(
+        puede_ver_consolidado
+        and cfg_ia.tiene_key
+        and cfg_ia.ia_habilitada
+        and cfg_ia.briefing_direccion_habilitado
+        and rol_permitido_asesor_ia(request.user, cfg_ia)
+    )
+
     return render(request, 'documentos/contexto/lista.html', {
         'es_admin': es_admin,
+        'es_jefe_gg': es_jefe_gg_usr,
+        'es_ai': es_ai_usr,
+        'es_sgc': es_sgc_usr,
+        'es_observador_global': es_observador_usr,
+        'observador_codigo': observador_cod,
+        'observador_etiqueta': observador_lbl,
+        'puede_ver_consolidado': puede_ver_consolidado,
+        'puede_editar_consolidado': puede_editar_consolidado,
+        'briefing_9_3_disponible': briefing_9_3_disponible,
+        'consolidado_gg': consolidado_gg,
+        'consolidado_resumen': consolidado_resumen,
         've_todos_deptos': ve_todos_deptos,
         'anio_sel': anio_sel,
         'anios_opciones': anios_opciones,
@@ -254,7 +371,9 @@ def contexto_iniciar(request):
     origen = None
     if copiar_anterior:
         origen = (
-            AnalisisContextoAnual.objects.filter(departamento=depto, anio__lt=anio)
+            AnalisisContextoAnual.objects.filter(
+                departamento=depto, anio__lt=anio, ambito='departamental',
+            )
             .order_by('-anio')
             .first()
         )
@@ -268,14 +387,25 @@ def contexto_iniciar(request):
         return redirect(lista_url)
 
     if creado:
+        from .services.dpr import sincronizar_dprs_activos_analisis
+
+        resumen_dpr = sincronizar_dprs_activos_analisis(analisis, usuario=request.user)
         _auditar_contexto(
             request, analisis, 'contexto_anual_creado',
-            {'anio': anio, 'departamento': depto.codigo, 'copiado': bool(origen)},
+            {
+                'anio': anio,
+                'departamento': depto.codigo,
+                'copiado': bool(origen),
+                **resumen_dpr,
+            },
         )
-        messages.success(
-            request,
-            f'Análisis de Contexto {anio} para {depto.codigo} creado correctamente.',
-        )
+        msg = f'Análisis de Contexto {anio} para {depto.codigo} creado correctamente.'
+        if resumen_dpr.get('factores_sincronizados'):
+            msg += (
+                f" Se importaron {resumen_dpr['factores_sincronizados']} ítem(s) desde "
+                f"{resumen_dpr['dprs_procesados']} DPR(s) activo(s)."
+            )
+        messages.success(request, msg)
 
     return redirect('documentos:contexto_workspace', analisis_uuid=analisis.uuid)
 
@@ -297,11 +427,44 @@ def contexto_workspace(request, analisis_uuid):
 
     es_admin = _es_admin(request.user)
     puede_editar = puede_editar_analisis(request.user, analisis)
+    es_consolidado = (analisis.ambito == 'gerencia_consolidado')
+    perfil = getattr(request.user, 'perfil', None)
+    estilo_perfil = getattr(perfil, 'contexto_estilo', 'interactivo') or 'interactivo'
+    estilo_param = (request.GET.get('estilo') or '').strip().lower()
+    if estilo_param in ('interactivo', 'ejecutivo'):
+        contexto_estilo = estilo_param
+    elif estilo_perfil in ('interactivo', 'ejecutivo'):
+        contexto_estilo = estilo_perfil
+    else:
+        contexto_estilo = 'interactivo'
 
+    from .services.configuracion_ia import (
+        obtener_configuracion_ia,
+        rol_permitido_asesor_ia,
+    )
+
+    cfg_ia = obtener_configuracion_ia()
+    asesor_contexto_disponible = bool(
+        cfg_ia.tiene_key
+        and cfg_ia.ia_habilitada
+        and cfg_ia.asesor_contexto_habilitado
+        and rol_permitido_asesor_ia(request.user, cfg_ia)
+    )
+
+    observador_cod, observador_lbl = _etiqueta_observador(request.user)
     return render(request, 'documentos/contexto/workspace.html', {
         'analisis': analisis,
         'es_admin': es_admin,
+        'es_jefe_gg': _es_jefe_gg(request.user),
+        'es_ai': _es_ai(request.user),
+        'es_sgc': _es_sgc(request.user),
+        'es_observador_global': _es_observador_global(request.user),
+        'observador_codigo': observador_cod,
+        'observador_etiqueta': observador_lbl,
+        'es_consolidado': es_consolidado,
+        'contexto_estilo': contexto_estilo,
         'puede_editar': puede_editar,
+        'asesor_contexto_disponible': asesor_contexto_disponible,
         'datos_iniciales': svc.serializar_analisis(analisis),
         'resumen_anterior': svc.resumen_comparativo_anterior(analisis),
         'catalogos': svc.serializar_catalogos(),
@@ -322,6 +485,15 @@ def contexto_workspace(request, analisis_uuid):
                 'documentos:api_contexto_guardar_meta',
                 kwargs={'analisis_uuid': analisis.uuid},
             ),
+            'decidir_aporte': reverse(
+                'documentos:api_contexto_decidir_aporte',
+                kwargs={'analisis_uuid': analisis.uuid},
+            ),
+            'sincronizar_dprs': reverse(
+                'documentos:api_contexto_sincronizar_dprs',
+                kwargs={'analisis_uuid': analisis.uuid},
+            ),
+            'cambiar_estilo': reverse('documentos:api_contexto_estilo'),
         },
     })
 
@@ -413,6 +585,31 @@ def api_contexto_guardar_planes(request, analisis_uuid):
 
 @login_required(login_url='/login/')
 @require_POST
+def api_contexto_sincronizar_dprs(request, analisis_uuid):
+    """Sincroniza todos los DPR activos del departamento hacia la FODA del análisis."""
+    from .services.dpr import sincronizar_dprs_activos_analisis
+
+    analisis, err = _cargar_analisis_api(request, analisis_uuid)
+    if err:
+        return err
+    try:
+        resumen = sincronizar_dprs_activos_analisis(analisis, usuario=request.user)
+    except PermissionError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=403)
+    except ValueError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+
+    analisis.refresh_from_db()
+    _auditar_contexto(request, analisis, 'contexto_dprs_sincronizados', resumen)
+    return JsonResponse({
+        'ok': True,
+        'resumen': resumen,
+        'analisis': svc.serializar_analisis(analisis),
+    })
+
+
+@login_required(login_url='/login/')
+@require_POST
 def api_contexto_guardar_meta(request, analisis_uuid):
     analisis, err = _cargar_analisis_api(request, analisis_uuid)
     if err:
@@ -429,6 +626,117 @@ def api_contexto_guardar_meta(request, analisis_uuid):
 
     _auditar_contexto(request, analisis, 'contexto_metadatos_actualizados')
     return JsonResponse({'ok': True, 'analisis': svc.serializar_analisis(analisis)})
+
+
+@login_required(login_url='/login/')
+@require_POST
+def contexto_iniciar_consolidado(request):
+    """Inicia o abre el Contexto Consolidado exclusivo de Gerencia General."""
+    raw_anio = request.POST.get('anio')
+    anio_fallback = _resolver_anio(raw_anio)
+    lista_url = f"{reverse('documentos:contexto_lista')}?anio={anio_fallback}"
+
+    if not puede_editar_consolidado_gg(request.user):
+        messages.error(
+            request,
+            'Solo Gerencia General y Administración pueden gestionar el Contexto Consolidado.',
+        )
+        return redirect(lista_url)
+
+    try:
+        anio = svc._validar_anio(raw_anio)
+        analisis, creado = svc.obtener_o_crear_consolidado_gg(anio, usuario=request.user)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect(lista_url)
+
+    if creado:
+        _auditar_contexto(
+            request, analisis, 'contexto_consolidado_creado',
+            {'anio': anio, 'ambito': analisis.ambito},
+        )
+        messages.success(
+            request,
+            f'Contexto Consolidado de Gerencia General ({anio}) creado.',
+        )
+    return redirect('documentos:contexto_workspace', analisis_uuid=analisis.uuid)
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_contexto_decidir_aporte(request, analisis_uuid):
+    """Curación GG: aceptar, descartar o dejar pendiente un aporte departamental."""
+    if not puede_editar_consolidado_gg(request.user):
+        return JsonResponse(
+            {'ok': False, 'error': 'Solo Gerencia General o Administración pueden decidir aportes.'},
+            status=403,
+        )
+    analisis, err = _cargar_analisis_api(request, analisis_uuid)
+    if err:
+        return err
+    if analisis.ambito != 'gerencia_consolidado':
+        return JsonResponse(
+            {'ok': False, 'error': 'Esta acción solo aplica al Consolidado de Gerencia General.'},
+            status=400,
+        )
+    payload = _leer_json(request)
+    if payload is None:
+        return JsonResponse({'ok': False, 'error': 'Payload JSON inválido.'}, status=400)
+
+    try:
+        analisis = svc.decidir_aporte_gerencia(
+            analisis,
+            payload.get('factor_id'),
+            payload.get('decision'),
+            nota=payload.get('nota', ''),
+            usuario=request.user,
+        )
+    except PermissionError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=403)
+    except ValueError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+
+    _auditar_contexto(
+        request,
+        analisis,
+        'contexto_aporte_decidido',
+        {
+            'factor_id': payload.get('factor_id'),
+            'decision': payload.get('decision'),
+        },
+    )
+    return JsonResponse({'ok': True, 'analisis': svc.serializar_analisis(analisis)})
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_contexto_estilo(request):
+    """Guarda en el perfil del usuario su estilo preferido para Contexto Anual."""
+    from autenticacion.models import PerfilUsuario
+
+    if not puede_acceder_contexto(request.user):
+        return JsonResponse({'ok': False, 'error': 'Sin permisos.'}, status=403)
+
+    payload = _leer_json(request)
+    if payload is None:
+        estilo = (request.POST.get('estilo') or '').strip().lower()
+    else:
+        estilo = str(payload.get('estilo') or '').strip().lower()
+
+    if estilo not in ('interactivo', 'ejecutivo'):
+        return JsonResponse(
+            {'ok': False, 'error': 'Estilo inválido (use interactivo o ejecutivo).'},
+            status=400,
+        )
+
+    perfil, _ = PerfilUsuario.objects.get_or_create(
+        usuario=request.user,
+        defaults={'rol': 'administrador' if request.user.is_superuser else 'trabajador'},
+    )
+    if perfil.contexto_estilo != estilo:
+        perfil.contexto_estilo = estilo
+        perfil.save(update_fields=['contexto_estilo'])
+    return JsonResponse({'ok': True, 'estilo': estilo})
 
 
 @login_required(login_url='/login/')

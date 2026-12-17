@@ -1,0 +1,73 @@
+<section class="section-card" data-dash-tabs>
+  <div class="section-header">
+    <h3><i class="fa-solid fa-clock-rotate-left" style="color: var(--color-primary);"></i> Actividad reciente</h3>
+  </div>
+
+  <div class="dash-tabs" role="tablist" aria-label="Historial reciente">
+    <button type="button" class="dash-tab-btn is-active" role="tab" aria-selected="true" data-dash-tab-btn="versiones">
+      Versiones
+    </button>
+    <button type="button" class="dash-tab-btn" role="tab" aria-selected="false" data-dash-tab-btn="actividad">
+      Mi actividad
+    </button>
+  </div>
+
+  <div class="section-body dash-activity-scroll">
+    <div class="dash-tab-pane" data-dash-tab-pane="versiones">
+      {% if ultimas_versiones %}
+      <div class="activity-list">
+        {% for version in ultimas_versiones %}
+        {% if version.documento.tipo_id %}
+        <a href="{% url 'documentos:detalle' tipo=version.documento.tipo_id documento_id=version.documento.uuid %}" class="activity-item activity-item--link">
+          <div class="activity-avatar">v{{ version.numero_version|truncatechars:3 }}</div>
+          <div class="activity-content">
+            <p class="activity-text" title="{{ version.documento.nombre }}">{% if version.documento.tipo %}{{ version.documento.tipo.nombre }}: {% endif %}{{ version.documento.nombre }}</p>
+            <span class="activity-time">{{ version.fecha_creacion|date:"d/m/Y H:i" }}</span>
+          </div>
+        </a>
+        {% else %}
+        <div class="activity-item">
+          <div class="activity-avatar">v{{ version.numero_version|truncatechars:3 }}</div>
+          <div class="activity-content">
+            <p class="activity-text">{% if version.documento.tipo %}{{ version.documento.tipo.nombre }}: {% endif %}{{ version.documento.nombre }}</p>
+            <span class="activity-time">{{ version.fecha_creacion|date:"d/m/Y H:i" }}</span>
+          </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <i class="fa-solid fa-clock-rotate-left"></i>
+        <p>No hay versiones recientes</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="dash-tab-pane" data-dash-tab-pane="actividad" hidden>
+      {% if logs_recientes %}
+      <div class="activity-list">
+        {% for log in logs_recientes %}
+        <div class="activity-item">
+          <div class="activity-avatar"><i class="fa-solid fa-shield-halved"></i></div>
+          <div class="activity-content">
+            <p class="activity-text" title="{{ log.recurso.nombre|default:log.accion.tipo }}">
+              <strong>{{ log.accion.tipo|default:"Evento" }}</strong>
+              {% if log.recurso.nombre or log.recurso.codigo %}
+              · {{ log.recurso.codigo|default:"" }} {{ log.recurso.nombre|default:"" }}
+              {% endif %}
+            </p>
+            <span class="activity-time">{{ log.timestamp|date:"d/m/Y H:i"|default:"Reciente" }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <i class="fa-solid fa-shield-halved"></i>
+        <p>Sin eventos de auditoría recientes</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>

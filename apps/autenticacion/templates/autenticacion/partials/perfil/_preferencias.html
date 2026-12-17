@@ -6,7 +6,7 @@
     </div>
   </div>
 
-  {% with perfil_estilo_actual=sidebar_form.perfil_estilo.value|default:perfil.perfil_estilo estilo_actual=sidebar_form.sidebar_estilo.value|default:perfil.sidebar_estilo acordeon_actual=sidebar_form.sidebar_acordeon.value|default:perfil.sidebar_acordeon %}
+  {% with perfil_estilo_actual=sidebar_form.perfil_estilo.value|default:perfil.perfil_estilo dashboard_estilo_actual=sidebar_form.dashboard_estilo.value|default:perfil.dashboard_estilo contexto_estilo_actual=sidebar_form.contexto_estilo.value|default:perfil.contexto_estilo estilo_actual=sidebar_form.sidebar_estilo.value|default:perfil.sidebar_estilo acordeon_actual=sidebar_form.sidebar_acordeon.value|default:perfil.sidebar_acordeon %}
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="accion" value="guardar_sidebar">
@@ -33,6 +33,30 @@
         </div>
         {% if sidebar_form.perfil_estilo.errors %}
         <p class="profile-field-error">{{ sidebar_form.perfil_estilo.errors.0 }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sidebar-pref-section">
+        <label class="form-label">Diseño del Panel Principal (/inicio/)</label>
+        <div class="profile-layout-grid">
+          {% for layout in dashboard_estilos_meta %}
+          <label class="sidebar-pref-option">
+            <input type="radio" name="dashboard_estilo" value="{{ layout.id }}"
+                   {% if dashboard_estilo_actual == layout.id %}checked{% endif %}>
+            <div class="sidebar-pref-content">
+              <div class="sidebar-pref-title-row">
+                <span class="sidebar-pref-title">{{ layout.titulo }}</span>
+                {% if layout.badge %}
+                <span class="sidebar-pref-badge">{{ layout.badge }}</span>
+                {% endif %}
+              </div>
+              <span class="sidebar-pref-desc">{{ layout.descripcion }}</span>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% if sidebar_form.dashboard_estilo.errors %}
+        <p class="profile-field-error">{{ sidebar_form.dashboard_estilo.errors.0 }}</p>
         {% endif %}
       </div>
 
@@ -78,6 +102,30 @@
         </div>
         {% if sidebar_form.sidebar_acordeon.errors %}
         <p class="profile-field-error">{{ sidebar_form.sidebar_acordeon.errors.0 }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sidebar-pref-section">
+        <label class="form-label">Estilo visual del módulo Contexto Anual</label>
+        <div class="profile-layout-grid">
+          {% for opc in contexto_estilos_meta %}
+          <label class="sidebar-pref-option">
+            <input type="radio" name="contexto_estilo" value="{{ opc.id }}"
+                   {% if contexto_estilo_actual == opc.id %}checked{% endif %}>
+            <div class="sidebar-pref-content">
+              <div class="sidebar-pref-title-row">
+                <span class="sidebar-pref-title">{{ opc.titulo }}</span>
+                {% if opc.badge %}
+                <span class="sidebar-pref-badge">{{ opc.badge }}</span>
+                {% endif %}
+              </div>
+              <span class="sidebar-pref-desc">{{ opc.descripcion }}</span>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% if sidebar_form.contexto_estilo.errors %}
+        <p class="profile-field-error">{{ sidebar_form.contexto_estilo.errors.0 }}</p>
         {% endif %}
       </div>
     </div>

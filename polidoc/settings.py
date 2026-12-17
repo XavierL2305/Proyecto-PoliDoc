@@ -43,7 +43,7 @@ if not SECRET_KEY:
 DEBUG = os.getenv('DEBUG', 'False').lower() in ('true', '1', 't')
 
 ALLOWED_HOSTS = [
-    h.strip() for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()
+    h.strip() for h in os.getenv('ALLOWED_HOSTS', '15.15.2.45,localhost,127.0.0.1').split(',') if h.strip()
 ]
 
 # Orígenes de confianza para CSRF (esquema + host, sin path). Requerido cuando

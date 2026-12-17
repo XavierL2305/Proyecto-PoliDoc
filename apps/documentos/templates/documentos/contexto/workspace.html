@@ -121,6 +121,23 @@
   .ctx-mini-cell--EXTREMO { background:#fee2e2; color:#991b1b; }
 
   .ctx-filter-bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem; padding:.5rem .75rem; margin-bottom:.75rem; border-radius:var(--radius); background:var(--color-bg); border:1px solid var(--color-border); font-size:.82rem; }
+  .ctx-style-switch { display:inline-flex; align-items:center; gap:.2rem; padding:.2rem; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius); }
+  .ctx-traza { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; font-size:.74rem; color:var(--color-muted); margin-top:.25rem; }
+  .ctx-traza-pill { display:inline-flex; align-items:center; gap:.25rem; background:var(--color-bg); border:1px solid var(--color-border); border-radius:999px; padding:.08rem .45rem; }
+  .ctx-exec-nav { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:.65rem .9rem; margin-bottom:1rem; }
+  .ctx-exec-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:1rem 1.15rem; margin-bottom:1rem; }
+  .ctx-exec-table { width:100%; border-collapse:collapse; font-size:.84rem; }
+  .ctx-exec-table th, .ctx-exec-table td { border:1px solid var(--color-border); padding:.48rem .6rem; vertical-align:top; text-align:left; }
+  .ctx-exec-table th { background:var(--color-bg); font-weight:700; font-size:.76rem; text-transform:uppercase; color:var(--color-muted); }
+  .ctx-aporte-item { border:1px solid var(--color-border); border-radius:var(--radius); padding:.75rem .9rem; margin-bottom:.65rem; background:var(--color-bg); }
+  .ctx-aporte-top { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:.5rem; margin-bottom:.35rem; }
+  .ctx-aporte-actions { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; margin-top:.55rem; }
+  .ctx-prelim-box { margin-top:1rem; padding:.85rem 1rem; border:1px dashed #d97706; border-left:4px solid #d97706; border-radius:var(--radius-lg); background:var(--color-warning-light, rgba(245, 158, 11, 0.08)); }
+  .ctx-prelim-box h4 { margin:0 0 .25rem; font-size:.92rem; font-weight:700; color:#92400e; display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
+  .ctx-prelim-note { margin:0 0 .65rem; font-size:.8rem; color:var(--color-text); }
+  .ctx-prelim-list { display:flex; flex-direction:column; gap:.45rem; }
+  .ctx-prelim-item { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:.5rem; padding:.5rem .7rem; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius); font-size:.83rem; }
+  [hidden] { display:none !important; }
 </style>
 {% endblock %}
 
@@ -129,13 +146,21 @@
   <div>
     <h1>
       <i class="fa-solid fa-compass" style="color:var(--color-primary);"></i>
+      {% if es_consolidado %}
+      Consolidado Gerencia General {{ analisis.anio }}
+      <span class="badge badge--primary"><i class="fa-solid fa-crown"></i> Privado GG</span>
+      {% else %}
       Contexto {{ analisis.anio }} — {{ analisis.departamento.codigo }} ({{ analisis.departamento.nombre }})
+      {% endif %}
       {% if analisis.estado == 'aprobado' %}
       <span class="badge badge--success">Aprobado</span>
       {% elif analisis.estado == 'en_revision' %}
       <span class="badge badge--warning">En Revisión</span>
       {% else %}
       <span class="badge badge--info">Borrador</span>
+      {% endif %}
+      {% if es_observador_global and not puede_editar %}
+      <span class="badge badge--secondary"><i class="fa-solid fa-eye"></i> Solo lectura ({{ observador_codigo }})</span>
       {% endif %}
     </h1>
     <p class="ctx-ws-sub">
@@ -151,6 +176,14 @@
     </p>
   </div>
   <div class="ctx-ws-actions">
+    <div class="ctx-style-switch" role="group" aria-label="Estilo de visualización">
+      <button type="button" class="btn btn--sm {% if contexto_estilo == 'interactivo' %}btn--primary{% else %}btn--ghost{% endif %} js-style-btn" data-estilo="interactivo">
+        <i class="fa-solid fa-wand-magic-sparkles"></i> Interactivo
+      </button>
+      <button type="button" class="btn btn--sm {% if contexto_estilo == 'ejecutivo' %}btn--primary{% else %}btn--ghost{% endif %} js-style-btn" data-estilo="ejecutivo">
+        <i class="fa-solid fa-table-list"></i> Ejecutivo
+      </button>
+    </div>
     <a href="{% url 'documentos:contexto_lista' %}?anio={{ analisis.anio }}" class="btn btn--ghost btn--sm">
       <i class="fa-solid fa-arrow-left"></i> Tablero {{ analisis.anio }}
     </a>
@@ -207,7 +240,9 @@
 <div class="alert alert--warning" style="margin-bottom:1rem;">
   <span class="alert-icon"><i class="fa-solid fa-lock"></i></span>
   <div class="alert-content">
-    {% if analisis.estado == 'borrador' %}
+    {% if es_observador_global %}
+    Vista de {{ observador_etiqueta }} (solo lectura): puedes inspeccionar trazabilidad, FODA, riesgos, planes y descargar reportes en PDF/XLSX.
+    {% elif analisis.estado == 'borrador' %}
     Vista de seguimiento (solo lectura): este análisis pertenece a <strong>{{ analisis.departamento.nombre }}</strong> y se encuentra en estado <strong>{{ analisis.get_estado_display }}</strong>.
     {% else %}
     Este análisis está en estado <strong>{{ analisis.get_estado_display }}</strong> (solo lectura). {% if es_admin %}Si necesitas modificarlo, utiliza "Devolver a Borrador".{% else %}Si necesitas cambios, solicita a un administrador devolverlo a borrador.{% endif %}
@@ -231,6 +266,11 @@
     <button type="button" class="btn btn--ghost btn--sm" id="btn-toggle-meta">
       <i class="fa-solid fa-sliders"></i> Códigos y Metadatos
     </button>
+    {% if puede_editar and not es_consolidado %}
+    <button type="button" class="btn btn--ghost btn--sm" id="btn-sincronizar-dprs" title="Importar Riesgos y Oportunidades de los DPR activos del departamento">
+      <i class="fa-solid fa-rotate"></i> Sincronizar DPRs activos
+    </button>
+    {% endif %}
     {% if puede_editar %}
     <button type="button" class="btn btn--primary btn--sm" id="btn-guardar-activo">
       <i class="fa-solid fa-floppy-disk"></i> Guardar cambios
@@ -285,8 +325,14 @@
   {% endif %}
 </div>
 
+<div id="ctx-view-interactivo" {% if contexto_estilo == 'ejecutivo' %}hidden{% endif %}>
 <div class="ctx-tabs" role="tablist">
-  <button type="button" id="ctx-tab-porter" class="ctx-tab is-active" data-tab="porter" role="tab" aria-selected="true" aria-controls="tab-porter">
+  {% if es_consolidado %}
+  <button type="button" id="ctx-tab-aportes" class="ctx-tab is-active" data-tab="aportes" role="tab" aria-selected="true" aria-controls="tab-aportes">
+    0. Aportes Deptos <span class="ctx-tab__count" id="cnt-aportes">0</span>
+  </button>
+  {% endif %}
+  <button type="button" id="ctx-tab-porter" class="ctx-tab {% if not es_consolidado %}is-active{% endif %}" data-tab="porter" role="tab" aria-selected="{% if es_consolidado %}false{% else %}true{% endif %}" aria-controls="tab-porter">
     1. 5 Fuerzas de Porter <span class="ctx-tab__count" id="cnt-porter">0</span>
   </button>
   <button type="button" id="ctx-tab-pestel" class="ctx-tab" data-tab="pestel" role="tab" aria-selected="false" aria-controls="tab-pestel">
@@ -303,21 +349,32 @@
   </button>
 </div>
 
-<div id="tab-porter" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-porter"></div>
+{% if es_consolidado %}
+<div id="tab-aportes" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-aportes"></div>
+{% endif %}
+<div id="tab-porter" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-porter" {% if es_consolidado %}hidden{% endif %}></div>
 <div id="tab-pestel" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-pestel" hidden></div>
 <div id="tab-foda" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-foda" hidden></div>
 <div id="tab-riesgos" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-riesgos" hidden></div>
 <div id="tab-planes" class="ctx-panel" role="tabpanel" aria-labelledby="ctx-tab-planes" hidden></div>
+</div>
+
+{% include 'documentos/contexto/_workspace_ejecutivo.html' %}
 
 {{ datos_iniciales|json_script:"ctx-initial-data" }}
 {{ catalogos|json_script:"ctx-catalogos-data" }}
 {{ urls_api|json_script:"ctx-urls-data" }}
 {{ resumen_anterior|json_script:"ctx-prev-summary-data" }}
+{% if asesor_contexto_disponible %}
+<script type="application/json" id="asesor-page-context">{"tipo":"contexto","codigo":"{{ analisis.departamento.codigo|escapejs }} {{ analisis.anio }}","nombre":"Contexto Anual {{ analisis.departamento.nombre|escapejs }} {{ analisis.anio }}","url":"{% url 'documentos:api_asesor_contexto' analisis_uuid=analisis.uuid %}","etiqueta_accion":"Analizar FODA y sugerir PTR/PAO ({{ analisis.departamento.codigo|escapejs }} {{ analisis.anio }})"}</script>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
 <script>
   window.CTX_PUEDE_EDITAR = {{ puede_editar|yesno:"true,false" }};
+  window.CTX_ESTILO_INICIAL = "{{ contexto_estilo|default:'interactivo' }}";
+  window.CTX_ES_CONSOLIDADO = {{ es_consolidado|yesno:"true,false" }};
 </script>
-<script src="{% static 'js/contexto_workspace.js' %}"></script>
+<script src="{% static 'js/contexto_workspace.js' %}?v=4"></script>
 {% endblock %}

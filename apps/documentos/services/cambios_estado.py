@@ -60,6 +60,32 @@ def es_jefe_gg(usuario):
     return bool(departamento and departamento.codigo == 'GG')
 
 
+def _pertenece_o_jefa_departamento(usuario, codigo):
+    """True si ``usuario`` pertenece o ejerce jefatura en el depto activo ``codigo``."""
+    if not usuario or not getattr(usuario, 'is_authenticated', False):
+        return False
+    perfil = getattr(usuario, 'perfil', None)
+    depto = getattr(perfil, 'departamento', None) if perfil else None
+    if depto and depto.activo and depto.codigo == codigo:
+        return True
+    return Departamento.objects.filter(codigo=codigo, activo=True, jefe=usuario).exists()
+
+
+def es_auditoria_interna(usuario):
+    """True si ``usuario`` pertenece o ejerce jefatura en Auditoría Interna (AI)."""
+    return _pertenece_o_jefa_departamento(usuario, 'AI')
+
+
+def es_sistema_gestion_calidad(usuario):
+    """True si ``usuario`` pertenece o ejerce jefatura en Sistema de Gestión de la Calidad (SGC)."""
+    return _pertenece_o_jefa_departamento(usuario, 'SGC')
+
+
+def es_observador_contexto(usuario):
+    """True si ``usuario`` es observador global (solo lectura) en Contexto Anual (AI o SGC)."""
+    return es_auditoria_interna(usuario) or es_sistema_gestion_calidad(usuario)
+
+
 def jefe_gerencia_general():
     """Jefe de Gerencia General (autoridad máxima de la cadena). None si falta."""
     gg = Departamento.objects.filter(codigo='GG').select_related('jefe').first()

@@ -1,0 +1,179 @@
+<section class="section-card" data-dash-tabs>
+  <div class="section-header">
+    <h3><i class="fa-solid fa-folder-open" style="color: var(--color-primary);"></i> Documentos</h3>
+    <a href="{% url 'documentos:mis_documentos' %}" class="btn btn--ghost btn--sm">Ver todos</a>
+  </div>
+
+  <div class="dash-tabs" role="tablist" aria-label="Filtros de documentos">
+    <button type="button" class="dash-tab-btn is-active" role="tab" aria-selected="true" data-dash-tab-btn="recientes">
+      Recientes <span class="badge badge--secondary">{{ ultimos_documentos|length }}</span>
+    </button>
+    <button type="button" class="dash-tab-btn" role="tab" aria-selected="false" data-dash-tab-btn="en_curso">
+      En curso <span class="badge badge--warning">{{ documentos_en_curso|length }}</span>
+    </button>
+    {% if documentos_asignados %}
+    <button type="button" class="dash-tab-btn" role="tab" aria-selected="false" data-dash-tab-btn="asignados">
+      Asignados <span class="badge badge--info">{{ documentos_asignados|length }}</span>
+    </button>
+    {% endif %}
+  </div>
+
+  <div class="dash-tab-pane" data-dash-tab-pane="recientes">
+    <div class="table-wrapper dashboard-recent-table">
+      <table class="table table--hover">
+        <thead>
+          <tr>
+            <th class="col-doc-nombre">Nombre</th>
+            <th class="col-doc-codigo">Código</th>
+            <th class="col-doc-tipo">Tipo</th>
+            <th class="col-doc-estado">Estado</th>
+            <th class="col-doc-fecha">Fecha</th>
+            <th class="col-doc-acciones">Ver</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for doc in ultimos_documentos %}
+          <tr>
+            <td class="table-cell--bold col-doc-nombre" title="{{ doc.nombre }}">
+              {% if doc.tipo_id %}
+              <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="dashboard-doc-link" title="{{ doc.nombre }}">{{ doc.nombre }}</a>
+              {% else %}
+              {{ doc.nombre }}
+              {% endif %}
+            </td>
+            <td class="col-doc-codigo">{{ doc.codigo }}</td>
+            <td class="col-doc-tipo">
+              <span class="badge badge--primary" title="{{ doc.tipo.nombre|default:'' }}">{{ doc.tipo.codigo|default:doc.tipo.nombre|default:"—" }}</span>
+            </td>
+            <td class="col-doc-estado"><span class="badge badge--{{ doc.estado }}">{{ doc.get_estado_display }}</span></td>
+            <td class="table-cell--muted col-doc-fecha">{{ doc.fecha_modificacion|date:"d/m/Y" }}</td>
+            <td class="col-doc-acciones">
+              {% if doc.tipo_id %}
+              <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="btn btn--ghost btn--sm dashboard-eye-btn" title="Ver documento" aria-label="Ver {{ doc.nombre }}">
+                <i class="fa-solid fa-eye"></i>
+              </a>
+              {% else %}
+              <span class="table-cell--muted">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="empty-state">
+              <i class="fa-solid fa-file-lines"></i>
+              <p>No hay documentos recientes</p>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="dash-tab-pane" data-dash-tab-pane="en_curso" hidden>
+    <div class="table-wrapper dashboard-recent-table">
+      <table class="table table--hover">
+        <thead>
+          <tr>
+            <th class="col-doc-nombre">Nombre</th>
+            <th class="col-doc-codigo">Código</th>
+            <th class="col-doc-tipo">Tipo</th>
+            <th class="col-doc-estado">Estado</th>
+            <th class="col-doc-fecha">Fecha</th>
+            <th class="col-doc-acciones">Ver</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for doc in documentos_en_curso %}
+          <tr>
+            <td class="table-cell--bold col-doc-nombre" title="{{ doc.nombre }}">
+              {% if doc.tipo_id %}
+              <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="dashboard-doc-link" title="{{ doc.nombre }}">{{ doc.nombre }}</a>
+              {% else %}
+              {{ doc.nombre }}
+              {% endif %}
+            </td>
+            <td class="col-doc-codigo">{{ doc.codigo }}</td>
+            <td class="col-doc-tipo">
+              <span class="badge badge--primary" title="{{ doc.tipo.nombre|default:'' }}">{{ doc.tipo.codigo|default:doc.tipo.nombre|default:"—" }}</span>
+            </td>
+            <td class="col-doc-estado"><span class="badge badge--{{ doc.estado }}">{{ doc.get_estado_display }}</span></td>
+            <td class="table-cell--muted col-doc-fecha">{{ doc.fecha_modificacion|date:"d/m/Y" }}</td>
+            <td class="col-doc-acciones">
+              {% if doc.tipo_id %}
+              <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="btn btn--ghost btn--sm dashboard-eye-btn" title="Ver documento" aria-label="Ver {{ doc.nombre }}">
+                <i class="fa-solid fa-eye"></i>
+              </a>
+              {% else %}
+              <span class="table-cell--muted">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="empty-state">
+              <i class="fa-solid fa-circle-check"></i>
+              <p>No tienes borradores ni documentos en revisión</p>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if documentos_asignados %}
+  <div class="dash-tab-pane" data-dash-tab-pane="asignados" hidden>
+    <div class="table-wrapper dashboard-recent-table">
+      <table class="table table--hover">
+        <thead>
+          <tr>
+            <th class="col-doc-nombre">Documento</th>
+            <th class="col-doc-codigo">Código</th>
+            <th class="col-doc-tipo">Tipo</th>
+            <th class="col-doc-estado">Permiso</th>
+            <th class="col-doc-fecha">Asignado</th>
+            <th class="col-doc-acciones">Ver</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for asig in documentos_asignados %}
+          {% with doc=asig.documento %}
+          <tr>
+            <td class="table-cell--bold col-doc-nombre" title="{{ doc.nombre }}">
+              {% if doc.tipo_id %}
+              <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="dashboard-doc-link" title="{{ doc.nombre }}">{{ doc.nombre }}</a>
+              {% else %}
+              {{ doc.nombre }}
+              {% endif %}
+            </td>
+            <td class="col-doc-codigo">{{ doc.codigo }}</td>
+            <td class="col-doc-tipo">
+              <span class="badge badge--primary" title="{{ doc.tipo.nombre|default:'' }}">{{ doc.tipo.codigo|default:doc.tipo.nombre|default:"—" }}</span>
+            </td>
+            <td class="col-doc-estado">
+              {% if asig.puede_editar %}
+              <span class="badge badge--info">Editar</span>
+              {% else %}
+              <span class="badge badge--secondary">Lectura</span>
+              {% endif %}
+            </td>
+            <td class="table-cell--muted col-doc-fecha">{{ asig.fecha_asignacion|date:"d/m/Y" }}</td>
+            <td class="col-doc-acciones">
+              {% if doc.tipo_id %}
+              <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="btn btn--ghost btn--sm dashboard-eye-btn" title="Ver documento" aria-label="Ver {{ doc.nombre }}">
+                <i class="fa-solid fa-eye"></i>
+              </a>
+              {% else %}
+              <span class="table-cell--muted">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</section>

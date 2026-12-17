@@ -661,39 +661,122 @@
     }
   }
 
-  function computeLabelPos(pts, crossings) {
+  function rectClearanceWeb(cx, cy, hw, hh, boxes) {
+    if (!boxes || !boxes.length) return { hits: 0, minGap: 999 };
+    var rx0 = cx - hw;
+    var ry0 = cy - hh;
+    var rx1 = cx + hw;
+    var ry1 = cy + hh;
+    var hits = 0;
+    var minGap = 999;
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      var dx = Math.max(b.x0 - rx1, rx0 - b.x1, 0);
+      var dy = Math.max(b.y0 - ry1, ry0 - b.y1, 0);
+      if (dx === 0 && dy === 0) {
+        hits += 1;
+        var pen = -Math.min(Math.min(rx1, b.x1) - Math.max(rx0, b.x0), Math.min(ry1, b.y1) - Math.max(ry0, b.y0));
+        if (pen < minGap) minGap = pen;
+      } else {
+        var g = Math.hypot(dx, dy);
+        if (g < minGap) minGap = g;
+      }
+    }
+    return { hits: hits, minGap: minGap };
+  }
+
+  function computeLabelPos(pts, crossings, nodeBoxes, placedLabels, labelText) {
     if (!pts || pts.length < 2) return { x: 0, y: 0 };
-    if (pts.length === 2) {
+    if (pts.length === 2 && !(nodeBoxes && nodeBoxes.length) && !(placedLabels && placedLabels.length)) {
       return { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
     }
     var startI = pts.length >= 4 ? 1 : 0;
     var endI = pts.length >= 4 ? pts.length - 2 : pts.length - 1;
-    var bestIdx = startI;
-    var bestLen = -1;
+    var segs = [];
     for (var i = startI; i < endI; i++) {
-      var len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-      if (len > bestLen) {
-        bestLen = len;
-        bestIdx = i;
-      }
+      var segLen = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+      segs.push({ idx: i, len: segLen, a: pts[i], b: pts[i + 1] });
     }
-    var a = pts[bestIdx];
-    var b = pts[bestIdx + 1];
-    var mx = (a.x + b.x) / 2;
-    var my = (a.y + b.y) / 2;
-    var jumps = crossings[bestIdx] || [];
-    if (jumps.length && Math.abs(a.y - b.y) < 0.25) {
-      for (var ji = 0; ji < jumps.length; ji++) {
-        if (Math.abs(mx - jumps[ji]) < 20) {
-          var shift = mx + 22 < Math.max(a.x, b.x) - 16 ? 22 : -22;
-          if (Math.min(a.x, b.x) + 14 <= mx + shift && mx + shift <= Math.max(a.x, b.x) - 14) {
-            mx += shift;
+    if (!segs.length) {
+      segs.push({
+        idx: 0,
+        len: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+        a: pts[0],
+        b: pts[1],
+      });
+    }
+    segs.sort(function (s1, s2) { return s2.len - s1.len; });
+
+    var defA = segs[0].a;
+    var defB = segs[0].b;
+    var defX = (defA.x + defB.x) / 2;
+    var defY = (defA.y + defB.y) / 2;
+    var defJumps = (crossings && crossings[segs[0].idx]) || [];
+    if (defJumps.length && Math.abs(defA.y - defB.y) < 0.25) {
+      for (var ji = 0; ji < defJumps.length; ji++) {
+        if (Math.abs(defX - defJumps[ji]) < 20) {
+          var shift = defX + 22 < Math.max(defA.x, defB.x) - 16 ? 22 : -22;
+          if (Math.min(defA.x, defB.x) + 14 <= defX + shift && defX + shift <= Math.max(defA.x, defB.x) - 14) {
+            defX += shift;
           }
           break;
         }
       }
     }
-    return { x: Math.round(mx * 100) / 100, y: Math.round(my * 100) / 100 };
+
+    if (!(nodeBoxes && nodeBoxes.length) && !(placedLabels && placedLabels.length)) {
+      return { x: Math.round(defX * 100) / 100, y: Math.round(defY * 100) / 100 };
+    }
+
+    var lblLen = String(labelText || '').trim().length;
+    var hw = Math.max(15, lblLen * 3.5 + 8);
+    var hh = 12;
+    var ts = [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85];
+    var best = { x: defX, y: defY };
+    var bestScore = null;
+
+    var candPts = [{ x: defX, y: defY, segRank: 0 }];
+    for (var si = 0; si < segs.length; si++) {
+      var sg = segs[si];
+      if (sg.len < 12 && si > 0) continue;
+      for (var ti = 0; ti < ts.length; ti++) {
+        var cx = sg.a.x + (sg.b.x - sg.a.x) * ts[ti];
+        var cy = sg.a.y + (sg.b.y - sg.a.y) * ts[ti];
+        var sgJumps = (crossings && crossings[sg.idx]) || [];
+        var jumpHit = false;
+        if (sgJumps.length && Math.abs(sg.a.y - sg.b.y) < 0.25) {
+          for (var kj = 0; kj < sgJumps.length; kj++) {
+            if (Math.abs(cx - sgJumps[kj]) < 16) { jumpHit = true; break; }
+          }
+        }
+        if (!jumpHit) candPts.push({ x: cx, y: cy, segRank: si });
+      }
+    }
+
+    for (var ci = 0; ci < candPts.length; ci++) {
+      var cp = candPts[ci];
+      var cn = rectClearanceWeb(cp.x, cp.y, hw, hh, nodeBoxes);
+      var cpL = rectClearanceWeb(cp.x, cp.y, hw, hh, placedLabels);
+      var gap = Math.min(18, cn.minGap, cpL.minGap);
+      var distDef = Math.hypot(cp.x - defX, cp.y - defY);
+      var score = [cn.hits, cpL.hits, -Math.round(gap), cp.segRank, Math.round(distDef)];
+      if (
+        !bestScore ||
+        score[0] < bestScore[0] ||
+        (score[0] === bestScore[0] && score[1] < bestScore[1]) ||
+        (score[0] === bestScore[0] && score[1] === bestScore[1] && score[2] < bestScore[2]) ||
+        (score[0] === bestScore[0] && score[1] === bestScore[1] && score[2] === bestScore[2] && score[3] < bestScore[3]) ||
+        (score[0] === bestScore[0] && score[1] === bestScore[1] && score[2] === bestScore[2] && score[3] === bestScore[3] && score[4] < bestScore[4])
+      ) {
+        bestScore = score;
+        best = { x: cp.x, y: cp.y };
+      }
+    }
+
+    if (placedLabels && lblLen > 0) {
+      placedLabels.push({ x0: best.x - hw, y0: best.y - hh, x1: best.x + hw, y1: best.y + hh });
+    }
+    return { x: Math.round(best.x * 100) / 100, y: Math.round(best.y * 100) / 100 };
   }
 
   function routeAllEdges(nodes, sections, edges, opts) {
@@ -931,10 +1014,16 @@
 
     detectCrossings(routes, metaById);
 
+    var nodeBoxesRaw = activeNodes.map(function (an) {
+      return { x0: an.x, y0: an.y, x1: an.x + an.w, y1: an.y + an.h };
+    });
+    var placedLabels = [];
     var rKeys = Object.keys(routes);
     for (var rk = 0; rk < rKeys.length; rk++) {
-      var g = routes[rKeys[rk]];
-      g.labelPos = computeLabelPos(g.points, g.crossings);
+      var rKey = rKeys[rk];
+      var g = routes[rKey];
+      var edLbl = (edgeLookup[rKey] && edgeLookup[rKey].label) || '';
+      g.labelPos = computeLabelPos(g.points, g.crossings, nodeBoxesRaw, placedLabels, edLbl);
     }
 
     return routes;

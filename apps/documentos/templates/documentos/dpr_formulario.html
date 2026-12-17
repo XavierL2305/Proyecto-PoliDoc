@@ -8,7 +8,7 @@
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=5">
 <style>
   .dpr-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
   .dpr-grid-3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; }
@@ -19,7 +19,7 @@
   .dpr-empresa-opt input:checked + span { font-weight:700; color:var(--color-primary); }
   .dpr-codigo-badge { display:inline-flex; align-items:center; gap:.45rem; background:var(--color-primary-light); color:var(--color-primary); padding:.35rem .75rem; border-radius:var(--radius); font-weight:700; }
   .dpr-dyn-row, .dpr-sipoc-row { display:flex; gap:.5rem; align-items:center; margin-bottom:.5rem; }
-  .dpr-sipoc-row input { flex:1; }
+  .dpr-dyn-row input, .dpr-sipoc-row input { flex:1; min-width:0; }
   .dpr-ind-search-wrap { position:relative; margin-bottom:1rem; }
   .dpr-ind-results { position:absolute; z-index:40; left:0; right:0; top:100%; background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius); box-shadow:var(--shadow-md); max-height:280px; overflow-y:auto; margin-top:.25rem; }
   .dpr-search-item { width:100%; border:none; border-bottom:1px solid var(--color-border); background:transparent; padding:.6rem .85rem; display:flex; justify-content:space-between; align-items:center; gap:.75rem; text-align:left; cursor:pointer; }
@@ -233,13 +233,32 @@
     </div>
   </div>
 
-  <!-- 3. Recursos, Información Documentada e Interacción -->
+  <!-- 3. Recursos, Riesgos, Oportunidades, Información Documentada e Interacción -->
   <div class="form-card" style="margin-bottom:1.25rem;">
-    <div class="form-card-header"><h3>3. Recursos, Información Documentada e Interacción</h3></div>
+    <div class="form-card-header"><h3>3. Recursos, Riesgos y Oportunidades, Información Documentada e Interacción</h3></div>
     <div class="form-card-body" style="display:grid; gap:1rem;">
       <div class="form-group" style="margin:0;">
         <label class="form-label" for="id_recursos">Recursos necesarios para el proceso</label>
         <textarea id="id_recursos" rows="2" class="form-input" placeholder="Recursos Humanos, Recursos Financieros, Recursos Materiales y Tecnológicos">{{ datos_dpr.recursos }}</textarea>
+      </div>
+
+      <div class="dpr-grid-2" style="padding-top:.5rem; border-top:1px solid var(--color-border);">
+        <div>
+          <label class="form-label">Riesgos del proceso <span style="color:var(--color-danger);">*</span></label>
+          <p style="font-size:.78rem; color:var(--color-muted); margin:0 0 .5rem;">Indica el nivel del riesgo (<strong>Bajo, Mediano, Alto o Extremo</strong>); se sincronizan automáticamente con la Matriz FODA del Contexto Anual.</p>
+          <div id="dpr-riesgos-list"></div>
+          <button type="button" id="dpr-add-riesgo" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-plus"></i> Agregar riesgo
+          </button>
+        </div>
+        <div>
+          <label class="form-label">Oportunidades del proceso (O) <span style="color:var(--color-danger);">*</span></label>
+          <p style="font-size:.78rem; color:var(--color-muted); margin:0 0 .5rem;">Se sincronizan automáticamente con la Matriz FODA del Contexto Anual (como O).</p>
+          <div id="dpr-oportunidades-list"></div>
+          <button type="button" id="dpr-add-oportunidad" class="btn btn--ghost btn--sm">
+            <i class="fa-solid fa-plus"></i> Agregar oportunidad (O)
+          </button>
+        </div>
       </div>
 
       <div>
@@ -257,24 +276,35 @@
 
       <div class="form-group" style="margin:0;">
         <label class="form-label" for="id_interaccion_procesos">Interacción de estos procesos</label>
-        <input id="id_interaccion_procesos" type="text" class="form-input" value="{{ datos_dpr.interaccion_procesos }}">
+        <input id="id_interaccion_procesos" name="interaccion_procesos" type="text" class="form-input" value="{{ datos_dpr.interaccion_procesos|default:'Todos los procesos interactúan' }}">
       </div>
 
       <div class="form-group" style="margin:0; padding-top:.75rem; border-top:1px solid var(--color-border);">
-        <label class="form-label" for="dpr-depto-select">Distribución / Departamentos afectados</label>
+        <label class="form-label" for="dpr-cargo-select">Distribución / Cargos afectados</label>
         <div class="form-checkbox-wrapper" style="align-items:center; margin-bottom:.75rem;">
           <input id="id_afecta_todos" type="checkbox" name="afecta_todos" class="form-checkbox" style="margin-top:0;" {% if afecta_todos_sel %}checked{% endif %}>
-          <label for="id_afecta_todos" class="form-checkbox-label" style="font-weight:600; color:var(--color-text); cursor:pointer;">Todos los departamentos</label>
-          <span class="form-label-help" data-tooltip="Si está marcado, el documento aplica a todas las áreas (incluye automáticamente los departamentos futuros)." data-tooltip-position="right" tabindex="0" aria-label="Si está marcado, el documento aplica a todas las áreas (incluye automáticamente los departamentos futuros)."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
+          <label for="id_afecta_todos" class="form-checkbox-label" style="font-weight:600; color:var(--color-text); cursor:pointer;">Todos los cargos</label>
+          <span class="form-label-help" data-tooltip="Si está marcado, el documento aplica a todos los cargos de la organización." data-tooltip-position="right" tabindex="0" aria-label="Si está marcado, el documento aplica a todos los cargos de la organización."><i class="fa-solid fa-circle-info" aria-hidden="true"></i></span>
         </div>
-        <select id="dpr-depto-select" class="form-input form-select" {% if afecta_todos_sel %}disabled{% endif %}>
-          <option value="">Seleccione un departamento...</option>
-          {% for d in departamentos_catalogo %}
-          <option value="{{ d.id }}" data-nombre="{{ d.codigo }} — {{ d.nombre }}">{{ d.codigo }} — {{ d.nombre }}</option>
+        <select id="dpr-cargo-select" class="form-input form-select" {% if afecta_todos_sel %}disabled{% endif %}>
+          <option value="">Seleccione un cargo del catálogo...</option>
+          {% for cargo in cargos_catalogo %}
+          <option value="{{ cargo }}" data-nombre="{{ cargo }}">{{ cargo }}</option>
           {% endfor %}
         </select>
-        <div id="dpr-depto-tags" class="depto-tags"></div>
-        <div id="dpr-depto-hidden"></div>
+        <div style="display:flex; gap:.5rem; margin-top:.6rem;">
+          <input id="dpr-cargo-manual" type="text" class="form-input" list="dpr-cargos-datalist" maxlength="200" placeholder="O escriba un cargo manualmente (ej. Coordinador de Calidad)..." style="flex:1;" {% if afecta_todos_sel %}disabled{% endif %}>
+          <button type="button" id="dpr-cargo-add-manual" class="btn btn--primary btn--sm" {% if afecta_todos_sel %}disabled{% endif %}>
+            <i class="fa-solid fa-plus"></i> Agregar
+          </button>
+        </div>
+        <datalist id="dpr-cargos-datalist">
+          {% for cargo in cargos_catalogo %}
+          <option value="{{ cargo }}"></option>
+          {% endfor %}
+        </datalist>
+        <div id="dpr-cargo-tags" class="depto-tags"></div>
+        <div id="dpr-cargo-hidden"></div>
       </div>
     </div>
   </div>
@@ -328,6 +358,32 @@
   </div>
   {% endif %}
   {% endif %}
+
+  <!-- 6. Elaborado por (editable según Tabla N° 1) -->
+  <div class="form-card" style="margin-bottom:1.25rem;">
+    <div class="form-card-header">
+      <h3><i class="fa-solid fa-signature"></i> Elaborado por (Firma SGC-FOR-017)</h3>
+    </div>
+    <div class="form-card-body">
+      <p style="color:var(--color-muted); font-size:.82rem; margin:0 0 .85rem;">
+        Según la Tabla N° 1 de elaboración, revisión y aprobación, la Descripción de Procesos es elaborada por el <strong>Líder del proceso</strong> (revisada y aprobada por Gerente General).
+      </p>
+      <div class="dpr-grid-2">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_elaborado_nombre">Nombre y Apellido (opcional)</label>
+          <input id="id_elaborado_nombre" type="text" class="form-input"
+                 value="{{ datos_dpr.firmas.elaborado_nombre|default:'' }}"
+                 placeholder="Ej. Nombre del Líder del proceso">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="id_elaborado_cargo">Cargo</label>
+          <input id="id_elaborado_cargo" type="text" class="form-input"
+                 value="{% if datos_dpr.firmas.elaborado_cargo or datos_dpr.firmas.elaborado_nombre %}{{ datos_dpr.firmas.elaborado_cargo|default:'' }}{% else %}Líder del proceso{% endif %}"
+                 placeholder="Ej. Líder del proceso">
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div style="display:flex; justify-content:flex-end; gap:.75rem; flex-wrap:wrap; margin-bottom:2rem;">
     <a href="{% if documento %}{% url 'documentos:detalle' tipo=tipo documento_id=documento.uuid %}{% else %}{% url 'documentos:mis_documentos' %}{% endif %}" class="btn btn--ghost">
@@ -430,16 +486,17 @@
 {{ datos_dpr|json_script:"dpr-initial-datos" }}
 {{ indicadores_iniciales|json_script:"dpr-initial-indicadores" }}
 {{ frecuencias_choices|json_script:"dpr-frecuencias-data" }}
-{{ deptos_afectados_ids|json_script:"dpr-initial-deptos-afectados" }}
+{{ cargos_afectados_sel|json_script:"dpr-initial-cargos-afectados" }}
 {% endblock %}
 
 {% block extra_js %}
+<script defer src="{% static 'js/documentos-selector.js' %}?v=2"></script>
 <script defer src="{% static 'js/organigrama/state.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/viewport.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/router.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/renderer.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/router.js' %}?v=5"></script>
+<script defer src="{% static 'js/organigrama/renderer.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/editor.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/app.js' %}?v=5"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=2"></script>
+<script defer src="{% static 'js/organigrama/editor.js' %}?v=5"></script>
+<script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=8"></script>
 {% endblock %}

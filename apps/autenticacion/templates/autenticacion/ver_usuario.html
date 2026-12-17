@@ -4,7 +4,7 @@
 {% block title %}{{ usuario.get_full_name|default:usuario.username }} - POLIDOC{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/perfil.css' %}">
+<link rel="stylesheet" href="{% static 'css/perfil.css' %}?v=2">
 <style>
   .page-header {
     display: flex;
@@ -57,6 +57,15 @@
     border: 0;
     border-top: 1px solid var(--color-border);
     margin: 0.25rem 0;
+  }
+  .profile-stat--link {
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+    transition: border-color 0.15s, background-color 0.15s;
+  }
+  .profile-stat--link:hover {
+    border-color: var(--color-primary);
   }
   .modal-error {
     display: none;
@@ -214,13 +223,17 @@
       <div class="profile-card profile-card--stats">
         <h3>Estadísticas</h3>
         <div class="profile-stats">
-          <div class="profile-stat">
+          <a
+            href="{% url 'autenticacion:ver_documentos_usuario' usuario.id %}?alcance=propios"
+            class="profile-stat profile-stat--link"
+            title="Ver documentos propios de {{ usuario.get_full_name|default:usuario.username }}"
+          >
             <div class="profile-stat-icon"><i class="fa-solid fa-file-lines"></i></div>
             <div class="profile-stat-info">
               <span class="profile-stat-value">{{ total_documentos }}</span>
               <span class="profile-stat-label">Documentos</span>
             </div>
-          </div>
+          </a>
           <div class="profile-stat">
             <div class="profile-stat-icon profile-stat-icon--primary"><i class="fa-solid fa-download"></i></div>
             <div class="profile-stat-info">
@@ -228,13 +241,17 @@
               <span class="profile-stat-label">Descargas</span>
             </div>
           </div>
-          <div class="profile-stat">
+          <a
+            href="{% url 'autenticacion:ver_documentos_usuario' usuario.id %}?alcance=asignados"
+            class="profile-stat profile-stat--link"
+            title="Ver asignaciones activas de {{ usuario.get_full_name|default:usuario.username }}"
+          >
             <div class="profile-stat-icon profile-stat-icon--success"><i class="fa-solid fa-user-check"></i></div>
             <div class="profile-stat-info">
               <span class="profile-stat-value">{{ asignaciones_activas }}</span>
               <span class="profile-stat-label">Asignaciones</span>
             </div>
-          </div>
+          </a>
         </div>
       </div>
 
@@ -258,6 +275,12 @@
             {% if perfil.cedula_identidad %}Actualizar cédula RRHH{% else %}Vincular cédula RRHH{% endif %}
           </button>
           {% endif %}
+          <a
+            href="{% url 'autenticacion:ver_documentos_usuario' usuario.id %}"
+            class="btn btn--ghost"
+          >
+            <i class="fa-solid fa-folder-open" style="color: var(--color-primary);"></i> Ver documentos ({{ total_documentos }})
+          </a>
           <a
             href="{% url 'documentos:auditoria_lista' %}?usuario={{ usuario.username|urlencode }}"
             class="btn btn--ghost"

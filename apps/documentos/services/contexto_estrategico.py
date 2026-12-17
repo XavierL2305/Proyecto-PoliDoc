@@ -129,6 +129,8 @@ _ORDEN_PESTEL = {d['clave']: i for i, d in enumerate(DIMENSIONES_PESTEL)}
 _NOMBRE_DIMENSION = {
     **{d['clave']: d['nombre'] for d in DIMENSIONES_PORTER},
     **{d['clave']: d['nombre'] for d in DIMENSIONES_PESTEL},
+    'riesgo': 'Riesgo del Proceso (DPR)',
+    'oportunidad': 'Oportunidad del Proceso (DPR)',
 }
 
 TIPOS_RIESGO = [
@@ -307,8 +309,10 @@ def invalidar_archivos(analisis):
 def _clave_orden_factor(factor):
     if factor.herramienta == 'porter':
         grupo = (0, _ORDEN_PORTER.get(factor.dimension, 99))
-    else:
+    elif factor.herramienta == 'pestel':
         grupo = (1, _ORDEN_PESTEL.get(factor.dimension, 99))
+    else:
+        grupo = (2, 0 if factor.dimension == 'riesgo' else 1)
     return (grupo[0], grupo[1], factor.orden, factor.id)
 
 
@@ -486,7 +490,9 @@ def copiar_desde_anio_anterior(analisis_origen, nuevo_anio, usuario):
         with transaction.atomic():
             Departamento.objects.select_for_update().get(pk=analisis_origen.departamento_id)
             if AnalisisContextoAnual.objects.filter(
-                departamento=analisis_origen.departamento, anio=anio_int,
+                departamento=analisis_origen.departamento,
+                anio=anio_int,
+                ambito='departamental',
             ).exists():
                 raise ValueError(
                     f'Ya existe un análisis para {analisis_origen.departamento.codigo} en {anio_int}.',
@@ -494,6 +500,7 @@ def copiar_desde_anio_anterior(analisis_origen, nuevo_anio, usuario):
             nuevo = AnalisisContextoAnual.objects.create(
                 departamento=analisis_origen.departamento,
                 anio=anio_int,
+                ambito='departamental',
                 codigo_contexto=analisis_origen.codigo_contexto,
                 codigo_riesgos=analisis_origen.codigo_riesgos,
                 codigo_ptr=analisis_origen.codigo_ptr,
@@ -576,7 +583,7 @@ def obtener_o_crear_analisis(departamento, anio, usuario=None, copiar_de=None):
     with transaction.atomic():
         Departamento.objects.select_for_update().get(pk=departamento.pk)
         existente = AnalisisContextoAnual.objects.filter(
-            departamento=departamento, anio=anio_int,
+            departamento=departamento, anio=anio_int, ambito='departamental',
         ).first()
         if existente is not None:
             return existente, False
@@ -589,6 +596,7 @@ def obtener_o_crear_analisis(departamento, anio, usuario=None, copiar_de=None):
             analisis = AnalisisContextoAnual.objects.create(
                 departamento=departamento,
                 anio=anio_int,
+                ambito='departamental',
                 **codigos,
                 creado_por=usuario,
                 actualizado_por=usuario,
@@ -596,7 +604,7 @@ def obtener_o_crear_analisis(departamento, anio, usuario=None, copiar_de=None):
             return analisis, True
         except IntegrityError:
             return AnalisisContextoAnual.objects.get(
-                departamento=departamento, anio=anio_int,
+                departamento=departamento, anio=anio_int, ambito='departamental',
             ), False
 
 
@@ -646,10 +654,13 @@ def _validar_items_factores(items):
 
 
 def _verificar_bloqueo_edicion(analisis, usuario):
+    from .cambios_estado import es_jefe_gg
+
     es_admin = bool(getattr(getattr(usuario, 'perfil', None), 'es_administrador', False))
+    es_gg = es_jefe_gg(usuario)
     if analisis.estado == 'aprobado':
         raise PermissionError('El análisis está aprobado; devuélvelo a borrador antes de editar.')
-    if not es_admin and analisis.estado != 'borrador':
+    if not (es_admin or es_gg) and analisis.estado != 'borrador':
         raise PermissionError('El análisis está en revisión y bloqueado para edición.')
 
 
@@ -674,10 +685,20 @@ def guardar_factores(analisis, items, usuario=None):
                 factor.clasificacion = item['clasificacion']
                 factor.descripcion = item['descripcion']
                 factor.orden = item['orden']
-                factor.save(update_fields=[
+                update_cols = [
                     'herramienta', 'dimension', 'clasificacion',
-                    'descripcion', 'orden',
-                ])
+                    'descripcion', 'orden', 'actualizado',
+                ]
+                if not factor.origen_departamento_id:
+                    factor.origen_departamento = analisis.departamento
+                    update_cols.append('origen_departamento')
+                if usuario is not None:
+                    if not factor.creado_por_id:
+                        factor.creado_por = usuario
+                        update_cols.append('creado_por')
+                    factor.actualizado_por = usuario
+                    update_cols.append('actualizado_por')
+                factor.save(update_fields=update_cols)
                 conservados.add(fid)
             else:
                 creado = FactorContexto.objects.create(
@@ -687,9 +708,14 @@ def guardar_factores(analisis, items, usuario=None):
                     clasificacion=item['clasificacion'],
                     descripcion=item['descripcion'],
                     orden=item['orden'],
+                    creado_por=usuario,
+                    actualizado_por=usuario,
+                    origen_departamento=analisis.departamento,
                 )
                 conservados.add(creado.id)
-        FactorContexto.objects.filter(analisis=analisis).exclude(
+        FactorContexto.objects.filter(
+            analisis=analisis, herramienta__in=('porter', 'pestel'),
+        ).exclude(
             id__in=conservados,
         ).delete()
         sincronizar_riesgos_y_planes(analisis)
@@ -747,9 +773,12 @@ def guardar_riesgos(analisis, items, usuario=None):
             riesgo.nivel_severidad = nivel
             riesgo.opcion_tratamiento = trat
             riesgo.accion_abordar = accion
+            if usuario is not None:
+                riesgo.actualizado_por = usuario
             riesgo.save(update_fields=[
                 'tipo_riesgo', 'probabilidad', 'impacto', 'severidad',
                 'nivel_severidad', 'opcion_tratamiento', 'accion_abordar',
+                'actualizado_por', 'actualizado',
             ])
         sincronizar_riesgos_y_planes(analisis)
         if usuario is not None:
@@ -835,9 +864,12 @@ def guardar_planes(analisis, items, usuario=None):
             plan.responsables = str(raw.get('responsables') or '').strip()[:300]
             plan.acciones = acciones
             plan.avance_promedio = _calcular_avance_acciones(acciones)
+            if usuario is not None:
+                plan.actualizado_por = usuario
             plan.save(update_fields=[
                 'tipo_cruce', 'factores_relacionados', 'estrategia',
                 'recursos', 'responsables', 'acciones', 'avance_promedio',
+                'actualizado_por', 'actualizado',
             ])
         if usuario is not None:
             analisis.actualizado_por = usuario
@@ -966,22 +998,353 @@ def serializar_catalogos():
     }
 
 
+def _nombre_usuario(usuario):
+    if not usuario:
+        return ''
+    return (usuario.get_full_name() or '').strip() or usuario.username
+
+
+def _fecha_traza(dt):
+    if not dt:
+        return ''
+    return timezone.localtime(dt).strftime('%d/%m/%Y %H:%M')
+
+
+def obtener_o_crear_consolidado_gg(anio, usuario=None):
+    """Obtiene o crea el Contexto Consolidado exclusivo de Gerencia General."""
+    from ..models import AnalisisContextoAnual, Departamento
+
+    anio_int = _validar_anio(anio)
+    depto_gg = Departamento.objects.filter(codigo='GG', activo=True).first()
+    if depto_gg is None:
+        raise ValueError('No existe un departamento Gerencia General (GG) activo.')
+
+    with transaction.atomic():
+        Departamento.objects.select_for_update().get(pk=depto_gg.pk)
+        existente = AnalisisContextoAnual.objects.filter(
+            departamento=depto_gg,
+            anio=anio_int,
+            ambito='gerencia_consolidado',
+        ).first()
+        if existente is not None:
+            return existente, False
+
+        analisis = AnalisisContextoAnual.objects.create(
+            departamento=depto_gg,
+            anio=anio_int,
+            ambito='gerencia_consolidado',
+            codigo_contexto='GG-CONS-FOR-022',
+            codigo_riesgos='GG-CONS-FOR-023',
+            codigo_ptr='GG-CONS-FOR-024',
+            codigo_pao='GG-CONS-FOR-025',
+            notas_contexto='Consolidado estratégico exclusivo de Gerencia General.',
+            creado_por=usuario,
+            actualizado_por=usuario,
+        )
+        return analisis, True
+
+
+def listar_aportes_departamentales(anio):
+    """Lista los factores FODA de todos los departamentos para curación de Gerencia General."""
+    from django.urls import reverse
+
+    from ..models import FactorContexto
+
+    anio_int = _validar_anio(anio)
+    factores = list(
+        FactorContexto.objects.filter(
+            analisis__anio=anio_int,
+            analisis__ambito='departamental',
+        )
+        .select_related(
+            'analisis',
+            'analisis__departamento',
+            'creado_por',
+            'actualizado_por',
+            'decidido_por',
+            'origen_dpr',
+            'origen_departamento',
+        )
+        .order_by(
+            'analisis__departamento__codigo',
+            'clasificacion',
+            'herramienta',
+            'dimension',
+            'orden',
+            'id',
+        )
+    )
+    en_consolidado_ids = set(
+        FactorContexto.objects.filter(
+            analisis__anio=anio_int,
+            analisis__ambito='gerencia_consolidado',
+            origen_factor_id__isnull=False,
+        ).values_list('origen_factor_id', flat=True)
+    )
+    salida = []
+    for f in factores:
+        depto = f.origen_departamento or f.analisis.departamento
+        dpr_url = ''
+        if f.origen_dpr_id and f.origen_dpr:
+            dpr_url = reverse(
+                'documentos:detalle',
+                kwargs={'tipo': f.origen_dpr.tipo_id, 'documento_id': f.origen_dpr.uuid},
+            )
+        salida.append({
+            'id': f.id,
+            'analisis_uuid': str(f.analisis.uuid),
+            'departamento_id': depto.id,
+            'departamento_codigo': depto.codigo,
+            'departamento_nombre': depto.nombre,
+            'herramienta': f.herramienta,
+            'herramienta_label': f.get_herramienta_display(),
+            'dimension': f.dimension,
+            'dimension_nombre': _NOMBRE_DIMENSION.get(f.dimension, f.dimension),
+            'clasificacion': f.clasificacion,
+            'codigo_foda': f.codigo_foda,
+            'descripcion': f.descripcion,
+            'creado_por_nombre': _nombre_usuario(f.creado_por),
+            'actualizado_por_nombre': _nombre_usuario(f.actualizado_por or f.creado_por),
+            'actualizado_display': _fecha_traza(f.actualizado or f.creado),
+            'origen_dpr_codigo': f.origen_dpr.codigo if f.origen_dpr_id else '',
+            'origen_dpr_url': dpr_url,
+            'decision_gerencia': f.decision_gerencia or 'pendiente',
+            'decidido_por_nombre': _nombre_usuario(f.decidido_por),
+            'decidido_en_display': _fecha_traza(f.decidido_en),
+            'nota_decision': f.nota_decision or '',
+            'en_consolidado': f.id in en_consolidado_ids,
+        })
+    return salida
+
+
+def decidir_aporte_gerencia(analisis_consolidado, factor_origen_id, decision, nota='', usuario=None):
+    """Registra la decisión de GG sobre un factor departamental y actualiza el consolidado."""
+    from ..models import AnalisisContextoAnual, FactorContexto
+
+    decision_norm = str(decision or '').strip().lower()
+    if decision_norm not in ('aceptado', 'descartado', 'pendiente'):
+        raise ValueError('Decisión inválida. Valores permitidos: aceptado, descartado, pendiente.')
+
+    nota_limpia = str(nota or '').strip()[:1000]
+    fid = _parse_int_rango(factor_origen_id, 1, 10**9, nombre='ID del factor origen')
+
+    with transaction.atomic():
+        consolidado = AnalisisContextoAnual.objects.select_for_update().get(pk=analisis_consolidado.pk)
+        if consolidado.ambito != 'gerencia_consolidado':
+            raise ValueError('Solo un análisis consolidado de Gerencia General admite curación de aportes.')
+        if usuario is not None:
+            _verificar_bloqueo_edicion(consolidado, usuario)
+
+        origen = (
+            FactorContexto.objects
+            .select_related('analisis', 'analisis__departamento', 'origen_dpr', 'origen_departamento', 'creado_por', 'actualizado_por')
+            .filter(
+                pk=fid,
+                analisis__anio=consolidado.anio,
+                analisis__ambito='departamental',
+            )
+            .first()
+        )
+        if origen is None:
+            raise ValueError('El factor departamental indicado no existe en este año.')
+        if (
+            decision_norm == 'aceptado'
+            and origen.origen_dpr_id
+            and origen.origen_dpr
+            and origen.origen_dpr.estado != 'activo'
+        ):
+            raise ValueError(
+                'El DPR de origen aún no está aprobado; debe aprobarse antes de incluir '
+                'este factor en el Consolidado de Gerencia General.',
+            )
+
+        ahora = timezone.now()
+        origen.decision_gerencia = decision_norm
+        origen.decidido_por = usuario
+        origen.decidido_en = ahora if decision_norm != 'pendiente' else None
+        origen.nota_decision = nota_limpia
+        origen.save(update_fields=[
+            'decision_gerencia', 'decidido_por', 'decidido_en', 'nota_decision', 'actualizado',
+        ])
+
+        if decision_norm == 'aceptado':
+            depto_orig = origen.origen_departamento or origen.analisis.departamento
+            espejo = FactorContexto.objects.filter(
+                analisis=consolidado, origen_factor=origen,
+            ).first()
+            desc_espejo = origen.descripcion
+            if not desc_espejo.startswith(f'[{depto_orig.codigo}]') and not desc_espejo.startswith(f'[{getattr(origen.origen_dpr, "codigo", "")}]'):
+                desc_espejo = f'[{depto_orig.codigo}] {desc_espejo}'
+            if espejo is not None:
+                espejo.herramienta = origen.herramienta
+                espejo.dimension = origen.dimension
+                espejo.clasificacion = origen.clasificacion
+                espejo.descripcion = desc_espejo
+                espejo.orden = origen.orden
+                espejo.origen_departamento = depto_orig
+                espejo.origen_dpr = origen.origen_dpr
+                espejo.origen_dpr_item_id = origen.origen_dpr_item_id
+                espejo.creado_por = origen.creado_por
+                espejo.actualizado_por = usuario or origen.actualizado_por
+                espejo.decision_gerencia = 'aceptado'
+                espejo.decidido_por = usuario
+                espejo.decidido_en = ahora
+                espejo.nota_decision = nota_limpia
+                espejo.save()
+            else:
+                FactorContexto.objects.create(
+                    analisis=consolidado,
+                    herramienta=origen.herramienta,
+                    dimension=origen.dimension,
+                    clasificacion=origen.clasificacion,
+                    descripcion=desc_espejo,
+                    orden=origen.orden,
+                    creado_por=origen.creado_por,
+                    actualizado_por=usuario or origen.actualizado_por,
+                    origen_dpr=origen.origen_dpr,
+                    origen_dpr_item_id=origen.origen_dpr_item_id,
+                    origen_departamento=depto_orig,
+                    origen_factor=origen,
+                    decision_gerencia='aceptado',
+                    decidido_por=usuario,
+                    decidido_en=ahora,
+                    nota_decision=nota_limpia,
+                )
+        else:
+            FactorContexto.objects.filter(
+                analisis=consolidado, origen_factor=origen,
+            ).delete()
+
+        sincronizar_riesgos_y_planes(consolidado)
+        if usuario is not None:
+            consolidado.actualizado_por = usuario
+            consolidado.save(update_fields=['actualizado_por', 'actualizado'])
+        invalidar_archivos(consolidado)
+        return consolidado
+
+
+def listar_dpr_preliminares(analisis):
+    """Lista Riesgos/Oportunidades de DPRs en borrador o en_revision (no oficiales aún)."""
+    from django.urls import reverse
+
+    from ..models import Documento
+
+    if not analisis or not getattr(analisis, 'pk', None):
+        return []
+
+    qs = (
+        Documento.objects.filter(
+            tipo_id='descripcion_procesos',
+            estado__in=('borrador', 'en_revision'),
+        )
+        .exclude(datos_dpr__isnull=True)
+        .select_related('departamento', 'propietario')
+        .order_by('departamento__codigo', 'codigo', 'id')
+    )
+    if getattr(analisis, 'ambito', 'departamental') == 'departamental':
+        qs = qs.filter(departamento_id=analisis.departamento_id)
+
+    salida = []
+    for doc in qs:
+        datos = doc.datos_dpr if isinstance(doc.datos_dpr, dict) else {}
+        if not datos:
+            continue
+        url_doc = reverse(
+            'documentos:detalle',
+            kwargs={'tipo': doc.tipo_id, 'documento_id': doc.uuid},
+        )
+        depto_cod = doc.departamento.codigo if doc.departamento_id else ''
+        depto_nom = doc.departamento.nombre if doc.departamento_id else ''
+        autor = _nombre_usuario(doc.propietario)
+        estado_disp = doc.get_estado_display()
+        for tipo, key, def_clasif in (
+            ('riesgo', 'riesgos', 'D'),
+            ('oportunidad', 'oportunidades', 'O'),
+        ):
+            for item in (datos.get(key) or []):
+                if not isinstance(item, dict):
+                    continue
+                desc = str(item.get('descripcion') or '').strip()
+                if not desc:
+                    continue
+                clasif = str(item.get('clasificacion') or def_clasif).strip().upper()
+                if clasif not in ('D', 'A', 'O'):
+                    clasif = def_clasif
+                nivel = ''
+                nivel_disp = ''
+                if tipo == 'riesgo':
+                    from .dpr import NIVEL_RIESGO_LABELS, _normalizar_nivel_riesgo_dpr
+                    nivel = _normalizar_nivel_riesgo_dpr(item.get('nivel') or item.get('severidad'))
+                    nivel_disp = NIVEL_RIESGO_LABELS.get(nivel, 'Mediano')
+                salida.append({
+                    'documento_uuid': str(doc.uuid),
+                    'documento_codigo': doc.codigo,
+                    'documento_nombre': doc.nombre,
+                    'documento_url': url_doc,
+                    'estado': doc.estado,
+                    'estado_display': estado_disp,
+                    'departamento_codigo': depto_cod,
+                    'departamento_nombre': depto_nom,
+                    'autor_nombre': autor,
+                    'tipo': tipo,
+                    'clasificacion': clasif,
+                    'nivel': nivel,
+                    'nivel_display': nivel_disp,
+                    'descripcion': desc,
+                })
+    return salida
+
+
 def serializar_analisis(analisis):
     """Serializa el análisis completo (factores, FODA, riesgos activos y PTR/PAO activos)."""
-    factores_qs = sorted(analisis.factores.all(), key=_clave_orden_factor)
-    factores = [
-        {
+    from django.urls import reverse
+
+    factores_qs = sorted(
+        analisis.factores.select_related(
+            'creado_por',
+            'actualizado_por',
+            'decidido_por',
+            'origen_dpr',
+            'origen_departamento',
+            'origen_factor__analisis__departamento',
+        ).all(),
+        key=_clave_orden_factor,
+    )
+    factores = []
+    for f in factores_qs:
+        depto_orig = f.origen_departamento or (
+            f.origen_factor.analisis.departamento
+            if f.origen_factor_id and f.origen_factor and f.origen_factor.analisis_id
+            else analisis.departamento
+        )
+        dpr_url = ''
+        if f.origen_dpr_id and f.origen_dpr:
+            dpr_url = reverse(
+                'documentos:detalle',
+                kwargs={'tipo': f.origen_dpr.tipo_id, 'documento_id': f.origen_dpr.uuid},
+            )
+        factores.append({
             'id': f.id,
             'herramienta': f.herramienta,
+            'herramienta_label': f.get_herramienta_display(),
             'dimension': f.dimension,
             'dimension_nombre': _NOMBRE_DIMENSION.get(f.dimension, f.dimension),
             'clasificacion': f.clasificacion,
             'codigo_foda': f.codigo_foda,
             'descripcion': f.descripcion,
             'orden': f.orden,
-        }
-        for f in factores_qs
-    ]
+            'creado_por_nombre': _nombre_usuario(f.creado_por),
+            'actualizado_por_nombre': _nombre_usuario(f.actualizado_por or f.creado_por),
+            'actualizado_display': _fecha_traza(f.actualizado or f.creado),
+            'origen_dpr_codigo': f.origen_dpr.codigo if f.origen_dpr_id else '',
+            'origen_dpr_url': dpr_url,
+            'origen_departamento_codigo': depto_orig.codigo if depto_orig else '',
+            'origen_departamento_nombre': depto_orig.nombre if depto_orig else '',
+            'decision_gerencia': f.decision_gerencia or 'pendiente',
+            'decidido_por_nombre': _nombre_usuario(f.decidido_por),
+            'nota_decision': f.nota_decision or '',
+            'origen_factor_id': f.origen_factor_id,
+        })
 
     foda = {'F': [], 'D': [], 'O': [], 'A': []}
     for f in factores:
@@ -989,13 +1352,26 @@ def serializar_analisis(analisis):
             foda[f['clasificacion']].append(f)
 
     riesgos_qs = sorted(
-        analisis.riesgos.filter(activo=True).select_related('factor'),
+        analisis.riesgos.filter(activo=True).select_related(
+            'factor',
+            'actualizado_por',
+            'factor__creado_por',
+            'factor__origen_dpr',
+            'factor__origen_departamento',
+        ),
         key=lambda r: _clave_orden_factor(r.factor),
     )
     riesgos = []
     for r in riesgos_qs:
         prob_info = _PROB_POR_VALOR.get(r.probabilidad)
         imp_info = _IMP_POR_VALOR.get(r.impacto)
+        depto_orig = r.factor.origen_departamento or analisis.departamento
+        dpr_url = ''
+        if r.factor.origen_dpr_id and r.factor.origen_dpr:
+            dpr_url = reverse(
+                'documentos:detalle',
+                kwargs={'tipo': r.factor.origen_dpr.tipo_id, 'documento_id': r.factor.origen_dpr.uuid},
+            )
         riesgos.append({
             'id': r.id,
             'factor_id': r.factor_id,
@@ -1015,16 +1391,35 @@ def serializar_analisis(analisis):
             'requiere_ptr': r.requiere_ptr,
             'opcion_tratamiento': r.opcion_tratamiento,
             'accion_abordar': r.accion_abordar,
+            'creado_por_nombre': _nombre_usuario(r.factor.creado_por),
+            'actualizado_por_nombre': _nombre_usuario(r.actualizado_por),
+            'actualizado_display': _fecha_traza(r.actualizado),
+            'origen_departamento_codigo': depto_orig.codigo if depto_orig else '',
+            'origen_dpr_codigo': r.factor.origen_dpr.codigo if r.factor.origen_dpr_id else '',
+            'origen_dpr_url': dpr_url,
         })
 
     planes_qs = list(
         analisis.planes.filter(activo=True)
-        .select_related('factor')
+        .select_related(
+            'factor',
+            'actualizado_por',
+            'factor__creado_por',
+            'factor__origen_dpr',
+            'factor__origen_departamento',
+        )
         .order_by('tipo', 'numero', 'id')
     )
     ptr = []
     pao = []
     for p in planes_qs:
+        depto_orig = p.factor.origen_departamento or analisis.departamento
+        dpr_url = ''
+        if p.factor.origen_dpr_id and p.factor.origen_dpr:
+            dpr_url = reverse(
+                'documentos:detalle',
+                kwargs={'tipo': p.factor.origen_dpr.tipo_id, 'documento_id': p.factor.origen_dpr.uuid},
+            )
         item = {
             'id': p.id,
             'tipo': p.tipo,
@@ -1040,6 +1435,12 @@ def serializar_analisis(analisis):
             'responsables': p.responsables,
             'acciones': list(p.acciones or []),
             'avance_promedio': p.avance_promedio,
+            'creado_por_nombre': _nombre_usuario(p.factor.creado_por),
+            'actualizado_por_nombre': _nombre_usuario(p.actualizado_por),
+            'actualizado_display': _fecha_traza(p.actualizado),
+            'origen_departamento_codigo': depto_orig.codigo if depto_orig else '',
+            'origen_dpr_codigo': p.factor.origen_dpr.codigo if p.factor.origen_dpr_id else '',
+            'origen_dpr_url': dpr_url,
         }
         if p.tipo == 'PTR':
             ptr.append(item)
@@ -1048,6 +1449,8 @@ def serializar_analisis(analisis):
 
     return {
         'uuid': str(analisis.uuid),
+        'ambito': analisis.ambito,
+        'es_consolidado': analisis.ambito == 'gerencia_consolidado',
         'departamento': {
             'id': analisis.departamento_id,
             'codigo': analisis.departamento.codigo,
@@ -1072,6 +1475,12 @@ def serializar_analisis(analisis):
         'riesgos': riesgos,
         'ptr': ptr,
         'pao': pao,
+        'aportes_departamentales': (
+            listar_aportes_departamentales(analisis.anio)
+            if analisis.ambito == 'gerencia_consolidado'
+            else []
+        ),
+        'dpr_preliminares': listar_dpr_preliminares(analisis),
     }
 
 
@@ -1088,7 +1497,9 @@ def resumen_cumplimiento_anual(anio, departamentos):
     deptos = list(departamentos)
     depto_ids = [d.id for d in deptos]
     analisis_qs = AnalisisContextoAnual.objects.filter(
-        anio=anio_int, departamento_id__in=depto_ids,
+        anio=anio_int,
+        departamento_id__in=depto_ids,
+        ambito='departamental',
     ).select_related('departamento')
     analisis_map = {a.departamento_id: a for a in analisis_qs}
     analisis_ids = [a.id for a in analisis_map.values()]
@@ -1175,6 +1586,7 @@ def resumen_comparativo_anterior(analisis):
         AnalisisContextoAnual.objects.filter(
             departamento_id=analisis.departamento_id,
             anio__lt=analisis.anio,
+            ambito=analisis.ambito,
         )
         .order_by('-anio')
         .first()

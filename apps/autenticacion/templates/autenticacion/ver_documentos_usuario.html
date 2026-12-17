@@ -1,0 +1,417 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Documentos de {{ usuario.get_full_name|default:usuario.username }} - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 1.5rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .page-header h1 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--color-text);
+    margin: 0;
+  }
+  .page-subtitle {
+    font-size: 0.875rem;
+    color: var(--color-muted);
+    margin-top: 0.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .page-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .section-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .user-docs-tabs {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.875rem 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+    flex-wrap: wrap;
+    align-items: center;
+    background: var(--color-bg);
+  }
+  .user-docs-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: var(--radius);
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: none;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    transition: all 0.15s;
+  }
+  .user-docs-tab:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+  }
+  .user-docs-tab.is-active {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+  }
+  .user-docs-tab.is-active .badge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+  }
+  .filter-bar {
+    display: flex;
+    gap: 0.65rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .filter-bar .filter-search {
+    flex: 1 1 220px;
+    min-width: 200px;
+  }
+  .filter-bar .form-select {
+    width: auto;
+    min-width: 155px;
+  }
+  .doc-title-link {
+    font-weight: 600;
+    color: var(--color-primary);
+    text-decoration: none;
+  }
+  .doc-title-link:hover {
+    text-decoration: underline;
+  }
+  .perms-stack {
+    display: flex;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+  }
+  .pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 1rem;
+    border-top: 1px solid var(--color-border);
+  }
+  .pagination a,
+  .pagination span {
+    padding: 0.375rem 0.75rem;
+    border-radius: var(--radius);
+    font-size: 0.875rem;
+    text-decoration: none;
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
+  }
+  .pagination a:hover {
+    background: var(--color-primary-light);
+    color: var(--color-primary);
+  }
+  .pagination .current {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+  }
+  .pagination .disabled {
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .empty-state {
+    text-align: center;
+    padding: 3rem 1.5rem;
+    color: var(--color-muted);
+  }
+  .empty-state i {
+    font-size: 2.5rem;
+    margin-bottom: 0.75rem;
+    display: block;
+  }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="page-header">
+  <div>
+    <h1>Documentos de {{ usuario.get_full_name|default:usuario.username }}</h1>
+    <div class="page-subtitle">
+      <span><i class="fa-solid fa-user"></i> {{ usuario.username }}</span>
+      {% if perfil and perfil.departamento %}
+      <span class="badge badge--info">{{ perfil.departamento }}</span>
+      {% else %}
+      <span class="badge badge--warning">Sin departamento asignado</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="page-actions">
+    {% if puede_transferir %}
+    <a
+      href="{% url 'documentos:transferencia_masiva' %}{% if perfil and perfil.departamento_id %}?departamento={{ perfil.departamento_id }}&origen={{ usuario.id }}{% endif %}"
+      class="btn btn--ghost btn--sm"
+    >
+      <i class="fa-solid fa-right-left" style="color: var(--color-warning);"></i> Transferir documentos
+    </a>
+    {% endif %}
+    <a
+      href="{% url 'documentos:auditoria_lista' %}?usuario={{ usuario.username|urlencode }}"
+      class="btn btn--ghost btn--sm"
+    >
+      <i class="fa-solid fa-clipboard-list"></i> Ver auditoría
+    </a>
+    <a href="{% url 'autenticacion:ver_usuario' usuario.id %}" class="btn btn--secondary btn--sm">
+      <i class="fa-solid fa-arrow-left"></i> Volver al usuario
+    </a>
+  </div>
+</div>
+
+<div class="section-card">
+  <div class="user-docs-tabs">
+    <a
+      href="?alcance=propios"
+      class="user-docs-tab {% if alcance == 'propios' %}is-active{% endif %}"
+    >
+      <i class="fa-solid fa-file-lines"></i>
+      Documentos propios
+      <span class="badge badge--secondary">{{ total_propios }}</span>
+    </a>
+    <a
+      href="?alcance=asignados"
+      class="user-docs-tab {% if alcance == 'asignados' %}is-active{% endif %}"
+    >
+      <i class="fa-solid fa-user-check"></i>
+      Asignaciones activas
+      <span class="badge badge--secondary">{{ total_asignados }}</span>
+    </a>
+  </div>
+
+  <form method="get" class="filter-bar">
+    <input type="hidden" name="alcance" value="{{ alcance }}">
+    <input
+      type="text"
+      name="buscar"
+      value="{{ buscar }}"
+      class="form-input filter-search"
+      placeholder="Buscar por código o título del documento..."
+    >
+    <select name="tipo" class="form-input form-select" onchange="this.form.submit()">
+      <option value="">Todos los tipos</option>
+      {% for t in tipos_documento %}
+      <option value="{{ t.key }}" {% if filtro_tipo == t.key %}selected{% endif %}>{{ t.nombre }}</option>
+      {% endfor %}
+    </select>
+    <select name="estado" class="form-input form-select" onchange="this.form.submit()">
+      <option value="">Todos los estados</option>
+      {% for key, label in estado_choices %}
+      <option value="{{ key }}" {% if filtro_estado == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="clasificacion" class="form-input form-select" onchange="this.form.submit()">
+      <option value="">Todas las clasificaciones</option>
+      {% for key, label in clasificacion_choices %}
+      <option value="{{ key }}" {% if filtro_clasificacion == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-magnifying-glass"></i> Buscar
+    </button>
+    {% if hay_filtros %}
+    <a href="?alcance={{ alcance }}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-xmark"></i> Limpiar
+    </a>
+    {% endif %}
+  </form>
+
+  {% if page_obj.object_list %}
+  <div class="table-wrapper table-container--sticky">
+    {% if alcance == 'asignados' %}
+    <table class="table table--hover">
+      <thead>
+        <tr>
+          <th>Código</th>
+          <th>Documento</th>
+          <th>Tipo</th>
+          <th>Propietario</th>
+          <th>Estado</th>
+          <th>Permisos</th>
+          <th>Asignado</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for asig in page_obj %}
+        {% with doc=asig.documento %}
+        <tr>
+          <td>
+            <span class="table-cell--bold">{{ doc.codigo }}</span>
+            {% if doc.es_plantilla %}
+            <span class="badge badge--info" style="font-size:.65rem; margin-left:.25rem;">Plantilla</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if doc.tipo_id %}
+            <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="doc-title-link">
+              {{ doc.nombre }}
+            </a>
+            {% else %}
+            <span class="table-cell--bold">{{ doc.nombre }}</span>
+            {% endif %}
+          </td>
+          <td>{{ doc.tipo.nombre|default:"—" }}</td>
+          <td>{{ doc.propietario.get_full_name|default:doc.propietario.username }}</td>
+          <td>
+            {% if doc.estado == 'activo' %}
+            <span class="badge badge--success">{{ doc.get_estado_display }}</span>
+            {% elif doc.estado == 'en_revision' %}
+            <span class="badge badge--info">{{ doc.get_estado_display }}</span>
+            {% elif doc.estado == 'borrador' %}
+            <span class="badge badge--warning">{{ doc.get_estado_display }}</span>
+            {% else %}
+            <span class="badge badge--danger">{{ doc.get_estado_display }}</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="perms-stack">
+              {% if asig.puede_leer %}<span class="badge badge--secondary">Leer</span>{% endif %}
+              {% if asig.puede_editar %}<span class="badge badge--info">Editar</span>{% endif %}
+              {% if asig.puede_eliminar %}<span class="badge badge--danger">Eliminar</span>{% endif %}
+            </div>
+          </td>
+          <td class="table-cell--muted">{{ asig.fecha_asignacion|date:"d/m/Y" }}</td>
+          <td>
+            {% if doc.tipo_id %}
+            <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="btn btn--ghost btn--sm">
+              <i class="fa-solid fa-eye"></i> Ver
+            </a>
+            {% else %}
+            <span class="table-cell--muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endwith %}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <table class="table table--hover">
+      <thead>
+        <tr>
+          <th>Código</th>
+          <th>Documento</th>
+          <th>Tipo</th>
+          <th>Departamento</th>
+          <th>Versión</th>
+          <th>Estado</th>
+          <th>Clasificación</th>
+          <th>Actualizado</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for doc in page_obj %}
+        <tr>
+          <td>
+            <span class="table-cell--bold">{{ doc.codigo }}</span>
+            {% if doc.es_plantilla %}
+            <span class="badge badge--info" style="font-size:.65rem; margin-left:.25rem;">Plantilla</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if doc.tipo_id %}
+            <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="doc-title-link">
+              {{ doc.nombre }}
+            </a>
+            {% else %}
+            <span class="table-cell--bold">{{ doc.nombre }}</span>
+            {% endif %}
+          </td>
+          <td>{{ doc.tipo.nombre|default:"—" }}</td>
+          <td>
+            {% if doc.departamento %}
+            <span class="badge badge--secondary">{{ doc.departamento.codigo }}</span>
+            {% else %}
+            <span class="table-cell--muted">—</span>
+            {% endif %}
+          </td>
+          <td>v{{ doc.version_actual }}</td>
+          <td>
+            {% if doc.estado == 'activo' %}
+            <span class="badge badge--success">{{ doc.get_estado_display }}</span>
+            {% elif doc.estado == 'en_revision' %}
+            <span class="badge badge--info">{{ doc.get_estado_display }}</span>
+            {% elif doc.estado == 'borrador' %}
+            <span class="badge badge--warning">{{ doc.get_estado_display }}</span>
+            {% else %}
+            <span class="badge badge--danger">{{ doc.get_estado_display }}</span>
+            {% endif %}
+          </td>
+          <td>{{ doc.get_clasificacion_display }}</td>
+          <td class="table-cell--muted">{{ doc.fecha_modificacion|date:"d/m/Y H:i" }}</td>
+          <td>
+            {% if doc.tipo_id %}
+            <a href="{% url 'documentos:detalle' tipo=doc.tipo_id documento_id=doc.uuid %}" class="btn btn--ghost btn--sm">
+              <i class="fa-solid fa-eye"></i> Ver
+            </a>
+            {% else %}
+            <span class="table-cell--muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+
+  {% if page_obj.has_other_pages %}
+  <nav class="pagination">
+    {% if page_obj.has_previous %}
+    <a href="?alcance={{ alcance }}&page={{ page_obj.previous_page_number }}&buscar={{ buscar|urlencode }}&tipo={{ filtro_tipo|urlencode }}&estado={{ filtro_estado|urlencode }}&clasificacion={{ filtro_clasificacion|urlencode }}">&laquo; Anterior</a>
+    {% else %}
+    <span class="disabled">&laquo; Anterior</span>
+    {% endif %}
+
+    {% for num in page_obj.paginator.page_range %}
+      {% if page_obj.number == num %}
+      <span class="current">{{ num }}</span>
+      {% elif num > page_obj.number|add:'-3' and num < page_obj.number|add:'3' %}
+      <a href="?alcance={{ alcance }}&page={{ num }}&buscar={{ buscar|urlencode }}&tipo={{ filtro_tipo|urlencode }}&estado={{ filtro_estado|urlencode }}&clasificacion={{ filtro_clasificacion|urlencode }}">{{ num }}</a>
+      {% endif %}
+    {% endfor %}
+
+    {% if page_obj.has_next %}
+    <a href="?alcance={{ alcance }}&page={{ page_obj.next_page_number }}&buscar={{ buscar|urlencode }}&tipo={{ filtro_tipo|urlencode }}&estado={{ filtro_estado|urlencode }}&clasificacion={{ filtro_clasificacion|urlencode }}">Siguiente &raquo;</a>
+    {% else %}
+    <span class="disabled">Siguiente &raquo;</span>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="empty-state">
+    <i class="fa-solid fa-folder-open"></i>
+    {% if alcance == 'asignados' %}
+    <p>Este usuario no tiene asignaciones activas{% if hay_filtros %} con los filtros seleccionados{% endif %}.</p>
+    {% else %}
+    <p>Este usuario no tiene documentos propios registrados{% if hay_filtros %} con los filtros seleccionados{% endif %}.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

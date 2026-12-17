@@ -779,6 +779,7 @@ class AccionesDetalleUsuarioTest(BaseDocumentosTest):
         self.assertContains(resp, 'Ver auditoría')
         self.assertContains(resp, 'Transferir documentos')
         self.assertContains(resp, 'Desactivar cuenta')
+        self.assertContains(resp, 'css/perfil.css?v=2')
         self.assertNotContains(resp, 'Desvincular datos RRHH')
 
         # Usuario sin documentos ni asignaciones no muestra Transferir documentos
@@ -811,6 +812,31 @@ class AccionesDetalleUsuarioTest(BaseDocumentosTest):
         self.assertEqual(resp_root.status_code, 200)
         self.assertContains(resp_root, 'Superusuario')
         self.assertNotContains(resp_root, 'Desactivar cuenta')
+
+    def test_listar_cargos_catalogo_rrhh_y_respaldo_local(self):
+        from django.core.cache import cache
+        from autenticacion.services.rrhh_sync import (
+            CARGOS_CACHE_KEY,
+            RRHHConexionError,
+            listar_cargos_catalogo,
+        )
+
+        cache.delete(CARGOS_CACHE_KEY)
+        with patch('autenticacion.services.rrhh_sync.rrhh_habilitado', return_value=True), \
+                patch(
+                    'autenticacion.services.rrhh_sync._leer',
+                    return_value=[{'cargo': 'ANALISTA DE SISTEMAS'}, {'cargo': 'JEFE DE SGC'}],
+                ):
+            cargos_sql = listar_cargos_catalogo(usar_cache=False)
+        self.assertEqual(cargos_sql, ['ANALISTA DE SISTEMAS', 'JEFE DE SGC'])
+
+        # Respaldo local ante error de conexión RRHH
+        self.perfil_trab.cargo = 'ASISTENTE DE SOPORTE'
+        self.perfil_trab.save(update_fields=['cargo'])
+        with patch('autenticacion.services.rrhh_sync.rrhh_habilitado', return_value=True), \
+                patch('autenticacion.services.rrhh_sync._leer', side_effect=RRHHConexionError('offline')):
+            cargos_local = listar_cargos_catalogo(usar_cache=False)
+        self.assertIn('ASISTENTE DE SOPORTE', cargos_local)
 
     def test_vincular_rrhh_validaciones_y_permisos(self):
         self.client.login(username='trab01', password='testpass123')

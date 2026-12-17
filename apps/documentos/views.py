@@ -237,10 +237,11 @@ def _autollenar_envio(sol_cambio, usuario):
     sol_cambio.save(update_fields=['respuestas', 'origen_cambio', 'num_solicitud'])
 
 
-def _procesar_referencias(doc, request, perfil):
+def _procesar_referencias(doc, request, perfil, sincronizar_pendientes=False):
     """Procesa referencias_pendientes_json del POST y las asocia al documento."""
     if doc.tipo and not doc.tipo.usa_documentos_relacionados:
         return
+    presente_en_post = 'referencias_pendientes_json' in request.POST
     referencias_raw = request.POST.get('referencias_pendientes_json', '[]')
     try:
         referencias_codigos = json.loads(referencias_raw)
@@ -262,6 +263,8 @@ def _procesar_referencias(doc, request, perfil):
             vistos_upper.add(clave)
             codigos.append(codigo)
     if not codigos:
+        if sincronizar_pendientes and presente_en_post:
+            doc.referencias_salientes.filter(documento_destino__isnull=True).delete()
         return
 
     destinos = buscar_documentos_por_codigos(
@@ -303,6 +306,11 @@ def _procesar_referencias(doc, request, perfil):
             )
         if relacionados:
             doc.documentos_relacionados.add(*relacionados)
+    if sincronizar_pendientes and presente_en_post:
+        claves_pend = {c.upper() for c in pendientes}
+        for ref_vieja in list(doc.referencias_salientes.filter(documento_destino__isnull=True)):
+            if (ref_vieja.codigo_destino or '').strip().upper() not in claves_pend:
+                ref_vieja.delete()
     for codigo in pendientes:
         asegurar_referencia_pendiente(
             doc, codigo, creado_por=request.user,
@@ -1547,6 +1555,15 @@ def enviar_documento(request, tipo, documento_id):
             )
             return redirect('documentos:detalle', tipo=tipo, documento_id=documento.uuid)
 
+    if documento.tipo_id == 'descripcion_procesos' and documento.datos_dpr:
+        from .services.dpr import validar_datos_dpr
+
+        _, errores_dpr = validar_datos_dpr(documento.datos_dpr, parcial=False)
+        if errores_dpr:
+            for err in errores_dpr:
+                messages.error(request, err)
+            return redirect('documentos:detalle', tipo=tipo, documento_id=documento.uuid)
+
     with transaction.atomic():
         documento.estado = 'en_revision'
         documento.save(update_fields=['estado'])
@@ -2045,6 +2062,21 @@ def detalle_documento(request, tipo, documento_id):
     ).first()
 
     ia_habilitada = False if es_organigrama else ai.esta_habilitado()
+    from .services.configuracion_ia import (
+        clasificacion_permitida_ia,
+        obtener_configuracion_ia,
+        rol_permitido_asesor_ia,
+    )
+
+    cfg_ia = obtener_configuracion_ia()
+    asesor_dpr_disponible = bool(
+        documento.tipo_id == 'descripcion_procesos'
+        and cfg_ia.tiene_key
+        and cfg_ia.ia_habilitada
+        and cfg_ia.asesor_dpr_habilitado
+        and rol_permitido_asesor_ia(request.user, cfg_ia)
+        and clasificacion_permitida_ia(getattr(documento, 'clasificacion', 'interno'), cfg_ia)
+    )
 
     # Registros del documento de contexto: si puede ver el documento, puede
     # ver su evidencia. Evita una consulta extra de visibilidad por ficha.
@@ -2151,16 +2183,48 @@ def detalle_documento(request, tipo, documento_id):
         departamentos_permitidos_indicadores,
         puede_acceder_indicadores,
     )
+    from .services.dpr import dpr_pendiente_riesgos_oportunidades
+    from .views_contexto import puede_acceder_contexto
 
     permitidos_ind = departamentos_permitidos_indicadores(request.user)
     puede_ver_indicadores_catalogo = puede_acceder_indicadores(request.user) and (
         permitidos_ind is None or documento.departamento_id in permitidos_ind
     )
+    deptos_jef_ids = departamentos_jefados(request.user)
+    puede_editar_riesgos_dpr = bool(
+        is_dpr_digital
+        and documento.estado in ('activo', 'borrador')
+        and (
+            es_admin
+            or puede_editar_documento(request.user, documento)
+            or (documento.departamento_id and documento.departamento_id in deptos_jef_ids)
+        )
+    )
+    contexto_anual_url = ''
+    if is_dpr_digital and puede_acceder_contexto(request.user):
+        from .models import AnalisisContextoAnual
+        analisis_ctx = AnalisisContextoAnual.objects.filter(
+            departamento_id=documento.departamento_id,
+            anio=timezone.localdate().year,
+            ambito='departamental',
+        ).first()
+        contexto_anual_url = (
+            reverse('documentos:contexto_workspace', args=[analisis_ctx.uuid])
+            if analisis_ctx
+            else reverse('documentos:contexto_lista')
+        )
     return render(request, 'documentos/detalle.html', {
         'documento': documento,
         'es_organigrama': es_organigrama,
         'es_dpr_digital': is_dpr_digital,
         'dpr_datos': documento.datos_dpr if is_dpr_digital else None,
+        'dpr_pendiente_riesgos': (
+            dpr_pendiente_riesgos_oportunidades(documento) if is_dpr_digital else False
+        ),
+        'dpr_riesgos': (documento.datos_dpr or {}).get('riesgos', []) if is_dpr_digital else [],
+        'dpr_oportunidades': (documento.datos_dpr or {}).get('oportunidades', []) if is_dpr_digital else [],
+        'puede_editar_riesgos_dpr': puede_editar_riesgos_dpr,
+        'contexto_anual_url': contexto_anual_url,
         'indicadores_dpr': indicadores_dpr,
         'puede_ver_indicadores_catalogo': puede_ver_indicadores_catalogo,
         'diagrama_kind': documento.tipo_id if es_organigrama else '',
@@ -2253,8 +2317,9 @@ def detalle_documento(request, tipo, documento_id):
         'solicitudes_por_operacion': solicitudes_por_operacion,
         'sc_permisos': solicitudes_permitidas,
         'ia_habilitada': ia_habilitada,
+        'asesor_dpr_disponible': asesor_dpr_disponible,
         'ia_usos_hoy': ai.consumo_hoy(request.user) if ia_habilitada else 0,
-        'ia_limite': ai.limite_diario(),
+        'ia_limite': ai.limite_diario(request.user),
         'registros_doc': registros_doc,
         'formatos_registro': formatos_registro,
         'formatos_asociados_detalle': formatos_asociados_detalle,
@@ -2704,7 +2769,7 @@ def _estado_resumen_ia(documento, usuario=None, incluir_resumen=True):
         data['texto'] = documento.resumen_ia_texto
     if usuario is not None:
         data['usos_hoy'] = ai.consumo_hoy(usuario)
-        data['limite'] = ai.limite_diario()
+        data['limite'] = ai.limite_diario(usuario)
     return data
 
 
@@ -2770,13 +2835,31 @@ def resumen_ia(request, tipo, documento_id):
         es_admin = request.user.perfil.es_administrador
         if documento.resumen_ia_estado not in ('pendiente', 'procesando'):
             if not es_admin and ai.limite_alcanzado(request.user):
+                from .services.configuracion_ia import (
+                    consumo_global_hoy,
+                    obtener_configuracion_ia,
+                    tope_global_alcanzado,
+                )
+
+                cfg_ia = obtener_configuracion_ia()
+                if tope_global_alcanzado(cfg_ia):
+                    return JsonResponse({
+                        'error': (
+                            'Se alcanzó el tope diario institucional de peticiones IA '
+                            f'({cfg_ia.tope_global_diario}). Inténtalo de nuevo mañana.'
+                        ),
+                        'usos_hoy': ai.consumo_hoy(request.user),
+                        'limite': ai.limite_diario(request.user),
+                        'consumo_global_hoy': consumo_global_hoy(),
+                        'tope_global_diario': cfg_ia.tope_global_diario,
+                    }, status=429)
                 return JsonResponse({
                     'error': (
                         'Alcanzaste el límite diario de resúmenes IA '
-                        f'({ai.limite_diario()}). Inténtalo de nuevo mañana.'
+                        f'({ai.limite_diario(request.user)}). Inténtalo de nuevo mañana.'
                     ),
                     'usos_hoy': ai.consumo_hoy(request.user),
-                    'limite': ai.limite_diario(),
+                    'limite': ai.limite_diario(request.user),
                 }, status=429)
 
             documento.resumen_ia_estado = 'pendiente'
@@ -2787,6 +2870,14 @@ def resumen_ia(request, tipo, documento_id):
             ])
             if not es_admin:
                 ai.registrar_uso(request.user)
+            else:
+                from .services.configuracion_ia import obtener_configuracion_ia, registrar_uso_ia
+
+                registrar_uso_ia(
+                    request.user,
+                    'resumen_documento',
+                    modelo=obtener_configuracion_ia().modelo_principal,
+                )
             from .tasks import generar_resumen_ia
             try:
                 generar_resumen_ia.delay(str(documento.uuid))
@@ -4901,6 +4992,7 @@ def departamentos_lista(request):
     )
     return render(request, 'documentos/configuracion/departamentos_lista.html', {
         'departamentos': departamentos,
+        'empresas': empresas_activas(),
     })
 
 

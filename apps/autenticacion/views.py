@@ -1,6 +1,7 @@
 import logging
 import json
-from django.shortcuts import render, redirect
+from django.shortcuts import get_object_or_404, render, redirect
+from django.core.exceptions import PermissionDenied
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
@@ -16,7 +17,7 @@ from .models import PerfilUsuario, Notificacion
 from .services.jefaturas import activar_jefatura_departamento
 from documentos.models import (
     Documento, SolicitudDescarga,
-    VersionDocumento, AsignacionDocumento, Departamento
+    VersionDocumento, AsignacionDocumento, Departamento, TipoDocumento
 )
 from documentos.services.vigencia import calcular_conteos_vigencia
 from auditoria.services import obtener_logs
@@ -252,60 +253,15 @@ def _requiere_aviso_cedula(user, perfil) -> bool:
 
 @login_required(login_url='/login/')
 def dashboard_view(request):
-    """Vista para el panel principal con datos reales"""
-    user = request.user
-    perfil = getattr(user, 'perfil', None)
+    """Vista para el panel principal con 3 diseños configurables desde Mi Perfil."""
+    from .services.dashboard import construir_contexto_dashboard
 
-    mis_documentos_qs = Documento.objects.filter(propietario=user)
-    resumen_docs = mis_documentos_qs.aggregate(
-        total=Count('id'),
-        activos=Count('id', filter=Q(estado='activo')),
-        borradores=Count('id', filter=Q(estado='borrador')),
+    perfil = getattr(request.user, 'perfil', None)
+    context = construir_contexto_dashboard(
+        request.user,
+        perfil,
+        sin_cedula=_requiere_aviso_cedula(request.user, perfil),
     )
-    total_mis_documentos = resumen_docs['total'] or 0
-    total_activos = resumen_docs['activos'] or 0
-    total_borradores = resumen_docs['borradores'] or 0
-
-    # Solicitudes de descarga pendientes (para jefes, delegados y admins)
-    solicitudes_pendientes = 0
-    if perfil and (perfil.ejerce_jefatura or perfil.es_administrador) and perfil.departamento:
-        solicitudes_pendientes = SolicitudDescarga.objects.filter(
-            estado='pendiente',
-            documento__departamento=perfil.departamento
-        ).count()
-
-    from .api import conteo_no_leidas
-
-    notificaciones_no_leidas = conteo_no_leidas(user)
-
-    # Panel de vigencia del departamento (jefes y delegados; el mismo cálculo
-    # que la página de Documentos por Departamento, reutilizado desde services).
-    conteos_vigencia = None
-    if perfil and perfil.ejerce_jefatura and perfil.departamento:
-        conteos_vigencia = calcular_conteos_vigencia([perfil.departamento], '', user)
-
-    ultimos_documentos = mis_documentos_qs.select_related('departamento').order_by('-fecha_modificacion')[:10]
-    ultimas_versiones = (
-        VersionDocumento.objects
-        .filter(creado_por=user)
-        .select_related('documento')
-        .defer('datos_organigrama', 'datos_dpr')[:5]
-    )
-    logs_recientes = obtener_logs(usuario=user.username, limite=5)
-
-    context = {
-        'total_mis_documentos': total_mis_documentos,
-        'total_activos': total_activos,
-        'total_borradores': total_borradores,
-        'solicitudes_pendientes': solicitudes_pendientes,
-        'notificaciones_no_leidas': notificaciones_no_leidas,
-        'conteos_vigencia': conteos_vigencia,
-        'ultimos_documentos': ultimos_documentos,
-        'ultimas_versiones': ultimas_versiones,
-        'logs_recientes': logs_recientes,
-        'sin_cedula': _requiere_aviso_cedula(user, perfil),
-    }
-
     return render(request, 'dashboard.html', context)
 
 
@@ -473,6 +429,8 @@ def perfil_usuario(request):
         RRHHConexionError, consultar_empleado_por_cedula, rrhh_habilitado,
     )
     from .services.sidebar_nav import (
+        ESTILOS_CONTEXTO,
+        ESTILOS_DASHBOARD,
         ESTILOS_PERFIL,
         ESTILOS_SIDEBAR,
         OPCIONES_ACORDEON,
@@ -672,6 +630,8 @@ def perfil_usuario(request):
         'sidebar_acordeon_meta': OPCIONES_ACORDEON,
         'perfil_estilo': perfil_estilo,
         'perfil_estilos_meta': ESTILOS_PERFIL,
+        'dashboard_estilos_meta': ESTILOS_DASHBOARD,
+        'contexto_estilos_meta': ESTILOS_CONTEXTO,
         'tab_activo': tab_activo,
         'cedula_pendiente': cedula_pendiente,
         'cedula_bloqueada': cedula_form.fields['cedula_identidad'].disabled,
@@ -1153,12 +1113,17 @@ def ver_usuario(request, usuario_id):
 
     from .services.rrhh_sync import rrhh_habilitado, tiene_datos_rrhh
 
-    usuario = User.objects.select_related('perfil', 'perfil__departamento').get(id=usuario_id)
+    usuario = get_object_or_404(
+        User.objects.select_related('perfil', 'perfil__departamento'),
+        id=usuario_id,
+    )
     perfil_usuario = getattr(usuario, 'perfil', None)
 
     total_documentos = Documento.objects.filter(propietario=usuario).count()
     solicitudes_descarga = SolicitudDescarga.objects.filter(solicitado_por=usuario).count()
-    asignaciones_activas = AsignacionDocumento.objects.filter(coordinador=usuario, activa=True).count()
+    asignaciones_activas = AsignacionDocumento.objects.filter(
+        coordinador=usuario, activa=True, documento__isnull=False,
+    ).count()
     departamentos = Departamento.objects.filter(activo=True).order_by('nombre')
 
     return render(request, 'autenticacion/ver_usuario.html', {
@@ -1174,4 +1139,99 @@ def ver_usuario(request, usuario_id):
         'total_documentos': total_documentos,
         'solicitudes_descarga': solicitudes_descarga,
         'asignaciones_activas': asignaciones_activas,
+    })
+
+
+@login_required(login_url='/login/')
+def ver_documentos_usuario(request, usuario_id):
+    """Lista los documentos propios y asignados de un usuario para revisión del administrador."""
+    if not _es_admin_usuarios(request.user):
+        raise PermissionDenied
+
+    usuario = get_object_or_404(
+        User.objects.select_related('perfil', 'perfil__departamento'),
+        id=usuario_id,
+    )
+    perfil_usuario = getattr(usuario, 'perfil', None)
+
+    alcance = (request.GET.get('alcance') or 'propios').strip()
+    if alcance not in ('propios', 'asignados'):
+        alcance = 'propios'
+
+    buscar = (request.GET.get('buscar') or '').strip()[:120]
+    estados_validos = {k for k, _ in Documento.ESTADO_CHOICES}
+    filtro_estado = (request.GET.get('estado') or '').strip()
+    if filtro_estado not in estados_validos:
+        filtro_estado = ''
+
+    filtro_tipo = (request.GET.get('tipo') or '').strip()[:60]
+    clasifs_validas = {k for k, _ in Documento.CLASIFICACION_CHOICES}
+    filtro_clasificacion = (request.GET.get('clasificacion') or '').strip()
+    if filtro_clasificacion not in clasifs_validas:
+        filtro_clasificacion = ''
+
+    total_propios = Documento.objects.filter(propietario=usuario).count()
+    total_asignados = AsignacionDocumento.objects.filter(
+        coordinador=usuario, activa=True, documento__isnull=False,
+    ).count()
+
+    if alcance == 'asignados':
+        qs = (
+            AsignacionDocumento.objects
+            .filter(coordinador=usuario, activa=True, documento__isnull=False)
+            .select_related(
+                'documento',
+                'documento__tipo',
+                'documento__departamento',
+                'documento__propietario',
+                'jefe_asignador',
+            )
+        )
+        if buscar:
+            qs = qs.filter(
+                Q(documento__codigo__icontains=buscar)
+                | Q(documento__nombre__icontains=buscar)
+            )
+        if filtro_estado:
+            qs = qs.filter(documento__estado=filtro_estado)
+        if filtro_tipo:
+            qs = qs.filter(documento__tipo_id=filtro_tipo)
+        if filtro_clasificacion:
+            qs = qs.filter(documento__clasificacion=filtro_clasificacion)
+        qs = qs.order_by('-fecha_asignacion', '-id')
+    else:
+        qs = (
+            Documento.objects
+            .filter(propietario=usuario)
+            .select_related('tipo', 'departamento')
+        )
+        if buscar:
+            qs = qs.filter(Q(codigo__icontains=buscar) | Q(nombre__icontains=buscar))
+        if filtro_estado:
+            qs = qs.filter(estado=filtro_estado)
+        if filtro_tipo:
+            qs = qs.filter(tipo_id=filtro_tipo)
+        if filtro_clasificacion:
+            qs = qs.filter(clasificacion=filtro_clasificacion)
+        qs = qs.order_by('-fecha_modificacion', '-id')
+
+    page_obj = Paginator(qs, 25).get_page(request.GET.get('page'))
+    tipos_documento = TipoDocumento.objects.order_by('nombre')
+
+    return render(request, 'autenticacion/ver_documentos_usuario.html', {
+        'usuario': usuario,
+        'perfil': perfil_usuario,
+        'alcance': alcance,
+        'page_obj': page_obj,
+        'total_propios': total_propios,
+        'total_asignados': total_asignados,
+        'buscar': buscar,
+        'filtro_estado': filtro_estado,
+        'filtro_tipo': filtro_tipo,
+        'filtro_clasificacion': filtro_clasificacion,
+        'estado_choices': Documento.ESTADO_CHOICES,
+        'clasificacion_choices': Documento.CLASIFICACION_CHOICES,
+        'tipos_documento': tipos_documento,
+        'puede_transferir': total_propios > 0 or total_asignados > 0,
+        'hay_filtros': bool(buscar or filtro_estado or filtro_tipo or filtro_clasificacion),
     })

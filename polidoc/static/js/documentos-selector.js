@@ -133,7 +133,7 @@
     });
 
     if (cfg.permitePendiente && addCodeBtn && codeInput) {
-      addCodeBtn.addEventListener('click', function () {
+      var addPendingCode = function () {
         var c = (codeInput.value || '').trim().toUpperCase();
         codeInput.value = '';
         if (!c) return;
@@ -141,7 +141,20 @@
           return String(selected[k].codigo || '').toUpperCase() === c;
         });
         if (!repetido && pending.indexOf(c) === -1) { pending.push(c); render(); }
+      };
+      addCodeBtn.addEventListener('click', addPendingCode);
+      codeInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          addPendingCode();
+        }
       });
+      var parentForm = box.closest('form');
+      if (parentForm) {
+        parentForm.addEventListener('submit', function () {
+          if ((codeInput.value || '').trim()) addPendingCode();
+        });
+      }
     }
 
     function extraParams() {

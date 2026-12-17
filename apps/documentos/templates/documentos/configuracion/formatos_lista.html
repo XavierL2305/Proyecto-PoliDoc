@@ -41,10 +41,12 @@
     gap: 1rem;
     padding: 0.9rem 1.25rem;
     background: var(--color-bg-alt);
-    border-bottom: 1px solid var(--color-border);
     cursor: pointer;
     list-style: none;
     user-select: none;
+  }
+  details[open] > .fmt-grupo-summary {
+    border-bottom: 1px solid var(--color-border);
   }
   .fmt-grupo-summary::-webkit-details-marker { display: none; }
   .fmt-grupo-title {
@@ -129,7 +131,7 @@
 </form>
 
 {% if grupo_sgc %}
-<details open class="fmt-grupo-card">
+<details {% if filtro_departamento or filtro_modo or filtro_visibilidad or filtro_estado or q %}open {% endif %}class="fmt-grupo-card">
   <summary class="fmt-grupo-summary">
     <span class="fmt-grupo-title">
       <i class="fa-solid fa-chevron-right fmt-grupo-chevron"></i>
@@ -148,7 +150,7 @@
 {% endif %}
 
 {% for g in grupos_departamento %}
-<details open class="fmt-grupo-card">
+<details {% if filtro_departamento or filtro_modo or filtro_visibilidad or filtro_estado or q %}open {% endif %}class="fmt-grupo-card">
   <summary class="fmt-grupo-summary">
     <span class="fmt-grupo-title">
       <i class="fa-solid fa-chevron-right fmt-grupo-chevron"></i>

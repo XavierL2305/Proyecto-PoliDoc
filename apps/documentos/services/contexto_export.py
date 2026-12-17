@@ -131,9 +131,14 @@ def _pintar_encabezado(hoja, max_col, titulo, clausula, codigo, analisis):
             f' ({fecha_ap})' if fecha_ap else ''
         )
 
+    ambito_txt = (
+        '   |   Ámbito: Consolidado Gerencia General'
+        if getattr(analisis, 'ambito', 'departamental') == 'gerencia_consolidado'
+        else ''
+    )
     info = (
         f'N° ID: {codigo or "—"}   |   Departamento: {analisis.departamento.codigo} — '
-        f'{analisis.departamento.nombre}   |   Año: {analisis.anio}   |   '
+        f'{analisis.departamento.nombre}{ambito_txt}   |   Año: {analisis.anio}   |   '
         f'Ver: {analisis.version} · Ed: {analisis.edicion}   |   '
         f'Vigencia: {vigencia}   |   Estado: {analisis.get_estado_display()}{aprobado_txt}'
     )
@@ -239,6 +244,18 @@ def _pintar_herramienta(hoja, herramienta, dimensiones, datos, analisis):
     hoja.print_area = f'A1:F{max(fila - 1, 6)}'
 
 
+def _etiqueta_traza_foda(item):
+    partes = [item.get('dimension_nombre') or '']
+    if item.get('origen_dpr_codigo'):
+        partes.append(f"DPR {item['origen_dpr_codigo']}")
+    if item.get('origen_departamento_codigo'):
+        partes.append(item['origen_departamento_codigo'])
+    if item.get('creado_por_nombre'):
+        partes.append(item['creado_por_nombre'])
+    limpias = [p for p in partes if p]
+    return f" [{' · '.join(limpias)}]" if limpias else ''
+
+
 def _pintar_foda(hoja, datos, analisis):
     from openpyxl.styles import Alignment, Font, PatternFill
 
@@ -298,7 +315,7 @@ def _pintar_foda(hoja, datos, analisis):
                 c1.font = Font(name='Arial', size=9, bold=True, color=fg_i)
                 c1.alignment = Alignment(horizontal='center', vertical='top')
                 c2 = hoja.cell(fila, 2)
-                txt_i = f"{f_i['descripcion']} [{f_i['dimension_nombre']}]"
+                txt_i = f"{f_i['descripcion']}{_etiqueta_traza_foda(f_i)}"
                 _asignar_texto(c2, txt_i)
                 c2.font = Font(name='Arial', size=9, color='0F172A')
                 c2.alignment = Alignment(horizontal='left', vertical='top', wrap_text=True)
@@ -309,7 +326,7 @@ def _pintar_foda(hoja, datos, analisis):
                 c3.font = Font(name='Arial', size=9, bold=True, color=fg_d)
                 c3.alignment = Alignment(horizontal='center', vertical='top')
                 c4 = hoja.cell(fila, 4)
-                txt_d = f"{f_d['descripcion']} [{f_d['dimension_nombre']}]"
+                txt_d = f"{f_d['descripcion']}{_etiqueta_traza_foda(f_d)}"
                 _asignar_texto(c4, txt_d)
                 c4.font = Font(name='Arial', size=9, color='0F172A')
                 c4.alignment = Alignment(horizontal='left', vertical='top', wrap_text=True)
@@ -673,6 +690,8 @@ def preparar_para_pdf_contexto(xlsx_bytes):
 
 
 def nombre_archivo(analisis, extension='xlsx'):
+    if getattr(analisis, 'ambito', 'departamental') == 'gerencia_consolidado':
+        return f'GG_Consolidado_Contexto_FODA_Riesgos_{analisis.anio}.{extension}'
     depto = re.sub(r'[^A-Za-z0-9_-]+', '_', analisis.departamento.codigo).strip('_') or 'DEP'
     return f'{depto}_Contexto_FODA_Riesgos_{analisis.anio}.{extension}'
 

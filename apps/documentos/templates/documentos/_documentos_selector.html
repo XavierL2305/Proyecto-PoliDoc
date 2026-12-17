@@ -36,5 +36,5 @@
     <i class="fa-solid fa-info-circle"></i> {{ selector.info_text }}
   </div>
   {% endif %}
-  <script type="application/json" class="js-ds-initial">{{ selector.initial_items|to_json }}</script>
+  <script type="application/json" class="js-ds-initial">{{ selector.initial_items|to_json|safe }}</script>
 </div>
