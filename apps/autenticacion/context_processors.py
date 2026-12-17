@@ -121,6 +121,12 @@ def navegacion(request):
             if cacheable:
                 guardar_menu_usuario(usuario.id, flags)
         contexto.update(flags)
+        try:
+            from documentos.services.configuracion_acceso import flags_modulos_para_usuario
+
+            contexto.update(flags_modulos_para_usuario(usuario))
+        except Exception:  # noqa: BLE001 - el menú nunca debe romper la página
+            pass
         contexto['sidebar_nav'] = construir_sidebar(
             usuario,
             url_name,

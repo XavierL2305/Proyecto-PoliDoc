@@ -1,0 +1,325 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}Control de Acceso y Lanzamiento - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .acc-wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .acc-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+  .acc-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.45rem;
+  }
+  .acc-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .acc-card-hd {
+    padding: 0.95rem 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-bg);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .acc-card-hd h2 {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--color-text);
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .acc-card-bd {
+    padding: 1.2rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .acc-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    align-items: center;
+  }
+  .acc-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+  }
+  .acc-span-2 {
+    grid-column: span 2;
+  }
+  .acc-roles-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+  .acc-role-check {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    font-size: 0.86rem;
+    color: var(--color-text);
+    cursor: pointer;
+    transition: border-color var(--transition), background-color var(--transition);
+  }
+  .acc-role-check:hover {
+    border-color: var(--color-primary);
+  }
+  .acc-role-check:has(.form-checkbox:checked) {
+    border-color: var(--color-primary);
+    background: var(--color-primary-light);
+  }
+  [data-theme="dark"] .acc-role-check:has(.form-checkbox:checked) {
+    background: rgba(96, 165, 250, 0.12);
+  }
+  .acc-role-check .form-checkbox {
+    margin-top: 0;
+    flex-shrink: 0;
+  }
+  .acc-switch-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem;
+  }
+  .acc-switch-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.72rem 0.9rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    cursor: pointer;
+  }
+  .acc-switch-item--piloto {
+    border-color: rgba(37, 99, 235, 0.35);
+    background: var(--color-primary-light);
+  }
+  [data-theme="dark"] .acc-switch-item--piloto {
+    background: rgba(37, 99, 235, 0.12);
+  }
+  .acc-switch-text strong {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--color-text);
+  }
+  .acc-switch-text small {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+    margin-top: 0.12rem;
+  }
+  .acc-toggle {
+    position: relative;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--color-border);
+    border: 1px solid transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+  }
+  .acc-toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: transform 0.2s ease;
+  }
+  .acc-toggle:checked {
+    background-color: var(--color-primary);
+    border-color: var(--color-primary);
+  }
+  .acc-toggle:checked::after {
+    transform: translateX(20px);
+  }
+  .acc-save-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 1rem 1.25rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+  }
+  .acc-help {
+    font-size: 0.78rem;
+    color: var(--color-muted);
+    margin: 0;
+  }
+  @media (max-width: 900px) {
+    .acc-grid, .acc-switch-list, .acc-roles-grid { grid-template-columns: 1fr; }
+    .acc-span-2 { grid-column: span 1; }
+  }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="acc-wrap">
+  <div class="acc-head">
+    <div>
+      <a href="{% url 'documentos:configuracion' %}" class="btn btn--ghost btn--sm" style="margin-bottom: 0.5rem;">
+        <i class="fa-solid fa-arrow-left"></i> Volver a Configuración
+      </a>
+      <h1 style="margin:0;">Control de Acceso y Lanzamiento</h1>
+      <div class="acc-badges">
+        {% if cfg.es_piloto_restringido %}
+        <span class="badge badge--warning">Etapa controlada / Piloto</span>
+        {% else %}
+        <span class="badge badge--success">Acceso general habilitado</span>
+        {% endif %}
+        <span class="badge badge--info">Roles: {{ cfg.roles_acceso_permitidos|length }}/4</span>
+        {% if cfg.actualizado_en %}
+        <span class="badge badge--secondary">
+          Editado {{ cfg.actualizado_en|date:"d/m/Y H:i" }}{% if cfg.actualizado_por_nombre %} por {{ cfg.actualizado_por_nombre }}{% endif %}
+        </span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="acc-presets">
+      <form method="post" style="display:inline;">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="preset_piloto">
+        <button type="submit" class="btn btn--primary btn--sm">
+          <i class="fa-solid fa-rocket"></i> Activar Piloto Jefaturas (DPR + Indicadores + Contexto)
+        </button>
+      </form>
+      <form method="post" style="display:inline;">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="preset_completo">
+        <button type="submit" class="btn btn--ghost btn--sm">
+          <i class="fa-solid fa-unlock"></i> Abrir Producción Completa
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="accion" value="guardar">
+
+    <div class="acc-grid">
+      <section class="acc-card">
+        <div class="acc-card-hd">
+          <h2><i class="fa-solid fa-user-lock" style="color: var(--color-primary);"></i> Roles autorizados para ingresar</h2>
+        </div>
+        <div class="acc-card-bd">
+          <p class="acc-help">
+            Los usuarios cuyo rol esté desmarcado no podrán iniciar sesión (y si tenían sesión abierta serán redirigidos al login con el aviso institucional).
+          </p>
+          <div class="acc-roles-grid">
+            {% with seleccionados=form.roles_acceso_permitidos.value %}
+            {% for rol_id, rol_nombre in roles_opciones %}
+            <label class="acc-role-check">
+              {% if rol_id == 'administrador' %}
+              <input type="hidden" name="roles_acceso_permitidos" value="administrador">
+              <input type="checkbox" class="form-checkbox" checked disabled>
+              <span>{{ rol_nombre }} <small style="color:var(--color-muted);">(siempre activo)</small></span>
+              {% else %}
+              <input type="checkbox" class="form-checkbox" name="roles_acceso_permitidos" value="{{ rol_id }}" {% if seleccionados and rol_id in seleccionados %}checked{% endif %}>
+              <span>{{ rol_nombre }}</span>
+              {% endif %}
+            </label>
+            {% endfor %}
+            {% endwith %}
+          </div>
+
+          <label class="acc-switch-item">
+            <div class="acc-switch-text">
+              <strong>Permitir Dirección, SGC, Auditoría y Delegados</strong>
+              <small>Autoriza el ingreso a GG, SGC, Auditoría Interna y Delegados de Jefatura aunque su rol base sea Coordinador o Trabajador.</small>
+            </div>
+            <input type="checkbox" class="acc-toggle" name="permitir_estrategicos_y_delegados" {% if form.permitir_estrategicos_y_delegados.value %}checked{% endif %}>
+          </label>
+        </div>
+      </section>
+
+      <section class="acc-card">
+        <div class="acc-card-hd">
+          <h2><i class="fa-solid fa-comment-dots" style="color: var(--color-primary);"></i> Mensaje y vista de Administrador</h2>
+        </div>
+        <div class="acc-card-bd">
+          <div>
+            <label class="form-label" for="{{ form.mensaje_acceso_restringido.id_for_label }}">Mensaje mostrado al intentar ingresar sin permiso</label>
+            <textarea name="mensaje_acceso_restringido" id="{{ form.mensaje_acceso_restringido.id_for_label }}" rows="3" maxlength="300" class="form-input">{{ form.mensaje_acceso_restringido.value|default:'' }}</textarea>
+            <p class="acc-help" style="margin-top:0.35rem;">Máximo 300 caracteres. Se muestra en el formulario de login si el rol está bloqueado.</p>
+          </div>
+
+          <label class="acc-switch-item">
+            <div class="acc-switch-text">
+              <strong>Ocultar módulos apagados también al Administrador</strong>
+              <small>Apagado (recomendado): el Admin conserva vista completa de todos los módulos y configuración. Encendido: el Admin solo ve los módulos activos.</small>
+            </div>
+            <input type="checkbox" class="acc-toggle" name="aplicar_modulos_a_admin" {% if form.aplicar_modulos_a_admin.value %}checked{% endif %}>
+          </label>
+        </div>
+      </section>
+
+      <section class="acc-card acc-span-2">
+        <div class="acc-card-hd">
+          <h2><i class="fa-solid fa-cubes" style="color: var(--color-primary);"></i> Módulos habilitados</h2>
+          <span class="acc-help">Los módulos apagados se ocultan del menú/accesos rápidos y bloquean rutas directas al instante.</span>
+        </div>
+        <div class="acc-card-bd">
+          <div class="acc-switch-list">
+            {% for mod in modulos_estado %}
+            <label class="acc-switch-item {% if mod.grupo == 'piloto' %}acc-switch-item--piloto{% endif %}">
+              <div class="acc-switch-text">
+                <strong>{{ mod.titulo }}</strong>
+                <small>{{ mod.descripcion }}</small>
+              </div>
+              <input type="checkbox" class="acc-toggle" name="{{ mod.campo }}" {% if mod.activo %}checked{% endif %}>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="acc-save-bar" style="margin-top: 1.15rem;">
+      <p class="acc-help">Los cambios se aplican inmediatamente en toda la app sin reiniciar servidores.</p>
+      <button type="submit" class="btn btn--primary">
+        <i class="fa-solid fa-floppy-disk"></i> Guardar política de acceso
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}

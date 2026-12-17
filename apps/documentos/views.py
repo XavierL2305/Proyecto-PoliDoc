@@ -975,9 +975,19 @@ def seleccionar_tipo(request):
     es_plantilla = request.GET.get('plantilla', '') in ('1', 'true', 'True')
     es_jefe = _es_jefe(request.user)
     puede_admin_o_jefe = es_jefe or getattr(getattr(request.user, 'perfil', None), 'es_administrador', False)
+    from .services.configuracion_acceso import modulo_habilitado_para_usuario
     from .services.organigrama import puede_construir_organigrama
+
+    mod_dpr = modulo_habilitado_para_usuario(request.user, 'dpr')
+    mod_otros = modulo_habilitado_para_usuario(request.user, 'otros_documentos')
+
     tipos_disponibles = []
     for tipo in tipos_activos():
+        if tipo.key == 'descripcion_procesos':
+            if not mod_dpr:
+                continue
+        elif not mod_otros:
+            continue
         if tipo.key in ('organigrama', 'mapa_procesos'):
             if es_plantilla or not puede_construir_organigrama(request.user, tipo_id=tipo.key):
                 continue
@@ -993,7 +1003,7 @@ def seleccionar_tipo(request):
     return render(request, 'documentos/seleccionar_tipo.html', {
         'tipos': tipos_disponibles,
         'es_plantilla': es_plantilla,
-        'sin_codigo_opciones': _opciones_sin_codigo(request.user, es_plantilla),
+        'sin_codigo_opciones': _opciones_sin_codigo(request.user, es_plantilla) if mod_otros else [],
     })
 
 

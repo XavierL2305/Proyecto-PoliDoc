@@ -67,6 +67,7 @@ URLS_CONFIGURACION: frozenset[str] = frozenset({
     'empresas_lista', 'empresa_crear', 'empresa_editar',
     'empresa_cambiar_estado', 'api_empresa_mover_departamento',
     'roles_permisos',
+    'configuracion_acceso',
     'configuracion_ia', 'api_ia_probar_conexion', 'api_ia_actualizar_modelos',
     'formatos_lista', 'formato_crear', 'formato_editar', 'formato_eliminar',
     'formato_reactivar', 'formato_constructor', 'formato_publicar',
@@ -135,8 +136,23 @@ def _por_flag(flag: str) -> Callable[[PermisosSidebar, Mapping[str, Any]], bool]
     return lambda _permisos, flags: bool(flags.get(flag))
 
 
+def _mod(clave: str) -> Callable[[PermisosSidebar, Mapping[str, Any]], bool]:
+    return lambda _permisos, flags: bool(flags.get(f'mod_{clave}', True))
+
+
+def _por_flag_y_mod(flag: str, clave: str) -> Callable[[PermisosSidebar, Mapping[str, Any]], bool]:
+    return lambda _permisos, flags: bool(flags.get(flag)) and bool(flags.get(f'mod_{clave}', True))
+
+
 def _jefatura_o_admin(permisos: PermisosSidebar, _flags: Mapping[str, Any]) -> bool:
     return permisos.ejerce_jefatura or permisos.es_administrador
+
+
+def _jefatura_o_admin_mod(clave: str) -> Callable[[PermisosSidebar, Mapping[str, Any]], bool]:
+    return lambda permisos, flags: (
+        (permisos.ejerce_jefatura or permisos.es_administrador)
+        and bool(flags.get(f'mod_{clave}', True))
+    )
 
 
 def _jefe_o_admin(permisos: PermisosSidebar, _flags: Mapping[str, Any]) -> bool:
@@ -181,7 +197,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         icono='fa-solid fa-plus-circle',
         url_name='documentos:seleccionar_tipo',
         primario=True,
-        visible=_siempre,
+        visible=lambda _p, flags: bool(flags.get('mod_dpr', True) or flags.get('mod_otros_documentos', True)),
         activo=_eq('seleccionar_tipo'),
         aria_current=_eq('seleccionar_tipo'),
         owned_url_names=frozenset({'seleccionar_tipo'}),
@@ -191,7 +207,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Plantillas',
         icono='fa-solid fa-file-circle-check',
         url_name='documentos:catalogo',
-        visible=_siempre,
+        visible=_mod('otros_documentos'),
         activo=_eq('catalogo'),
         aria_current=_eq('catalogo'),
         owned_url_names=frozenset({'catalogo'}),
@@ -201,7 +217,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Mis Documentos',
         icono='fa-solid fa-file-lines',
         url_name='documentos:mis_documentos',
-        visible=_siempre,
+        visible=lambda _p, flags: bool(flags.get('mod_dpr', True) or flags.get('mod_otros_documentos', True)),
         activo=_eq('mis_documentos'),
         aria_current=_eq('mis_documentos'),
         owned_url_names=frozenset({'mis_documentos'}),
@@ -211,7 +227,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Mis documentos personales',
         icono='fa-solid fa-user-lock',
         url_name='documentos:documentos_personales',
-        visible=_por_flag('nav_docs_personales'),
+        visible=_por_flag_y_mod('nav_docs_personales', 'otros_documentos'),
         activo=_eq('documentos_personales'),
         aria_current=_eq('documentos_personales'),
         owned_url_names=frozenset({'documentos_personales'}),
@@ -221,7 +237,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Documentos sin código',
         icono='fa-solid fa-box-archive',
         url_name='documentos:documentos_sgc_sin_codigo',
-        visible=_por_flag('nav_docs_sgc_sin_codigo'),
+        visible=_por_flag_y_mod('nav_docs_sgc_sin_codigo', 'otros_documentos'),
         activo=_eq('documentos_sgc_sin_codigo'),
         aria_current=_eq('documentos_sgc_sin_codigo'),
         owned_url_names=frozenset({
@@ -240,7 +256,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Lista Maestra',
         icono='fa-solid fa-list-check',
         url_name='documentos:lista_maestra',
-        visible=_por_flag('nav_lista_maestra'),
+        visible=_por_flag_y_mod('nav_lista_maestra', 'lista_maestra'),
         activo=_contiene('lista_maestra'),
         aria_current=_eq('lista_maestra'),
         owned_url_names=frozenset({
@@ -260,7 +276,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Programa de Revisión',
         icono='fa-solid fa-calendar-days',
         url_name='documentos:programa_revision',
-        visible=_por_flag('nav_programa_revision'),
+        visible=_por_flag_y_mod('nav_programa_revision', 'programa_revision'),
         activo=_contiene('programa_revision'),
         aria_current=_eq('programa_revision'),
         owned_url_names=frozenset({
@@ -281,7 +297,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Minutas',
         icono='fa-solid fa-people-group',
         url_name='documentos:minutas_lista',
-        visible=_por_flag('nav_minutas'),
+        visible=_por_flag_y_mod('nav_minutas', 'minutas'),
         activo=_contiene('minuta'),
         aria_current=_eq('minutas_lista'),
         owned_url_names=frozenset({
@@ -299,7 +315,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Organigrama',
         icono='fa-solid fa-sitemap',
         url_name='documentos:organigrama_index',
-        visible=_por_flag('nav_organigrama'),
+        visible=_por_flag_y_mod('nav_organigrama', 'organigrama'),
         activo=_contiene('organigrama'),
         aria_current=_contiene('organigrama'),
         owned_url_names=frozenset({
@@ -315,7 +331,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Mapa de Procesos',
         icono='fa-solid fa-diagram-project',
         url_name='documentos:mapa_procesos_index',
-        visible=_por_flag('nav_mapa_procesos'),
+        visible=_por_flag_y_mod('nav_mapa_procesos', 'mapa_procesos'),
         activo=_contiene('mapa_procesos'),
         aria_current=_contiene('mapa_procesos'),
         owned_url_names=frozenset({
@@ -331,7 +347,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Formularios y Registros',
         icono='fa-solid fa-clipboard-check',
         url_name='documentos:registros_lista',
-        visible=_siempre,
+        visible=_mod('formatos'),
         activo=lambda u: 'registro' in u or u == 'formato_descargar_plantilla',
         aria_current=lambda u: 'registro' in u or u == 'formato_descargar_plantilla',
         owned_url_names=frozenset({
@@ -358,7 +374,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Contexto Anual',
         icono='fa-solid fa-compass',
         url_name='documentos:contexto_lista',
-        visible=_por_flag('nav_contexto_anual'),
+        visible=_por_flag_y_mod('nav_contexto_anual', 'contexto'),
         activo=_contiene('contexto_'),
         aria_current=_contiene('contexto_'),
         owned_url_names=frozenset({
@@ -377,7 +393,7 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Indicadores',
         icono='fa-solid fa-chart-line',
         url_name='documentos:indicadores_lista',
-        visible=_jefatura_o_admin,
+        visible=_jefatura_o_admin_mod('indicadores'),
         activo=_contiene('indicador'),
         aria_current=_contiene('indicador'),
         owned_url_names=frozenset({
@@ -392,7 +408,10 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Bandeja de aprobaciones',
         icono='fa-solid fa-stamp',
         url_name='documentos:bandeja_aprobaciones',
-        visible=_jefatura_o_admin,
+        visible=lambda permisos, flags: (
+            (permisos.ejerce_jefatura or permisos.es_administrador)
+            and bool(flags.get('mod_dpr', True) or flags.get('mod_otros_documentos', True))
+        ),
         activo=_eq('bandeja_aprobaciones'),
         aria_current=_eq('bandeja_aprobaciones'),
         owned_url_names=frozenset({'bandeja_aprobaciones'}),
@@ -402,7 +421,10 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         titulo='Departamento',
         icono='fa-solid fa-building',
         url_name='documentos:documentos_departamento',
-        visible=_jefatura_o_admin,
+        visible=lambda permisos, flags: (
+            (permisos.ejerce_jefatura or permisos.es_administrador)
+            and bool(flags.get('mod_dpr', True) or flags.get('mod_otros_documentos', True))
+        ),
         activo=_eq('documentos_departamento'),
         aria_current=_eq('documentos_departamento'),
         owned_url_names=frozenset({'documentos_departamento'}),
@@ -586,6 +608,16 @@ ITEMS_SIDEBAR: dict[str, ItemSidebarDef] = {
         aria_current=_eq('auditoria_reportes_lista'),
         owned_url_names=frozenset({'auditoria_reportes_lista', 'auditoria_reporte_descarga'}),
     ),
+    'configuracion_acceso': ItemSidebarDef(
+        id='configuracion_acceso',
+        titulo='Control de Acceso',
+        icono='fa-solid fa-key',
+        url_name='documentos:configuracion_acceso',
+        visible=_solo_admin,
+        activo=_eq('configuracion_acceso'),
+        aria_current=_eq('configuracion_acceso'),
+        owned_url_names=frozenset({'configuracion_acceso'}),
+    ),
     'configuracion_ia': ItemSidebarDef(
         id='configuracion_ia',
         titulo='Inteligencia Artificial',
@@ -621,6 +653,7 @@ _ENTRADAS_CONFIG_COMPLETA: tuple[str | tuple[str, str], ...] = (
     'departamentos',
     'usuarios',
     'auditoria_reportes',
+    'configuracion_acceso',
     'configuracion_ia',
 )
 
@@ -640,6 +673,7 @@ _ENTRADAS_CONFIG_ISO: tuple[str | tuple[str, str], ...] = (
     'departamentos',
     'usuarios',
     'auditoria_reportes',
+    'configuracion_acceso',
     'configuracion_ia',
 )
 
@@ -650,6 +684,7 @@ _ENTRADAS_CONFIG_COMPACTA: tuple[str | tuple[str, str], ...] = (
     'empresas',
     'departamentos',
     'usuarios',
+    'configuracion_acceso',
     'configuracion_ia',
 )
 

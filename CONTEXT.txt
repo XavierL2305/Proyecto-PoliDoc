@@ -1,7 +1,7 @@
 ===================================================================
 PROYECTO: POLIDOC (Gestión Documental - Policlínica Táchira)
 ===================================================================
-Última actualización: 2026-12-03
+Última actualización: 2026-12-17
 
 1. ALCANCE DEL SISTEMA
 -------------------------------------------------------------------
@@ -4104,3 +4104,190 @@ referencias `§5.1.x` de esta sección corresponden a ese PDF.
       `documentos_sin_codigo_form.html`, `crear_plantilla.html`, `formato_form.html`,
       `historial_distribucion.html` y `registro_detalle.html`), sus campos
       complementarios y el atributo `ayuda` automático en `_campo_matriz_puntos`.
+
+
+44. PERSONALIZACIÓN DE UI (SIDEBAR, PERFIL, DASHBOARD) Y MEJORAS OPERATIVAS (autenticacion 0014–0017)
+===================================================================
+
+  44.1 SIDEBAR CONFIGURABLE (0014)
+    - `PerfilUsuario.sidebar_estilo` (`clasico|prioridad|iso|compacto|hibrido`)
+      y `PerfilUsuario.sidebar_acordeon` (`independiente|exclusivo`) permiten
+      elegir desde `/perfil/` la organización de la navegación lateral y el
+      comportamiento de colapso de sus grupos.
+    - Implementación desacoplada en `apps/autenticacion/services/sidebar_nav.py`,
+      `apps/autenticacion/templatetags/sidebar_tags.py` y plantilla
+      `partials/_sidebar_nav.html`.
+
+  44.2 PERFIL REDISEÑADO Y CONFIGURABLE (0015)
+    - `PerfilUsuario.perfil_estilo` (`hero_tabs|settings|bento|minimal`) ofrece
+      cuatro distribuciones de la vista `/perfil/`.
+    - Plantilla modularizada en `apps/autenticacion/templates/autenticacion/partials/perfil/`
+      (`_hero.html`, `_avatar_control.html`, `_info_corporativa.html`,
+      `_editar_personal.html`, `_cedula.html`, `_firma.html`, `_preferencias.html`,
+      `_solicitudes.html`, `_alerta_cedula.html`) con estilos en
+      `polidoc/static/css/perfil.css` y carga directa de foto desde el avatar
+      (`accion=guardar_foto`).
+
+  44.3 DASHBOARD CONFIGURABLE (0017)
+    - `PerfilUsuario.dashboard_estilo` (`operaciones|ejecutivo|bento`) permite
+      seleccionar en `/perfil/` el diseño del panel `/inicio/`.
+    - Contexto y métricas centralizados en `apps/autenticacion/services/dashboard.py`;
+      UI modular en `partials/dashboard/` (`_operaciones.html`, `_ejecutivo.html`,
+      `_bento.html`, `_accesos_rapidos.html`, `_actividad_tabs.html`,
+      `_pendientes_banner.html`, `_pulso_sgc.html`, `_tabla_documentos.html`),
+      `polidoc/static/css/dashboard.css` y `polidoc/static/js/dashboard.js`.
+    - La tabla de documentos recientes incorpora botón "Ver" por registro y
+      truncado con ellipsis/scroll vertical controlado.
+
+  44.4 AUDITORÍA DE ACCESOS, RENDIMIENTO Y AJUSTES DE UI
+    - Filtro dedicado de accesos en `/documentos/configuracion/auditoria/` para
+      trazar concesiones y revocaciones de vistas restringidas (organigrama,
+      mapa de procesos, minutas, lista maestra, contexto anual y formatos;
+      `tests_auditoria_filtros.py`).
+    - Vista administrativa de documentos asociados a un usuario
+      (`ver_documentos_usuario.html`), enlazada desde `ver_usuario.html`.
+    - Cabeceras sticky en tablas administrativas (`polidoc/static/css/components/tables.css`),
+      scroll interno por columna de empresa en `/documentos/configuracion/empresas/`,
+      y acordeones inicialmente colapsados en `/documentos/mis-documentos/` y
+      `/documentos/configuracion/formatos/`.
+    - Optimizaciones de rendimiento por lotes en caché de menú
+      (`cache_utils.invalidar_menu_global`), consultas ORM y carga de vistas.
+
+
+45. EVOLUCIÓN DE DPR (SGC-FOR-017), INDICADORES Y CONTEXTO ANUAL COLABORATIVO (documentos 0084–0085, autenticacion 0016)
+===================================================================
+
+  45.1 DPR — RIESGOS/OPORTUNIDADES, FORMULARIO Y PDF OPTIMIZADO
+    - Sección 3 de Riesgos y Oportunidades (severidad `Bajo|Mediano|Alto|Extremo`)
+      integrada en alta, edición de borrador (`editar_borrador`), modificación
+      digital (`dpr_modificar`) y adecuación de DPRs existentes mediante
+      `/documentos/dpr/<uuid>/riesgos-oportunidades/`
+      (`views_dpr.dpr_adecuar_riesgos_oportunidades`, `dpr_riesgos_oportunidades.html`).
+    - Distribución por cargos afectados (catálogo RRHH más escritura libre
+      manual en `dpr_formulario.js`), selector de documentos SGC referenciados
+      y normativa externa (límite de 1500 caracteres) con recarga completa de
+      tags al volver a editar borradores.
+    - Flujograma en `_dpr_flujograma_workspace.html`, `organigrama/renderer.js`
+      y `organigrama/router.js`: autoajuste del tamaño de contenedores al texto
+      y enrutado sin colisiones; normalización de fórmulas de indicadores en PDF.
+    - PDF `SGC-FOR-017` (`services/dpr_pdf.py` / `services/dpr.py`): limpieza
+      de etiquetas HTML literales y eliminación global de `(pendiente)` /
+      `Pendiente` en los PDFs generados; layout adaptativo para `DUEÑO /
+      PARTICIPA / CLIENTE` (`_calcular_anchos_dueno_participa_cliente` y
+      `_construir_celda_participa` en 2–3 subcolumnas con viñetas cuando hay
+      `>=6` participantes) y compactado de `RESPONSABLES` (`>=5`) para reducir
+      páginas.
+
+  45.2 INDICADORES — UNICIDAD POR DEPARTAMENTO (0085)
+    - Migración `0085_indicador_nombre_unico_por_depto`: agrega restricciones
+      únicas case-insensitive sobre `Lower('nombre')`:
+      `uniq_indicador_nombre_depto_ci` (por departamento) y
+      `uniq_indicador_nombre_global_ci` (indicadores globales sin departamento).
+
+  45.3 CONTEXTO ESTRATÉGICO ANUAL — CONSOLIDADO GG, TRAZABILIDAD, SGC Y ESTILOS (0084, 0016)
+    - Migración `0084`: añade `AnalisisContextoAnual.ambito`
+      (`departamental|gerencia_consolidado`), inicio de consolidado exclusivo de
+      Gerencia General (`/documentos/contexto-anual/consolidado/iniciar/`),
+      decisión sobre aportes (`/api/contexto-anual/<uuid>/decidir-aporte/`) y
+      trazabilidad de autoría (`creado_por`, `actualizado_por`, `decidido_por`,
+      `decidido_en` en `FactorContexto` / `EvaluacionRiesgo`).
+    - Sincronización desde DPRs (`/api/contexto-anual/<uuid>/sincronizar-dprs/`)
+      trayendo riesgos/oportunidades activos y señalando visualmente los que
+      provienen de DPRs aún en `borrador` o `en_revision`.
+    - Alcance de observación global extendido a Gerencia General (`GG`),
+      Auditoría Interna (`AI`) y Sistema de Gestión de la Calidad (`SGC`); GG
+      puede editar contextos departamentales y gestionar el consolidado.
+    - Dos estilos de trabajo configurables por usuario
+      (`PerfilUsuario.contexto_estilo` en migración `0016`, `/api/contexto-anual/estilo/`):
+      `interactivo` (`workspace.html`) y `ejecutivo` (`_workspace_ejecutivo.html`).
+
+
+46. ASESOR IA ISO 9001 Y CONFIGURACIÓN GEMINI (documentos 0086–0087)
+===================================================================
+
+  46.1 CONFIGURACIÓN ADMIN Y CONTROL DE CONSUMO (0086)
+    - Modelos `ConfiguracionIA` (singleton cacheado) y `UsoIA` (registro diario
+      por usuario, operación, modelo, estado de éxito, tokens y latencia).
+    - `GEMINI_API_KEY` permanece exclusivamente en `.env` (nunca se persiste en
+      BD ni se expone en UI).
+    - Panel administrativo `/documentos/configuracion/ia/` (`views_ia_config.py`,
+      `services/configuracion_ia.py`, `ia_config.html`, `ia_config.js`):
+      habilitación por módulo (`resumen_habilitado`, `asesor_dpr_habilitado`,
+      `asesor_contexto_habilitado`, `briefing_direccion_habilitado`,
+      `chat_asesor_habilitado`), selección de `modelo_principal`,
+      `modelo_fallback` y `modelo_avanzado`, actualización dinámica del catálogo
+      desde Gemini (`/documentos/configuracion/ia/api/actualizar-modelos/`),
+      prueba de conexión (`/documentos/configuracion/ia/api/probar-conexion/`),
+      cuotas diarias por rol + tope global, `permitir_confidencial` y
+      `roles_chat_permitidos`.
+    - Control estricto `rol_permitido_asesor_ia(usuario, cfg)` aplicado a todos
+      los endpoints, inyección de contexto de página y prompts rápidos (sin
+      bypass implícito para `administrador`; contempla `ejerce_jefatura` y
+      `es_usuario_estrategico` cuando `jefe_departamento` está habilitado).
+
+  46.2 CHAT CONTEXTUAL, BRIEFING 9.3 Y DRAWER FLOTANTE (0087)
+    - Modelos `ConversacionAsesorIA` y `MensajeAsesorIA` (`0087_conversacion_asesor_ia`).
+    - Servicios `services/asesor_iso.py` y `services/asesor_iso_contexto.py`;
+      APIs bajo `/documentos/asesor-iso/api/` (`dpr/<uuid>/`, `contexto/<uuid>/`,
+      `briefing-9-3/`, `chat/`, `historial/`, `nueva/`).
+    - UI integrada en navbar (`partials/_asesor_iso_drawer.html`,
+      `polidoc/static/css/asesor_iso.css`, `polidoc/static/js/asesor_iso_drawer.js`):
+      drawer lateral flotante con efecto glass, backdrop oscuro
+      (`#asesor-iso-backdrop`), transición bidireccional suave (`visibility` +
+      `inert` + `translate3d`) y botones de prompts rápidos contextuales.
+    - Comando `manage.py probar_gemini`. Tests: `tests_configuracion_ia.py` y
+      `tests_asesor_iso.py`.
+
+
+47. CONTROL DE ACCESO POR ETAPA, DESPLIEGUE PRODUCCIÓN Y PAQUETE DE MIGRACIÓN (documentos 0088)
+===================================================================
+
+  47.1 CONTROL DE ACCESO Y LANZAMIENTO PILOTO (0088)
+    - Modelo singleton `ConfiguracionAcceso` (`0088_configuracion_acceso`) y
+      servicio `services/configuracion_acceso.py` con presets
+      `PRESET_PILOTO_JEFATURAS` (Admin + Jefaturas, usuarios estratégicos y
+      delegados vigentes; solo módulos DPR, Indicadores y Contexto Anual) y
+      `PRESET_PRODUCCION_COMPLETA`.
+    - Aplicación transversal en `ControlAccesoModulosMiddleware`
+      (`apps/autenticacion/middleware.py`), login (`autenticacion/views.py`),
+      sidebar (`sidebar_nav.py`), dashboard (`dashboard.py`), `seleccionar_tipo`
+      y `polidoc/urls.py:servir_media_protegido`.
+    - Panel administrativo `/documentos/configuracion/acceso/`
+      (`views_acceso_config.py`, `acceso_config.html`) y comando
+      `manage.py preparar_piloto_produccion` (`--dry-run` / `--aplicar` /
+      `--desactivar-cuentas-prueba`). Tests: `tests_control_acceso.py`.
+
+  47.2 STACK DE PRODUCCIÓN ENDURECIDO Y MEDIA PROTEGIDO
+    - Artefactos dedicados separados de desarrollo (`docker-compose.yml` sin
+      cambios): `Dockerfile.prod` (`gunicorn>=23.0,<24` en `requirements.in`),
+      `docker-compose.prod.yml` (PostgreSQL 16, RabbitMQ 3, Redis 7 con
+      `REDIS_PASSWORD` y healthcheck `REDISCLI_AUTH`, MongoDB 7 `--auth`,
+      `web`, `celery_worker`, `celery_beat` y bind configurable
+      `${WEB_BIND_HOST:-127.0.0.1}:${PORT:-8001}:8001`),
+      `deploy/nginx/polidoc.conf`, `.env.prod.example` (configurado por defecto
+      para HTTP directo en LAN con `WEB_BIND_HOST=0.0.0.0`, `SECURE_*=False` y
+      `AUDIT_TRUSTED_PROXIES=` vacío, más bloque alternativo Nginx HTTPS
+      comentado) y `deploy/CHECKLIST_PRODUCCION.md`.
+    - `polidoc/settings.py`: soporte PostgreSQL completo (`DB_HOST/PORT/USER/PASSWORD`
+      y `connect_timeout`), `CORS_ALLOW_ALL_ORIGINS` condicionado a `DEBUG`,
+      `SESSION_COOKIE_HTTPONLY`, `SESSION_COOKIE_SAMESITE='Lax'`,
+      `SECURE_CONTENT_TYPE_NOSNIFF` y `SECURE_REFERRER_POLICY='same-origin'`.
+    - `polidoc/urls.py`: sonda `GET /health/` (`200`/`503`) y vista
+      `servir_media_protegido` (`@login_required` + `usuario_tiene_acceso_sistema`
+      cuando `DEBUG=False`, evitando 404 en avatares, previews y acuses sin
+      Nginx mientras protege `/media/`).
+    - Regla operativa `.env`: en el servidor de producción copiar
+      `.env.prod.example` exactamente a `.env` (nunca `.env.prod` ni versionar
+      secretos) y usar claves URL-safe (sin `$`, `@`, `:`, `/`, `?`, `#`, `%`,
+      `&`) antes del primer arranque de los volúmenes.
+
+  47.3 PAQUETE PORTÁTIL DE MIGRACIÓN SELECTIVA A PRODUCCIÓN
+    - Servicio `services/migracion_paquete.py` y comandos idempotentes
+      `manage.py exportar_paquete_produccion` e `importar_paquete_produccion`
+      (`--dry-run` / `--aplicar`, `--incluir-usuarios-stub` sin claves locales
+      para cuentas autenticadas por AD).
+    - Exporta/importa en `.zip` (`data/paquete_produccion_polidoc.zip`, fuera de
+      git) Empresas, Departamentos, Tipos, Formatos, Documentos seleccionados
+      (FS, `acastellano`, `SGC-ORG-001`, `FS-MAP-001` y sus dependencias),
+      versiones, referencias, indicadores, `IndicadorDPR` y archivos multimedia
+      verificados con SHA-256. Tests: `tests_migracion_paquete.py`.

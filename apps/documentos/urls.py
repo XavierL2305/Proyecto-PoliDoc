@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views
 from . import api
+from . import views_acceso_config
 from . import views_asesor_iso
 from . import views_contexto
 from . import views_dpr
@@ -315,6 +316,7 @@ urlpatterns = [
     path('configuracion/empresas/api/mover-departamento/', views_empresas.api_empresa_mover_departamento, name='api_empresa_mover_departamento'),
     path('configuracion/transferencia-masiva/', views.transferencia_masiva, name='transferencia_masiva'),
     path('configuracion/roles-permisos/', views.roles_permisos, name='roles_permisos'),
+    path('configuracion/acceso/', views_acceso_config.configuracion_acceso, name='configuracion_acceso'),
     path('configuracion/ia/', views_ia_config.configuracion_ia, name='configuracion_ia'),
     path('configuracion/ia/api/probar-conexion/', views_ia_config.api_ia_probar_conexion, name='api_ia_probar_conexion'),
     path('configuracion/ia/api/actualizar-modelos/', views_ia_config.api_ia_actualizar_modelos, name='api_ia_actualizar_modelos'),

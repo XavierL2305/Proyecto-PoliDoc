@@ -1,0 +1,195 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: polidoc_postgres
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME:-polidoc}
+      POSTGRES_USER: ${DB_USER:-polidoc}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: polidoc_rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-polidoc}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:?Define RABBITMQ_PASS en .env}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+
+  redis:
+    image: redis:7-alpine
+    container_name: polidoc_redis
+    restart: always
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Define REDIS_PASSWORD en .env}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$${REDIS_PASSWORD}\" --appendonly yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  mongodb:
+    image: mongo:7
+    container_name: polidoc_mongodb
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-polidoc_audit}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Define MONGO_PASSWORD en .env}
+    command: ["--auth"]
+    volumes:
+      - mongodb_data:/data/db
+    deploy:
+      resources:
+        limits:
+          memory: 400M
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: polidoc_web
+    restart: always
+    env_file:
+      - .env
+    environment:
+      DEBUG: "False"
+      DB_ENGINE: django.db.backends.postgresql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-polidoc}
+      DB_USER: ${DB_USER:-polidoc}
+      DB_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+      CELERY_BROKER_URL: amqp://${RABBITMQ_USER:-polidoc}:${RABBITMQ_PASS}@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CACHE_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      MONGO_URI: mongodb://${MONGO_USER:-polidoc_audit}:${MONGO_PASSWORD}@mongodb:27017/?authSource=admin
+    command: >
+      sh -c "python manage.py migrate --noinput
+      && python manage.py collectstatic --noinput
+      && python manage.py compress --force
+      && exec gunicorn polidoc.wsgi:application --bind 0.0.0.0:8001 --workers 3 --threads 2 --timeout 120 --access-logfile - --error-logfile -"
+    ports:
+      - "${WEB_BIND_HOST:-127.0.0.1}:${PORT:-8001}:8001"
+    volumes:
+      - polidoc_media:/app/polidoc/media
+      - polidoc_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8001/health/ || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 900M
+
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: polidoc_celery_worker
+    restart: always
+    env_file:
+      - .env
+    environment:
+      DEBUG: "False"
+      DB_ENGINE: django.db.backends.postgresql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-polidoc}
+      DB_USER: ${DB_USER:-polidoc}
+      DB_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+      CELERY_BROKER_URL: amqp://${RABBITMQ_USER:-polidoc}:${RABBITMQ_PASS}@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CACHE_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      MONGO_URI: mongodb://${MONGO_USER:-polidoc_audit}:${MONGO_PASSWORD}@mongodb:27017/?authSource=admin
+    command: celery -A polidoc worker --loglevel=info --concurrency=2
+    volumes:
+      - polidoc_media:/app/polidoc/media
+      - polidoc_data:/app/data
+    depends_on:
+      web:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 600M
+
+  celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: polidoc_celery_beat
+    restart: always
+    env_file:
+      - .env
+    environment:
+      DEBUG: "False"
+      DB_ENGINE: django.db.backends.postgresql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-polidoc}
+      DB_USER: ${DB_USER:-polidoc}
+      DB_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+      CELERY_BROKER_URL: amqp://${RABBITMQ_USER:-polidoc}:${RABBITMQ_PASS}@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CACHE_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      MONGO_URI: mongodb://${MONGO_USER:-polidoc_audit}:${MONGO_PASSWORD}@mongodb:27017/?authSource=admin
+    command: celery -A polidoc beat --loglevel=info --schedule=/app/data/celerybeat-schedule
+    volumes:
+      - polidoc_media:/app/polidoc/media
+      - polidoc_data:/app/data
+    depends_on:
+      web:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  redis_data:
+  mongodb_data:
+  polidoc_media:
+  polidoc_data:

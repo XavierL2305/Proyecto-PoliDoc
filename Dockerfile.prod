@@ -1,0 +1,42 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Dependencias del sistema (LDAP/SASL + LibreOffice headless + fuentes) sin herramientas de dev/Node
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    build-essential \
+    libldap2-dev \
+    libsasl2-dev \
+    libssl-dev \
+    libreoffice-writer \
+    libreoffice-calc \
+    libreoffice-core \
+    fonts-liberation \
+    fonts-crosextra-carlito \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/
+RUN pip install --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir "gunicorn>=23.0,<24"
+
+# Usuario no-root de ejecución
+RUN groupadd --system polidoc \
+    && useradd --system --gid polidoc --home-dir /app --shell /usr/sbin/nologin polidoc
+
+COPY --chown=polidoc:polidoc . /app/
+
+RUN mkdir -p /app/polidoc/media /app/staticfiles /app/data \
+    && chown -R polidoc:polidoc /app/polidoc/media /app/staticfiles /app/data
+
+USER polidoc
+
+EXPOSE 8001
+
+CMD ["gunicorn", "polidoc.wsgi:application", "--bind", "0.0.0.0:8001", "--workers", "3", "--threads", "2", "--timeout", "120"]

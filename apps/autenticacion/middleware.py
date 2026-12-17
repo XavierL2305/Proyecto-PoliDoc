@@ -1,19 +1,89 @@
-"""Middleware de cédula obligatoria (activado por EXIGIR_CEDULA_PERFIL)."""
+"""Middlewares de autenticación: cédula obligatoria y control de acceso por etapa."""
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import logout
+from django.http import JsonResponse
 from django.shortcuts import redirect
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 
 #: Prefijos exentos (además de cualquier ruta que contenga ``/api/``).
 EXENTOS = (
     '/perfil/',
     '/logout/',
     '/login/',
+    '/health/',
     '/admin/',
     '/static/',
     '/media/',
 )
+
+EXENTOS_ACCESO = (
+    '/login/',
+    '/logout/',
+    '/health/',
+    '/admin/',
+    '/static/',
+    '/media/',
+)
+
+
+class ControlAccesoModulosMiddleware:
+    """Aplica la política de ``ConfiguracionAcceso`` (roles y módulos habilitados)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    @staticmethod
+    def _es_api(request) -> bool:
+        return (
+            '/api/' in request.path_info
+            or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            or 'application/json' in (request.headers.get('Accept') or '')
+        )
+
+    def __call__(self, request):
+        if not request.user.is_authenticated or request.method == 'OPTIONS':
+            return self.get_response(request)
+
+        if request.path_info.startswith(EXENTOS_ACCESO):
+            return self.get_response(request)
+
+        from documentos.services.configuracion_acceso import (
+            modulo_de_peticion,
+            modulo_habilitado_para_usuario,
+            obtener_configuracion_acceso,
+            usuario_tiene_acceso_sistema,
+        )
+
+        cfg = obtener_configuracion_acceso()
+        if not usuario_tiene_acceso_sistema(request.user, cfg):
+            if self._es_api(request):
+                return JsonResponse(
+                    {'ok': False, 'error': cfg.mensaje_acceso_restringido},
+                    status=403,
+                )
+            logout(request)
+            messages.warning(request, cfg.mensaje_acceso_restringido)
+            return redirect(reverse('autenticacion:login'))
+
+        match = getattr(request, 'resolver_match', None)
+        if match is None:
+            try:
+                match = resolve(request.path_info)
+            except Resolver404:
+                match = None
+
+        if match is not None:
+            modulo = modulo_de_peticion(match.url_name or '', match.kwargs or {})
+            if modulo and not modulo_habilitado_para_usuario(request.user, modulo, cfg):
+                msg_mod = 'Este módulo no está habilitado en la etapa actual del sistema.'
+                if self._es_api(request):
+                    return JsonResponse({'ok': False, 'error': msg_mod}, status=403)
+                messages.info(request, msg_mod)
+                return redirect(reverse('autenticacion:dashboard'))
+
+        return self.get_response(request)
 
 
 class CedulaObligatoriaMiddleware:

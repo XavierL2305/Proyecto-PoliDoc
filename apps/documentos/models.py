@@ -4961,3 +4961,69 @@ class MensajeAsesorIA(models.Model):
 
     def __str__(self):
         return f'{self.rol}: {self.texto[:50]}'
+
+
+class ConfiguracionAcceso(models.Model):
+    """Configuración singleton editable por Admin para control de lanzamiento y módulos."""
+
+    roles_acceso_permitidos = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Roles con acceso habilitado',
+    )
+    permitir_estrategicos_y_delegados = models.BooleanField(
+        default=True,
+        verbose_name='Permitir Gerencia General, SGC, Auditoría Interna y Delegados de Jefatura',
+    )
+    mensaje_acceso_restringido = models.CharField(
+        max_length=300,
+        default=(
+            'PoliDoc está actualmente en etapa de lanzamiento controlada para Jefaturas '
+            'y Dirección. Próximamente se habilitará el acceso general.'
+        ),
+        verbose_name='Mensaje de acceso restringido',
+    )
+
+    modulo_dpr = models.BooleanField(default=True, verbose_name='Módulo DPR (SGC-FOR-017)')
+    modulo_indicadores = models.BooleanField(default=True, verbose_name='Módulo Indicadores de Gestión')
+    modulo_contexto = models.BooleanField(default=True, verbose_name='Módulo Contexto Anual (FODA / PTR / PAO)')
+    modulo_otros_documentos = models.BooleanField(
+        default=True,
+        verbose_name='Otros documentos SGC y Personales',
+    )
+    modulo_formatos = models.BooleanField(default=True, verbose_name='Formularios y Registros (Hub)')
+    modulo_lista_maestra = models.BooleanField(default=True, verbose_name='Lista Maestra (SGC-FOR-006)')
+    modulo_programa_revision = models.BooleanField(
+        default=True,
+        verbose_name='Programa de Revisión (SGC-FOR-007)',
+    )
+    modulo_minutas = models.BooleanField(default=True, verbose_name='Minutas de Reunión (SGC-FOR-009)')
+    modulo_organigrama = models.BooleanField(default=True, verbose_name='Organigrama Interactivo')
+    modulo_mapa_procesos = models.BooleanField(default=True, verbose_name='Mapa de Procesos Interactivo')
+
+    aplicar_modulos_a_admin = models.BooleanField(
+        default=False,
+        verbose_name='Ocultar módulos desactivados también al Administrador',
+    )
+
+    actualizado_por = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='+',
+        verbose_name='Actualizado por',
+    )
+    actualizado_en = models.DateTimeField(auto_now=True, verbose_name='Actualizado el')
+
+    class Meta:
+        verbose_name = 'Configuración de Acceso y Lanzamiento'
+        verbose_name_plural = 'Configuración de Acceso y Lanzamiento'
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        roles = ', '.join(self.roles_acceso_permitidos or []) or 'sin roles'
+        return f'Control de Acceso ({roles})'

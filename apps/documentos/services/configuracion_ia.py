@@ -434,7 +434,10 @@ def rol_permitido_asesor_ia(
     rol_usuario = getattr(perfil, 'rol', '') or ''
     if rol_usuario in permitidos:
         return True
-    return bool(getattr(perfil, 'ejerce_jefatura', False) and 'jefe_departamento' in permitidos)
+    if 'jefe_departamento' in permitidos:
+        if getattr(perfil, 'ejerce_jefatura', False) or es_usuario_estrategico(usuario):
+            return True
+    return False
 
 
 def limite_diario_para_usuario(

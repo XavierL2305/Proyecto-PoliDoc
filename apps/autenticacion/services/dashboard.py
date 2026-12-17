@@ -217,69 +217,91 @@ def _construir_pulso_indicadores(perfil) -> dict:
     }
 
 
-def _construir_accesos_rapidos(perfil) -> list[dict]:
-    accesos = [
-        {
-            'titulo': 'Nuevo Documento',
-            'subtitulo': 'Subir o redactar DPR',
-            'icono': 'fa-plus',
-            'tono': 'primary',
-            'url': reverse('documentos:seleccionar_tipo'),
-        },
-        {
+def _construir_accesos_rapidos(perfil, user=None) -> list[dict]:
+    from documentos.services.configuracion_acceso import flags_modulos_para_usuario
+
+    flags_mod = flags_modulos_para_usuario(user) if user is not None else {}
+    mod_dpr = flags_mod.get('mod_dpr', True)
+    mod_otros = flags_mod.get('mod_otros_documentos', True)
+    mod_docs_base = bool(mod_dpr or mod_otros)
+    mod_contexto = flags_mod.get('mod_contexto', True)
+    mod_indicadores = flags_mod.get('mod_indicadores', True)
+    mod_lista_maestra = flags_mod.get('mod_lista_maestra', True)
+    mod_organigrama = flags_mod.get('mod_organigrama', True)
+
+    accesos = []
+    if mod_docs_base:
+        if mod_dpr and not mod_otros:
+            accesos.append({
+                'titulo': 'Nuevo DPR',
+                'subtitulo': 'Redactar SGC-FOR-017',
+                'icono': 'fa-plus',
+                'tono': 'primary',
+                'url': reverse('documentos:crear_documento', args=['descripcion_procesos']),
+            })
+        else:
+            accesos.append({
+                'titulo': 'Nuevo Documento',
+                'subtitulo': 'Subir o redactar DPR',
+                'icono': 'fa-plus',
+                'tono': 'primary',
+                'url': reverse('documentos:seleccionar_tipo'),
+            })
+        accesos.append({
             'titulo': 'Mis Documentos',
             'subtitulo': 'Propios y asignados',
             'icono': 'fa-folder-open',
             'tono': 'info',
             'url': reverse('documentos:mis_documentos'),
-        },
-    ]
-    if perfil and (perfil.puede_aprobar or perfil.ejerce_jefatura):
-        accesos.append({
-            'titulo': 'Aprobaciones',
-            'subtitulo': 'Bandeja pendiente',
-            'icono': 'fa-check-double',
-            'tono': 'warning',
-            'url': reverse('documentos:bandeja_aprobaciones'),
         })
-    if perfil and perfil.ejerce_jefatura:
+        if perfil and (perfil.puede_aprobar or perfil.ejerce_jefatura):
+            accesos.append({
+                'titulo': 'Aprobaciones',
+                'subtitulo': 'Bandeja pendiente',
+                'icono': 'fa-check-double',
+                'tono': 'warning',
+                'url': reverse('documentos:bandeja_aprobaciones'),
+            })
+        if perfil and perfil.ejerce_jefatura:
+            accesos.append({
+                'titulo': 'Mi Departamento',
+                'subtitulo': 'Vigencia y control',
+                'icono': 'fa-building',
+                'tono': 'success',
+                'url': reverse('documentos:documentos_departamento'),
+            })
+    if mod_contexto:
         accesos.append({
-            'titulo': 'Mi Departamento',
-            'subtitulo': 'Vigencia y control',
-            'icono': 'fa-building',
-            'tono': 'success',
-            'url': reverse('documentos:documentos_departamento'),
-        })
-    accesos.extend([
-        {
             'titulo': 'Contexto Anual',
             'subtitulo': 'FODA, Riesgos y PTR',
             'icono': 'fa-compass',
             'tono': 'info',
             'url': reverse('documentos:contexto_lista'),
-        },
-        {
+        })
+    if mod_indicadores:
+        accesos.append({
             'titulo': 'Indicadores',
             'subtitulo': 'Metas y mediciones',
             'icono': 'fa-chart-line',
             'tono': 'success',
             'url': reverse('documentos:indicadores_lista'),
-        },
-        {
+        })
+    if mod_lista_maestra:
+        accesos.append({
             'titulo': 'Lista Maestra',
             'subtitulo': 'Control SGC-FOR-006',
             'icono': 'fa-table-list',
             'tono': 'primary',
             'url': reverse('documentos:lista_maestra'),
-        },
-        {
+        })
+    if mod_organigrama:
+        accesos.append({
             'titulo': 'Organigrama',
             'subtitulo': 'Estructura oficial',
             'icono': 'fa-sitemap',
             'tono': 'secondary',
             'url': reverse('documentos:organigrama_index'),
-        },
-    ])
+        })
     return accesos[:6]
 
 
@@ -404,6 +426,6 @@ def construir_contexto_dashboard(user, perfil, *, sin_cedula: bool = False) -> d
         'logs_recientes': logs_recientes,
         'pulso_contexto': _construir_pulso_contexto(perfil),
         'pulso_indicadores': _construir_pulso_indicadores(perfil),
-        'accesos_rapidos': _construir_accesos_rapidos(perfil),
+        'accesos_rapidos': _construir_accesos_rapidos(perfil, user),
         'sin_cedula': sin_cedula,
     }

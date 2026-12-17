@@ -173,6 +173,25 @@ def login_view(request):
                 except PerfilUsuario.DoesNotExist:
                     logger.info(f"Usuario {username} sin perfil LDAP, permitiendo acceso")
 
+                from documentos.services.configuracion_acceso import (
+                    obtener_configuracion_acceso,
+                    usuario_tiene_acceso_sistema,
+                )
+
+                if not usuario_tiene_acceso_sistema(user):
+                    cfg_acc = obtener_configuracion_acceso()
+                    logger.warning(
+                        "Acceso denegado por Control de Acceso (%s) para %s desde %s",
+                        cfg_acc.roles_acceso_permitidos,
+                        username,
+                        ip_cliente,
+                    )
+                    return render(
+                        request,
+                        'registration/login.html',
+                        _ctx_login({'error': cfg_acc.mensaje_acceso_restringido}),
+                    )
+
                 # Validar aceptación de términos (server-side)
                 if terms != 'on':
                     if version_terminos_pendiente:
