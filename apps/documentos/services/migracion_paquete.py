@@ -1029,7 +1029,9 @@ def importar_paquete_zip(
                 doc_obj = docs_map.get(r_item['documento_codigo'])
                 if doc_obj is None:
                     continue
-                cod_dest = r_item['codigo_destino']
+                cod_dest = (r_item.get('codigo_destino') or '').strip()[:255]
+                if not cod_dest:
+                    continue
                 dest_obj = (
                     docs_map.get(cod_dest)
                     or Documento.objects.filter(codigo__iexact=cod_dest).first()
@@ -1038,7 +1040,7 @@ def importar_paquete_zip(
                     users_map.get(r_item.get('creado_por_username'))
                     if r_item.get('creado_por_username')
                     else None
-                )
+                ) or doc_obj.creado_por
                 ReferenciaDocumento.objects.update_or_create(
                     documento=doc_obj,
                     codigo_destino=cod_dest,

@@ -2311,7 +2311,7 @@ class ReferenciaDocumento(models.Model):
         Documento, on_delete=models.CASCADE,
         related_name='referencias_salientes'
     )
-    codigo_destino = models.CharField(max_length=50, verbose_name='Código del documento destino')
+    codigo_destino = models.CharField(max_length=255, verbose_name='Código del documento destino')
     documento_destino = models.ForeignKey(
         Documento, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='referencias_entrantes',

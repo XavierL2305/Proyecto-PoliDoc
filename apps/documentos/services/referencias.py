@@ -82,7 +82,7 @@ def asegurar_referencia_pendiente(documento, codigo_destino, creado_por=None):
     """Crea una ``ReferenciaDocumento`` pendiente evitando duplicados por case."""
     from ..models import ReferenciaDocumento
 
-    texto = str(codigo_destino or '').strip()
+    texto = str(codigo_destino or '').strip()[:255]
     if not texto:
         return None, False
     existente = ReferenciaDocumento.objects.filter(

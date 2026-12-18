@@ -276,3 +276,80 @@ class MigracionPaqueteProduccionTest(BaseDocumentosTest):
                 self.assertEqual(Indicador.objects.count(), 1)
                 self.assertEqual(IndicadorDPR.objects.count(), 1)
                 self.assertEqual(ReferenciaDocumento.objects.count(), 2)
+
+    def test_referencia_destino_mayor_50_caracteres_en_paquete_y_servicio(self):
+        from documentos.services.referencias import asegurar_referencia_pendiente
+
+        emp_corp, _ = Empresa.objects.get_or_create(
+            codigo='CORP',
+            defaults={'nombre': 'Corporativo', 'es_corporativo': True, 'orden': 1, 'activo': True},
+        )
+        depto_sgc, _ = Departamento.objects.get_or_create(
+            codigo='SGC',
+            defaults={'nombre': 'Sistema de Gestión de Calidad', 'empresa': emp_corp, 'activo': True},
+        )
+        user_acast, _ = User.objects.get_or_create(
+            username='acastellano',
+            defaults={'first_name': 'Anna', 'last_name': 'Castellano'},
+        )
+        PerfilUsuario.objects.get_or_create(
+            usuario=user_acast,
+            defaults={'rol': 'jefe_departamento', 'grupo_ldap': 'doc_jefes', 'departamento': depto_sgc},
+        )
+        tipo_dpr, _ = TipoDocumento.objects.get_or_create(
+            key='descripcion_procesos',
+            defaults={
+                'nombre': 'Descripción de Procesos',
+                'codigo': 'DPR',
+                'activo': True,
+                'usa_prefijo_empresa': True,
+            },
+        )
+
+        ref_larga = (
+            'FACTURAS, FLUJO DE CAJA PROYECTADO, PRESUPUESTOS POR DEPARTAMENTO, '
+            'REPORTES DE LOS SISTEMAS DE INFORMACIÓN'
+        )
+        self.assertEqual(len(ref_larga), 106)
+
+        with tempfile.TemporaryDirectory() as tmp_src, tempfile.TemporaryDirectory() as tmp_dst:
+            with override_settings(MEDIA_ROOT=tmp_src):
+                doc_dpr = Documento.objects.create(
+                    tipo=tipo_dpr,
+                    nombre='Gestión Financiera Test',
+                    codigo='PTH-DPR-003',
+                    estado='borrador',
+                    propietario=user_acast,
+                    departamento=depto_sgc,
+                    empresa='PTH',
+                )
+                ref_obj, creada = asegurar_referencia_pendiente(
+                    doc_dpr,
+                    ref_larga,
+                    creado_por=user_acast,
+                )
+                self.assertTrue(creada)
+                self.assertEqual(ref_obj.codigo_destino, ref_larga)
+
+                # Cadenas >255 se recortan de forma segura al límite del campo PostgreSQL
+                ref_extra = 'X' * 280
+                ref_extra_obj, _ = asegurar_referencia_pendiente(
+                    doc_dpr,
+                    ref_extra,
+                    creado_por=user_acast,
+                )
+                self.assertEqual(len(ref_extra_obj.codigo_destino), 255)
+
+                zip_path = Path(tmp_src) / 'paquete_ref_larga.zip'
+                exportar_paquete_zip(zip_path)
+
+            ReferenciaDocumento.objects.all().delete()
+            Documento.objects.all().delete()
+
+            with override_settings(MEDIA_ROOT=tmp_dst):
+                res = importar_paquete_zip(zip_path, dry_run=False, activar_piloto=False)
+                self.assertEqual(res['referencias'], 2)
+                doc_imp = Documento.objects.get(codigo='PTH-DPR-003')
+                self.assertTrue(
+                    doc_imp.referencias_salientes.filter(codigo_destino=ref_larga).exists(),
+                )
