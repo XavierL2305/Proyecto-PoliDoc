@@ -1,0 +1,118 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Página no encontrada (404) · POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .error-shell {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1rem;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  .error-panel {
+    width: 100%;
+    max-width: 480px;
+    padding: 2.5rem 2rem;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
+    text-align: center;
+  }
+
+  .error-logo {
+    display: block;
+    width: 68px;
+    height: 68px;
+    margin: 0 auto 1.25rem;
+    object-fit: contain;
+  }
+
+  .error-code {
+    margin: 0 0 0.5rem;
+    font-size: 3rem;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    color: var(--color-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .error-panel h1 {
+    margin: 0 0 0.75rem;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--color-text);
+  }
+
+  .error-panel p {
+    margin: 0 auto 1.75rem;
+    max-width: 42ch;
+    color: var(--color-muted);
+    font-size: 0.9375rem;
+  }
+
+  .error-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.75rem 1.5rem;
+    border-radius: var(--radius);
+    background-color: #005A9C;
+    color: #FFFFFF;
+    font-weight: 600;
+    font-size: 0.9375rem;
+    text-decoration: none;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  [data-theme="dark"] .error-action {
+    background-color: #2563EB;
+  }
+
+  .error-action:hover {
+    background-color: #004375;
+    color: #FFFFFF;
+    transform: translateY(-1px);
+  }
+
+  [data-theme="dark"] .error-action:hover {
+    background-color: #1D4ED8;
+  }
+
+  .error-action:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .error-action {
+      transition: none;
+      transform: none;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<main class="error-shell">
+  <section class="error-panel" aria-labelledby="error-404-title">
+    <img src="{% static 'imagenes/logopoliclinicatachira.svg' %}" alt="Logo Policlínica Táchira" class="error-logo" width="68" height="68">
+    <p class="error-code">404</p>
+    <h1 id="error-404-title">Página no encontrada</h1>
+    <p>La dirección solicitada no existe o fue movida dentro de la plataforma. Verifica el enlace o vuelve al acceso principal.</p>
+    {% if request and request.user.is_authenticated %}
+    <a href="{% url 'autenticacion:dashboard' %}" class="error-action">Volver al panel principal</a>
+    {% else %}
+    <a href="{% url 'autenticacion:portada' %}" class="error-action">Volver al inicio</a>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

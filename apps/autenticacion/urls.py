@@ -5,6 +5,7 @@ from . import api
 app_name = 'autenticacion'
 
 urlpatterns = [
+    path('', views.portada_view, name='portada'),
     path('login/', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),
     path('inicio/', views.dashboard_view, name='dashboard'),

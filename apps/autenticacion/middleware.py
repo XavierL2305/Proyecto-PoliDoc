@@ -46,7 +46,7 @@ class ControlAccesoModulosMiddleware:
         if not request.user.is_authenticated or request.method == 'OPTIONS':
             return self.get_response(request)
 
-        if request.path_info.startswith(EXENTOS_ACCESO):
+        if request.path_info == '/' or request.path_info.startswith(EXENTOS_ACCESO):
             return self.get_response(request)
 
         from documentos.services.configuracion_acceso import (
@@ -111,7 +111,7 @@ class CedulaObligatoriaMiddleware:
         if request.user.is_superuser:
             return self.get_response(request)
 
-        if '/api/' in request.path or request.path.startswith(EXENTOS):
+        if request.path_info == '/' or '/api/' in request.path or request.path.startswith(EXENTOS):
             return self.get_response(request)
 
         perfil = getattr(request.user, 'perfil', None)

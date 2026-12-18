@@ -1593,5 +1593,108 @@ class DashboardTresEstilosTest(BaseDocumentosTest):
             self.assertContains(resp, 'title="Ver documento"')
 
 
+class PortadaInstitucionalYErroresTest(BaseDocumentosTest):
+    """Pruebas de la portada institucional `/` y plantillas corporativas 404/500."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+
+    def tearDown(self):
+        from documentos.services.configuracion_acceso import invalidar_cache_configuracion_acceso
+        from documentos.services.configuracion_ia import invalidar_cache_configuracion_ia
+
+        invalidar_cache_configuracion_acceso()
+        invalidar_cache_configuracion_ia()
+        super().tearDown()
+
+    def test_portada_anonimo_muestra_alcance_piloto_y_sin_datos_privados(self):
+        from django.urls import reverse
+        from documentos.models import Documento
+        from documentos.services.configuracion_acceso import (
+            PRESET_PILOTO_JEFATURAS,
+            guardar_configuracion_acceso,
+        )
+        from documentos.services.configuracion_ia import guardar_configuracion_ia
+
+        Documento.objects.create(
+            tipo=self.tipo_procedimiento,
+            codigo='TI-PRO-SECRETO-999',
+            nombre='Documento Confidencial Interno No Exponer',
+            estado='activo',
+            clasificacion='confidencial',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        guardar_configuracion_acceso(PRESET_PILOTO_JEFATURAS, self.user_admin)
+        guardar_configuracion_ia({'ia_habilitada': True}, self.user_admin)
+
+        resp = self.client.get(reverse('autenticacion:portada'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, reverse('autenticacion:login'))
+        self.assertContains(resp, 'Control documental y gestión de calidad en un solo lugar')
+        self.assertContains(resp, 'Descripciones de Procesos')
+        self.assertContains(resp, 'Indicadores de Gestión')
+        self.assertContains(resp, 'Contexto Estratégico Anual')
+        self.assertContains(resp, 'Asesor IA')
+        self.assertContains(resp, 'portada-ai-scan-beam')
+        self.assertContains(resp, 'HMAC-SHA256')
+        self.assertNotContains(resp, 'Organigrama Interactivo')
+        self.assertNotContains(resp, 'TI-PRO-SECRETO-999')
+        self.assertNotContains(resp, 'Documento Confidencial Interno No Exponer')
+
+    def test_portada_autenticado_redirige_a_inicio_incluso_en_piloto(self):
+        from django.urls import reverse
+        from documentos.services.configuracion_acceso import (
+            PRESET_PILOTO_JEFATURAS,
+            guardar_configuracion_acceso,
+        )
+
+        guardar_configuracion_acceso(PRESET_PILOTO_JEFATURAS, self.user_admin)
+        self.client.force_login(self.user_jefe_ti)
+        resp = self.client.get('/')
+        self.assertRedirects(resp, reverse('autenticacion:dashboard'), fetch_redirect_response=False)
+
+    def test_portada_refleja_produccion_completa_e_ia_desactivada(self):
+        from django.urls import reverse
+        from documentos.services.configuracion_acceso import (
+            PRESET_PRODUCCION_COMPLETA,
+            guardar_configuracion_acceso,
+        )
+        from documentos.services.configuracion_ia import guardar_configuracion_ia
+
+        guardar_configuracion_acceso(PRESET_PRODUCCION_COMPLETA, self.user_admin)
+        guardar_configuracion_ia({'ia_habilitada': False}, self.user_admin)
+
+        resp = self.client.get(reverse('autenticacion:portada'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Organigrama Interactivo')
+        self.assertContains(resp, 'Lista Maestra de Documentos')
+        self.assertNotContains(resp, 'portada-ai-scan-beam')
+
+    def test_plantillas_error_404_y_500_renderizan(self):
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory, override_settings
+
+        rf = RequestFactory()
+        req = rf.get('/ruta-inexistente-prueba/')
+        req.user = self.user_jefe_ti
+        html_404 = render_to_string('404.html', {'request_path': '/ruta-inexistente-prueba/'}, request=req)
+        self.assertIn('404', html_404)
+        self.assertIn('Página no encontrada', html_404)
+
+        # 500.html debe renderizar sin request ni contexto alguno
+        html_500 = render_to_string('500.html')
+        self.assertIn('500', html_500)
+        self.assertIn('Error interno del servidor', html_500)
+        self.assertIn('href="/"', html_500)
+
+        with override_settings(DEBUG=False):
+            resp_404 = self.client.get('/no-existe-en-polidoc-xyz/')
+            self.assertEqual(resp_404.status_code, 404)
+            self.assertContains(resp_404, 'Página no encontrada', status_code=404)
+
+
+
 
 

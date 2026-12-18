@@ -1,0 +1,410 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}POLIDOC · Sistema de Gestión Documental · Policlínica Táchira{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/portada.css' %}?v=3">
+{% endblock %}
+
+{% block content %}
+<div class="portada-page">
+  <a href="#contenido-principal" class="portada-skip">Ir al contenido principal</a>
+
+  <header class="portada-header">
+    <div class="portada-header-inner">
+      <a href="{% url 'autenticacion:portada' %}" class="portada-brand" aria-label="Inicio de POLIDOC">
+        <img src="{% static 'imagenes/logopoliclinicatachira.svg' %}" alt="Logo Policlínica Táchira" width="38" height="38">
+        <span class="portada-brand-text">
+          <span class="portada-brand-name" translate="no">POLIDOC</span>
+          <span class="portada-brand-org">Policlínica Táchira, C.A.</span>
+        </span>
+      </a>
+
+      <nav class="portada-nav" aria-label="Secciones de la portada">
+        <a href="#flujo-sgc">Flujo SGC</a>
+        <a href="#alcance">Alcance</a>
+        <a href="#acceso">Cómo acceder</a>
+        <a href="#normativa">Respaldo ISO</a>
+      </nav>
+
+      <div class="portada-header-actions">
+        <button type="button" id="portada-theme-toggle" class="portada-theme-btn" aria-label="Cambiar entre tema claro y oscuro" aria-pressed="false">
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+        </button>
+        <a href="{% url 'autenticacion:login' %}" class="portada-btn-login">Iniciar sesión</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="contenido-principal">
+    <section class="portada-hero" aria-labelledby="portada-h1">
+      <div class="portada-container">
+        <div class="portada-hero-copy">
+          <h1 id="portada-h1">Control documental y gestión de calidad en un solo lugar</h1>
+          <p>Plataforma institucional del Sistema de Gestión de la Calidad de Policlínica Táchira bajo ISO 9001:2015, ISO 15489 e ISO 27001.</p>
+          <a href="{% url 'autenticacion:login' %}" class="portada-cta-primary">
+            Ingresar con usuario institucional
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+          </a>
+        </div>
+
+        <div class="portada-tilt-wrap" aria-hidden="true">
+          <div class="portada-preview-shell">
+            <div class="portada-preview-bar">
+              <span class="portada-preview-bar-title">Espacio de Gestión SGC (vista ilustrativa)</span>
+              <span class="portada-preview-bar-meta" translate="no">SGC-FOR-017 · ISO 9001:2015</span>
+            </div>
+            <div class="portada-preview-body">
+              <div class="portada-preview-rail">
+                <div class="portada-rail-item is-current">Descripción de Procesos</div>
+                <div class="portada-rail-item">Indicadores de Gestión</div>
+                <div class="portada-rail-item">Contexto Anual</div>
+                {% if ia_habilitada %}
+                <div class="portada-rail-item">Asesor IA ISO 9001</div>
+                {% endif %}
+              </div>
+              <div class="portada-preview-canvas">
+                <div class="portada-preview-col">
+                  <h3>Trazabilidad documental</h3>
+                  <ul class="portada-preview-list">
+                    <li><span>Codificación departamental</span><span>Versión y edición</span></li>
+                    <li><span>Flujo Evaluador y Dirección</span><span>Aprobación formal</span></li>
+                    <li><span>Indicadores vinculados</span><span>Meta periódica</span></li>
+                    <li><span>Riesgos y oportunidades</span><span>Contexto anual</span></li>
+                  </ul>
+                </div>
+                <div class="portada-preview-flow">
+                  <svg viewBox="0 0 280 156" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Esquema del flujo de proceso SGC">
+                    <rect x="78" y="8" width="124" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.7"/>
+                    <text x="140" y="26" text-anchor="middle" fill="currentColor" font-size="11" font-family="Inter, system-ui, sans-serif">Redacción DPR</text>
+                    <line x1="140" y1="36" x2="140" y2="56" stroke="#005A9C" stroke-width="1.5"/>
+                    <rect x="52" y="56" width="176" height="32" rx="6" fill="rgba(0, 90, 156, 0.1)" stroke="#005A9C" stroke-width="1.5"/>
+                    <text x="140" y="76" text-anchor="middle" fill="currentColor" font-size="11" font-weight="600" font-family="Inter, system-ui, sans-serif">Indicadores y Riesgos</text>
+                    <line x1="140" y1="88" x2="140" y2="108" stroke="#10B981" stroke-width="1.5"/>
+                    <rect x="64" y="108" width="152" height="32" rx="6" fill="rgba(16, 185, 129, 0.12)" stroke="#10B981" stroke-width="1.5"/>
+                    <text x="140" y="128" text-anchor="middle" fill="currentColor" font-size="11" font-weight="600" font-family="Inter, system-ui, sans-serif">Contexto y Revisión 9.3</text>
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    {% if fases_sgc %}
+    <section class="portada-section portada-section--sgc" id="flujo-sgc" aria-labelledby="titulo-flujo-sgc">
+      <div class="portada-container">
+        <div class="portada-scroll-runway" style="--phase-count: {{ fases_sgc|length }};" data-phase-count="{{ fases_sgc|length }}">
+          <div class="portada-scroll-sticky">
+            <div class="portada-section-head" data-reveal>
+              <h2 id="titulo-flujo-sgc">El ciclo completo de calidad, conectado paso a paso</h2>
+              <p>Desplázate o selecciona cada fase para revisar cómo se integra el trabajo operativo de tu departamento con la planificación estratégica.</p>
+            </div>
+
+            <div class="portada-mobile-tabs" role="tablist" aria-label="Fases del ciclo SGC">
+              {% for fase in fases_sgc %}
+              <button
+                type="button"
+                role="tab"
+                class="portada-mobile-tab{% if forloop.first %} is-active{% endif %}"
+                data-phase-trigger="{{ fase.id }}"
+                data-phase-index="{{ forloop.counter0 }}"
+                aria-selected="{% if forloop.first %}true{% else %}false{% endif %}"
+              >{{ fase.titulo }}</button>
+              {% endfor %}
+            </div>
+
+            <div class="portada-scroll-grid">
+              <div class="portada-steps-shell">
+                <div class="portada-scroll-progress" aria-hidden="true">
+                  <div class="portada-scroll-progress-fill"></div>
+                </div>
+                <div class="portada-steps-rail">
+                  {% for fase in fases_sgc %}
+                  <button
+                    type="button"
+                    class="portada-step-btn{% if forloop.first %} is-active{% endif %}"
+                    data-phase-trigger="{{ fase.id }}"
+                    data-phase-index="{{ forloop.counter0 }}"
+                    aria-current="{% if forloop.first %}step{% else %}false{% endif %}"
+                  >
+                    <h3>{{ fase.titulo }}</h3>
+                    <p>{{ fase.descripcion }}</p>
+                  </button>
+                  {% endfor %}
+                </div>
+              </div>
+
+              <div class="portada-stage-wrap">
+                <div class="portada-stage" aria-live="polite">
+                  {% for fase in fases_sgc %}
+                  <div
+                    class="portada-stage-panel{% if forloop.first %} is-active{% endif %}"
+                    data-phase="{{ fase.id }}"
+                    data-phase-ia="{% if fase.es_fase_ia %}true{% else %}false{% endif %}"
+                  >
+                    {% if fase.es_fase_ia %}
+                    <div class="portada-ai-scan-layer" aria-hidden="true">
+                      <div class="portada-ai-scan-beam"></div>
+                    </div>
+                    {% endif %}
+
+                    {% if fase.id == 'dpr' %}
+                    <div class="portada-stage-head">
+                      <h3>Estructura oficial <span translate="no">SGC-FOR-017</span></h3>
+                      <p>Captura digital del proceso con generación directa a PDF controlado y secuencia diagramada.</p>
+                    </div>
+                    <div class="portada-stage-rows">
+                      <div class="portada-stage-row">
+                        <strong>Identificación y alcance</strong>
+                        <span>Dueño, participantes y clientes</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Secuencia y flujograma</strong>
+                        <span>Diagrama vectorial integrado en página</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Riesgos y oportunidades</strong>
+                        <span>Matriz vinculada a Contexto Anual</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Referencias y cargos</strong>
+                        <span>Información documentada y distribución</span>
+                      </div>
+                    </div>
+
+                    {% elif fase.id == 'indicadores' %}
+                    <div class="portada-stage-head">
+                      <h3>Catálogo y medición por departamento</h3>
+                      <p>Cada indicador enlaza su fórmula, meta cuantitativa y frecuencia directamente con el DPR.</p>
+                    </div>
+                    <div class="portada-stage-rows">
+                      <div class="portada-stage-row">
+                        <strong>Fórmula estructurada</strong>
+                        <span>Porcentaje, razón, promedio o valor directo</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Meta y umbral de cumplimiento</strong>
+                        <span>Comparador configurable y responsable</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Registro periódico</strong>
+                        <span>Histórico de mediciones con trazabilidad</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Seguimiento directivo</strong>
+                        <span>Consolidado por empresa y departamento</span>
+                      </div>
+                    </div>
+
+                    {% elif fase.id == 'contexto' %}
+                    <div class="portada-stage-head">
+                      <h3>Contexto Estratégico Anual (<span translate="no">ISO 9001 §4.1 / §6.1</span>)</h3>
+                      <p>Sincroniza riesgos y oportunidades desde los DPRs y alimenta el consolidado de Gerencia General.</p>
+                    </div>
+                    <div class="portada-foda-grid">
+                      <div class="portada-foda-cell is-emerald">
+                        <strong>Fortalezas</strong>
+                        <span>Capacidades internas verificadas por área</span>
+                      </div>
+                      <div class="portada-foda-cell is-emerald">
+                        <strong>Oportunidades</strong>
+                        <span>Mejoras vinculadas desde DPR activos</span>
+                      </div>
+                      <div class="portada-foda-cell">
+                        <strong>Debilidades</strong>
+                        <span>Brechas operativas con plan de acción</span>
+                      </div>
+                      <div class="portada-foda-cell">
+                        <strong>Amenazas</strong>
+                        <span>Riesgos externos priorizados por severidad</span>
+                      </div>
+                    </div>
+
+                    {% elif fase.id == 'asesor_ia' %}
+                    <div class="portada-stage-head">
+                      <h3>Asesor IA <span translate="no">ISO 9001:2015</span></h3>
+                      <p>Diagnóstico contextual de cláusulas, indicadores y preparación de Revisión por la Dirección 9.3.</p>
+                    </div>
+                    <div class="portada-stage-rows">
+                      <div class="portada-stage-row">
+                        <strong>Revisión de coherencia DPR</strong>
+                        <span>Objetivo frente a indicadores y riesgos (§4.4)</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Cruce de Contexto Anual</strong>
+                        <span>Priorización de planes PTR y PAO (§4.1 / §6.1)</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Briefing Dirección</strong>
+                        <span>Síntesis ejecutiva de entradas para cláusula 9.3</span>
+                      </div>
+                      <div class="portada-stage-row">
+                        <strong>Control administrativo</strong>
+                        <span>Cuotas por rol y privacidad de documentos</span>
+                      </div>
+                    </div>
+                    {% endif %}
+                  </div>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="portada-section portada-section--alcance" id="alcance" aria-labelledby="titulo-alcance">
+      <div class="portada-container">
+        <div class="portada-alcance-top" data-reveal>
+          <div class="portada-section-head">
+            <h2 id="titulo-alcance">Módulos habilitados en esta etapa</h2>
+            <p>El acceso a los módulos se adapta automáticamente a la configuración vigente establecida por Administración.</p>
+          </div>
+          {% if modulos_disponibles|length > 1 %}
+          <div class="portada-carousel-controls" aria-label="Controles del carrusel de módulos">
+            <button type="button" class="portada-carousel-btn" data-carousel-prev aria-label="Desplazar módulos a la izquierda">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <button type="button" class="portada-carousel-btn" data-carousel-toggle aria-label="Pausar desplazamiento automático" aria-pressed="false">
+              <svg class="icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16"></rect>
+                <rect x="14" y="4" width="4" height="16"></rect>
+              </svg>
+              <svg class="icon-play" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+            </button>
+            <button type="button" class="portada-carousel-btn" data-carousel-next aria-label="Desplazar módulos a la derecha">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
+          {% endif %}
+        </div>
+
+        {% if es_piloto %}
+        <div class="portada-scope-note" data-reveal>
+          {{ mensaje_etapa }}
+        </div>
+        {% endif %}
+
+        {% if modulos_disponibles %}
+        <div class="portada-carousel" data-reveal>
+          <div class="portada-carousel-viewport" tabindex="0" aria-label="Carrusel de módulos habilitados">
+            <div class="portada-carousel-track">
+              {% for mod in modulos_disponibles %}
+              <article class="portada-module-card">
+                <h3>{{ mod.titulo }}</h3>
+                <p>{{ mod.descripcion }}</p>
+              </article>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% else %}
+        <p class="portada-scope-note" data-reveal>Consulta con Administración del SGC o Tecnología de la Información los módulos habilitados para tu usuario.</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="portada-section portada-section--acceso" id="acceso" aria-labelledby="titulo-acceso">
+      <div class="portada-container">
+        <div class="portada-section-head" data-reveal>
+          <h2 id="titulo-acceso">Cómo ingresar en tres pasos</h2>
+          <p>Tu cuenta utiliza el directorio institucional de la clínica para garantizar identidad y trazabilidad en cada acción.</p>
+        </div>
+
+        <ol class="portada-access-list">
+          <li class="portada-access-item" data-reveal data-reveal-delay="0">
+            <span class="portada-access-num">1</span>
+            <h3>Inicia sesión con tu usuario de red</h3>
+            <p>Ingresa con las credenciales de Active Directory que usas en los equipos de la clínica.</p>
+          </li>
+          <li class="portada-access-item" data-reveal data-reveal-delay="1">
+            <span class="portada-access-num">2</span>
+            <h3>Verifica tu perfil y cargo</h3>
+            <p>Valida tu cédula en Mi Perfil para reflejar automáticamente tu departamento y cargo oficial.</p>
+          </li>
+          <li class="portada-access-item" data-reveal data-reveal-delay="2">
+            <span class="portada-access-num">3</span>
+            <h3>Gestiona tu área con trazabilidad</h3>
+            <p>Administra procesos, indicadores y análisis anuales con historial completo de versiones.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="portada-section portada-section--normativa" id="normativa" aria-labelledby="titulo-normativa">
+      <div class="portada-container">
+        <div class="portada-section-head" data-reveal>
+          <h2 id="titulo-normativa">Respaldo normativo e integridad verificable</h2>
+          <p>Diseñado alrededor de las normas de gestión de calidad, preservación documental y seguridad de la información.</p>
+        </div>
+
+        <div class="portada-iso-grid">
+          <div class="portada-iso-col" data-reveal data-reveal-delay="0">
+            <h3 translate="no">ISO 9001:2015</h3>
+            <p>Control de versiones, edición, aprobación formal previa a vigencia, distribución controlada y revisión periódica.</p>
+          </div>
+          <div class="portada-iso-col" data-reveal data-reveal-delay="1">
+            <h3 translate="no">ISO 15489</h3>
+            <p>Captura completa de metadatos, autenticidad de registros y retención auditable durante el ciclo de vida.</p>
+          </div>
+          <div class="portada-iso-col" data-reveal data-reveal-delay="2">
+            <h3 translate="no">ISO 27001</h3>
+            <p>Autenticación corporativa, control de acceso por rol y clasificación documental con bitácora inmutable.</p>
+          </div>
+        </div>
+
+        <div class="portada-hmac-box" data-reveal>
+          <svg class="portada-seal-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <circle cx="32" cy="32" r="29" stroke="var(--color-border)" stroke-width="2"></circle>
+            <circle class="portada-seal-ring" cx="32" cy="32" r="29" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" transform="rotate(-90 32 32)"></circle>
+            <path class="portada-seal-check" d="M21 33.5L28.5 41L43 24.5" stroke="#005A9C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <div class="portada-hmac-text">
+            <h3>Cadena de auditoría con sello <span translate="no">HMAC-SHA256</span></h3>
+            <p>Cada evento crítico se encadena con el hash del registro anterior para detectar cualquier alteración histórica.</p>
+            <p class="portada-hmac-sample">Ejemplo ilustrativo de verificación de cadena HMAC-SHA256: <span translate="no">LOG-2026-12-18-0001 · sha256:9f4c…e81a</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="portada-footer">
+    <div class="portada-footer-inner">
+      <span>Policlínica Táchira, C.A. · Sistema de Gestión de la Calidad</span>
+      <span>Red interna institucional · Soporte: Tecnología de la Información y SGC · © {{ anio_actual }}</span>
+    </div>
+  </footer>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/portada.js' %}?v=3" defer></script>
+{% endblock %}

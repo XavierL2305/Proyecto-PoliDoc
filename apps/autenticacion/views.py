@@ -90,6 +90,99 @@ def _cache_delete_seguro(clave):
         )
 
 
+def portada_view(request):
+    """Portada institucional en `/` para visitantes no autenticados.
+
+    Si el usuario ya tiene sesión iniciada, redirige directamente a `/inicio/`.
+    No expone datos privados de documentos ni de usuarios.
+    """
+    if request.user.is_authenticated:
+        return redirect('autenticacion:dashboard')
+
+    from documentos.services.configuracion_acceso import (
+        MODULOS_SISTEMA,
+        obtener_configuracion_acceso,
+    )
+    from documentos.services.configuracion_ia import obtener_configuracion_ia
+
+    cfg_acceso = obtener_configuracion_acceso()
+    cfg_ia = obtener_configuracion_ia()
+    ia_habilitada = bool(cfg_ia.ia_habilitada)
+
+    fases_sgc = []
+    if cfg_acceso.modulo_dpr:
+        fases_sgc.append({
+            'id': 'dpr',
+            'titulo': 'Descripciones de Procesos (SGC-FOR-017)',
+            'descripcion': (
+                'Documenta entradas, actividades, flujograma de secuencia, cargos '
+                'participantes y riesgos del proceso con generación directa a PDF.'
+            ),
+            'es_fase_ia': False,
+        })
+    if cfg_acceso.modulo_indicadores:
+        fases_sgc.append({
+            'id': 'indicadores',
+            'titulo': 'Indicadores de Gestión',
+            'descripcion': (
+                'Define fórmulas normalizadas, metas cuantitativas y frecuencia de '
+                'medición vinculadas de forma trazable con cada proceso del departamento.'
+            ),
+            'es_fase_ia': False,
+        })
+    if cfg_acceso.modulo_contexto:
+        fases_sgc.append({
+            'id': 'contexto',
+            'titulo': 'Contexto Estratégico Anual',
+            'descripcion': (
+                'Consolida factores FODA, riesgos, oportunidades y planes de acción '
+                'desde los procesos vigentes hacia el análisis de Gerencia General.'
+            ),
+            'es_fase_ia': False,
+        })
+    if ia_habilitada:
+        fases_sgc.append({
+            'id': 'asesor_ia',
+            'titulo': 'Asesor IA ISO 9001',
+            'descripcion': (
+                'Revisa brechas normativas, coherencia entre objetivos e indicadores '
+                'y prepara insumos para la Revisión por la Dirección (cláusula 9.3).'
+            ),
+            'es_fase_ia': True,
+        })
+
+    modulos_disponibles = []
+    for mod in MODULOS_SISTEMA:
+        if getattr(cfg_acceso, mod['campo'], False):
+            modulos_disponibles.append({
+                'clave': mod['clave'],
+                'titulo': mod['titulo'],
+                'descripcion': mod['descripcion'],
+            })
+    if ia_habilitada:
+        modulos_disponibles.append({
+            'clave': 'asesor_ia',
+            'titulo': 'Asesor IA ISO 9001',
+            'descripcion': (
+                'Asistencia contextual por rol sobre DPR, Contexto Anual y '
+                'Briefing de Revisión por la Dirección (cláusula 9.3).'
+            ),
+        })
+
+    return render(
+        request,
+        'autenticacion/portada.html',
+        {
+            'fases_sgc': fases_sgc,
+            'modulos_disponibles': modulos_disponibles,
+            'es_piloto': cfg_acceso.es_piloto_restringido,
+            'mensaje_etapa': cfg_acceso.mensaje_acceso_restringido,
+            'ia_habilitada': ia_habilitada,
+            'anio_actual': timezone.localdate().year,
+        },
+    )
+
+
 def login_view(request):
     """
     Vista de login con autenticación LDAP.
