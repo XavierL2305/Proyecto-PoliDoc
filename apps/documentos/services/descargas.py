@@ -378,7 +378,7 @@ def resolver_aprobacion(solicitud, aprobador, aprobar, observaciones='', *, ip_a
         bloqueada = (
             SolicitudDescarga.objects
             .select_for_update()
-            .select_related('documento', 'solicitado_por')
+            .select_related('solicitado_por')
             .filter(pk=solicitud.pk)
             .first()
         )

@@ -250,7 +250,7 @@ def api_empresa_mover_departamento(request):
             return JsonResponse({'ok': False, 'error': 'Identificador de empresa inválido.'}, status=400)
 
     with transaction.atomic():
-        depto = Departamento.objects.select_for_update().select_related('empresa').filter(pk=depto_id).first()
+        depto = Departamento.objects.select_for_update().filter(pk=depto_id).first()
         if depto is None:
             return JsonResponse({'ok': False, 'error': 'Departamento no encontrado.'}, status=404)
 

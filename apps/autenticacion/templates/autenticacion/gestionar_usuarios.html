@@ -551,12 +551,16 @@ function confirmarDesvincularRRHH() {
       limpiar_nombres: limpiarNombres
     })
   })
-  .then(response => response.json())
-  .then(data => {
-    if (data.success) {
+  .then(response => response.text().then(text => {
+    var data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    return { ok: response.ok, status: response.status, data: data };
+  }))
+  .then(res => {
+    if (res.ok && res.data && res.data.success) {
       location.reload();
     } else {
-      alert(data.error || 'Error al limpiar información RRHH');
+      alert((res.data && res.data.error) || ('Error al limpiar información RRHH (HTTP ' + res.status + ')'));
     }
   })
   .catch(() => alert('Error de conexión'));
@@ -584,12 +588,16 @@ function asignarDepartamento() {
       departamento_id: deptoId ? parseInt(deptoId) : null
     })
   })
-  .then(response => response.json())
-  .then(data => {
-    if (data.success) {
+  .then(response => response.text().then(text => {
+    var data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    return { ok: response.ok, status: response.status, data: data };
+  }))
+  .then(res => {
+    if (res.ok && res.data && res.data.success) {
       location.reload();
     } else {
-      alert(data.error || 'Error al asignar departamento');
+      alert((res.data && res.data.error) || ('Error al asignar departamento (HTTP ' + res.status + ')'));
     }
   })
   .catch(() => alert('Error de conexión'));

@@ -277,3 +277,32 @@ class AsignarDepartamentoJefeTest(BaseDocumentosTest):
             content_type='application/json',
         )
         self.assertEqual(r_403.status_code, 403)
+
+    def test_select_for_update_sin_left_outer_join_postgresql(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from documentos.models import AnalisisContextoAnual, SolicitudDescarga
+
+        self.client.force_login(self.user_admin)
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.post(
+                self.url,
+                data={'usuario_id': self.jefe_nuevo.id, 'departamento_id': self.depto_fs.id},
+                content_type='application/json',
+            )
+        self.assertEqual(resp.status_code, 200)
+        for q in ctx.captured_queries:
+            sql_up = q['sql'].upper()
+            if 'FOR UPDATE' in sql_up:
+                self.assertNotIn('LEFT OUTER JOIN', sql_up, msg=q['sql'])
+
+        # Verificar también el SQL generado por los querysets corregidos en documentos
+        qs_checks = (
+            PerfilUsuario.objects.select_for_update().select_related('usuario').filter(pk=self.perfil_jefe.pk),
+            Departamento.objects.select_for_update().filter(pk=self.depto_fs.pk),
+            AnalisisContextoAnual.objects.select_for_update().select_related('departamento').filter(pk=0),
+            SolicitudDescarga.objects.select_for_update().select_related('solicitado_por').filter(pk=0),
+        )
+        for qs in qs_checks:
+            sql_up = str(qs.query).upper()
+            self.assertNotIn('LEFT OUTER JOIN', sql_up, msg=sql_up)

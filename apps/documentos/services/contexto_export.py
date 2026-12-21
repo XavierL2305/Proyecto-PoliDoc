@@ -717,7 +717,7 @@ def generar_y_guardar(analisis, forzar=False, con_pdf=True):
 
     with transaction.atomic():
         analisis = AnalisisContextoAnual.objects.select_for_update().select_related(
-            'departamento', 'aprobado_por',
+            'departamento',
         ).get(pk=analisis.pk)
 
         tiene_xlsx = _existe_en_disco(analisis.archivo_xlsx)

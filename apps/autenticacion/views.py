@@ -947,7 +947,7 @@ def asignar_departamento_usuario(request):
         with transaction.atomic():
             perfil_usuario = (
                 PerfilUsuario.objects.select_for_update()
-                .select_related('usuario', 'departamento')
+                .select_related('usuario')
                 .get(pk=perfil_snap.pk)
             )
             depto_anterior = perfil_usuario.departamento
@@ -962,7 +962,6 @@ def asignar_departamento_usuario(request):
                 d.pk: d
                 for d in (
                     Departamento.objects.select_for_update()
-                    .select_related('jefe')
                     .filter(Q(pk__in=ids_a_bloquear) | Q(jefe=usuario))
                     .order_by('pk')
                 )

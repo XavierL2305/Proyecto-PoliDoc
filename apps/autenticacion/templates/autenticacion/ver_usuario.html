@@ -512,15 +512,17 @@ function postJsonDetalle(url, payload, errorElId, onSuccess) {
     body: JSON.stringify(payload)
   })
   .then(function(resp) {
-    return resp.json().then(function(data) {
-      return { ok: resp.ok, data: data };
+    return resp.text().then(function(text) {
+      var data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      return { ok: resp.ok, status: resp.status, data: data };
     });
   })
   .then(function(res) {
-    if (res.ok && res.data.success) {
+    if (res.ok && res.data && res.data.success) {
       onSuccess(res.data);
     } else {
-      mostrarErrorModalDetalle(errorElId, (res.data && res.data.error) || 'No se pudo completar la operación.');
+      mostrarErrorModalDetalle(errorElId, (res.data && res.data.error) || ('Error del servidor (HTTP ' + res.status + ').'));
     }
   })
   .catch(function() {
