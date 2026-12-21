@@ -28,6 +28,112 @@
   .ind-top-grid { display:grid; grid-template-columns:1fr 1fr; gap:1.15rem; margin-bottom:1.15rem; }
   @media (max-width:900px) { .ind-top-grid { grid-template-columns:1fr; } }
   .ind-alerta-legend { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; font-size:.8rem; }
+  /* === Botón flotante ancla Ficha SGC-FOR-018 === */
+  .ind-fab-ficha-wrap {
+    position:fixed;
+    bottom:1.35rem;
+    right:1.5rem;
+    z-index:40;
+    display:inline-flex;
+    align-items:center;
+    border-radius:999px;
+    border:1px solid rgba(217, 119, 6, .45);
+    background:rgba(255, 251, 235, .95);
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    box-shadow:0 10px 26px rgba(15, 23, 42, .16);
+    transition:opacity .22s ease, transform .22s ease;
+    max-width:calc(100vw - 2rem);
+  }
+  [data-theme="dark"] .ind-fab-ficha-wrap {
+    background:rgba(120, 53, 15, .92);
+    border-color:rgba(251, 191, 36, .45);
+    box-shadow:0 12px 28px rgba(0, 0, 0, .42);
+  }
+  .ind-fab-ficha-wrap.is-hidden-scroll {
+    opacity:0;
+    transform:translateY(14px);
+    pointer-events:none;
+  }
+  .ind-fab-ficha-link {
+    display:inline-flex;
+    align-items:center;
+    gap:.5rem;
+    padding:.65rem .9rem .65rem 1rem;
+    font-size:.84rem;
+    font-weight:700;
+    color:#92400E;
+    text-decoration:none;
+    white-space:nowrap;
+  }
+  .ind-fab-ficha-link:hover { color:#78350F; text-decoration:none; }
+  [data-theme="dark"] .ind-fab-ficha-link { color:#FEF3C7; }
+  [data-theme="dark"] .ind-fab-ficha-link:hover { color:#FFFFFF; }
+  .ind-fab-ficha-close {
+    appearance:none;
+    border:0;
+    border-left:1px solid rgba(217, 119, 6, .28);
+    background:transparent;
+    color:#92400E;
+    padding:.62rem .78rem .62rem .62rem;
+    cursor:pointer;
+    border-radius:0 999px 999px 0;
+    font-size:.82rem;
+    line-height:1;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .ind-fab-ficha-close:hover { background:rgba(217, 119, 6, .12); }
+  [data-theme="dark"] .ind-fab-ficha-close {
+    color:#FDE68A;
+    border-left-color:rgba(251, 191, 36, .3);
+  }
+  [data-theme="dark"] .ind-fab-ficha-close:hover { background:rgba(251, 191, 36, .16); }
+  .ind-fab-dot {
+    width:8px;
+    height:8px;
+    border-radius:50%;
+    background:#D97706;
+    flex-shrink:0;
+    animation:indFabPulse 1.8s ease-in-out infinite;
+  }
+  @keyframes indFabPulse {
+    0%, 100% { transform:scale(1); opacity:1; box-shadow:0 0 0 0 rgba(217, 119, 6, .55); }
+    50% { transform:scale(1.1); opacity:.88; box-shadow:0 0 0 6px rgba(217, 119, 6, 0); }
+  }
+  #sec-ficha-018 .ind-ficha-chevron {
+    transition:transform .16s ease;
+    color:var(--color-muted);
+    font-size:.8rem;
+  }
+  #sec-ficha-018[open] .ind-ficha-chevron { transform:rotate(180deg); }
+  #sec-ficha-018.is-highlight-pulse {
+    animation:indFichaHighlight 1.5s ease-out;
+  }
+  @keyframes indFichaHighlight {
+    0% { box-shadow:0 0 0 0 rgba(217, 119, 6, .55); border-color:#D97706; }
+    35% { box-shadow:0 0 0 6px rgba(217, 119, 6, .22); border-color:#D97706; }
+    100% { box-shadow:0 0 0 0 rgba(217, 119, 6, 0); border-color:var(--color-border); }
+  }
+  @media (max-width:640px) {
+    .ind-fab-ficha-wrap {
+      right:50%;
+      bottom:1rem;
+      transform:translateX(50%);
+    }
+    .ind-fab-ficha-wrap.is-hidden-scroll {
+      transform:translate(50%, 14px);
+    }
+    .ind-fab-ficha-link {
+      font-size:.78rem;
+      padding:.56rem .75rem .56rem .85rem;
+    }
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .ind-fab-dot, #sec-ficha-018.is-highlight-pulse { animation:none !important; }
+    .ind-fab-ficha-wrap, #sec-ficha-018 .ind-ficha-chevron { transition:none !important; }
+  }
 </style>
 {% endblock %}
 
@@ -309,10 +415,15 @@
 
   <!-- Ficha técnica SGC-FOR-018 -->
   {% if puede_gestionar %}
-  <details class="form-card" style="margin-bottom:1.15rem;">
-    <summary class="form-card-header" style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+  <details id="sec-ficha-018" class="form-card" style="margin-bottom:1.15rem; scroll-margin-top:5rem;">
+    <summary class="form-card-header" style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;">
       <h3 style="margin:0;"><i class="fa-solid fa-sliders"></i> Configurar Ficha Técnica SGC-FOR-018 (Semáforo, Glosario, Fuente, Impacto)</h3>
-      <span style="font-size:.8rem; color:var(--color-muted);">Clic para desplegar</span>
+      <span style="display:inline-flex; align-items:center; gap:.5rem;">
+        <span id="ind-ficha-status-badge" class="badge {% if ficha_018_info.completa %}badge--success{% else %}badge--warning{% endif %}">
+          {% if ficha_018_info.completa %}Completa ✓{% else %}Incompleta · faltan {{ ficha_018_info.total_faltantes }}{% endif %}
+        </span>
+        <i class="fa-solid fa-chevron-down ind-ficha-chevron" aria-hidden="true"></i>
+      </span>
     </summary>
     <div class="form-card-body">
       <div id="ind-ficha-msg" class="alert" hidden style="margin-bottom:.85rem;"></div>
@@ -398,11 +509,26 @@
       {% endif %}
     </div>
   </div>
+  {% if puede_gestionar %}
+  <div id="ind-fab-ficha-wrap" class="ind-fab-ficha-wrap"
+       data-primer-input="{{ ficha_018_info.primer_input_id }}"
+       data-completa="{% if ficha_018_info.completa %}true{% else %}false{% endif %}"
+       {% if ficha_018_info.completa %}hidden{% endif %}>
+    <a id="ind-fab-ficha-018" href="#sec-ficha-018" class="ind-fab-ficha-link">
+      <span class="ind-fab-dot" aria-hidden="true"></span>
+      <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+      <span>Ficha SGC-FOR-018 incompleta (<strong id="ind-fab-ficha-count">{{ ficha_018_info.total_faltantes }}</strong>) · Llenar ↓</span>
+    </a>
+    <button type="button" id="ind-fab-ficha-dismiss" class="ind-fab-ficha-close" title="Ocultar aviso" aria-label="Ocultar aviso de ficha técnica">
+      <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+    </button>
+  </div>
+  {% endif %}
 </div>
 
 {{ serie_grafico|json_script:"ind-serie-grafico-data" }}
 {% endblock %}
 
 {% block extra_js %}
-<script defer src="{% static 'js/indicador_detalle.js' %}?v=1"></script>
+<script defer src="{% static 'js/indicador_detalle.js' %}?v=2"></script>
 {% endblock %}

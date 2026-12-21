@@ -734,6 +734,13 @@ class FormatoForm(forms.ModelForm):
             'departamentos_compartidos': forms.SelectMultiple(attrs={
                 'class': 'form-input', 'size': 5,
             }),
+            'aplica_creacion': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'aplica_modificacion': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'aplica_eliminacion': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'permite_registros': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'requiere_contexto_documento': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'requiere_aprobacion': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'activo': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -923,6 +930,8 @@ class CampoFormatoForm(forms.ModelForm):
             'orden': forms.NumberInput(attrs={'class': 'form-input', 'min': 0}),
             'celda_excel': forms.TextInput(attrs={'class': 'form-input', 'placeholder': 'Ej. B8'}),
             'config_tabla': forms.HiddenInput(),
+            'requerido': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
+            'incluir_etiqueta': forms.CheckboxInput(attrs={'class': 'form-checkbox'}),
         }
 
     def clean(self):

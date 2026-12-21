@@ -547,3 +547,371 @@ def obtener_datos_matriz_objetivos(
         'filas': filas,
         'meses_cabecera': MESES_CORTOS,
     }
+
+
+# ---------------------------------------------------------------------------
+# Completitud Ficha SGC-FOR-018, período vigente y seguimiento en /inicio/
+# ---------------------------------------------------------------------------
+
+CAMPOS_FICHA_018_TEXTO: tuple[tuple[str, str, str], ...] = (
+    ('tendencia_esperada', 'f018_tendencia', 'Tendencia esperada'),
+    ('objetivo_que', 'f018_que', 'Objetivo — ¿Qué?'),
+    ('objetivo_como', 'f018_como', 'Objetivo — ¿Cómo?'),
+    ('objetivo_para_que', 'f018_para_que', 'Objetivo — ¿Para qué?'),
+    ('glosario', 'f018_glosario', 'Glosario de variables'),
+    ('fuente_datos', 'f018_fuente', 'Fuente de información'),
+    ('responsable_planes_accion', 'f018_resp_pa', 'Responsable de planes de acción'),
+    ('impacto_resultado', 'f018_impacto', 'Impacto del resultado'),
+)
+
+_OPERADORES_CON_UMBRAL: tuple[str, ...] = ('gte', 'gt', 'lte', 'lt')
+
+
+def evaluar_completitud_ficha_018(indicador) -> dict[str, Any]:
+    """Evalúa qué campos de la Ficha Técnica SGC-FOR-018 faltan por completar."""
+    faltantes: list[dict[str, str]] = []
+    total = 0
+
+    requiere_umbral = (
+        getattr(indicador, 'meta_operador', '') in _OPERADORES_CON_UMBRAL
+        and getattr(indicador, 'meta_valor', None) is not None
+    )
+    if requiere_umbral:
+        total += 1
+        if getattr(indicador, 'umbral_amarillo', None) is None:
+            faltantes.append({
+                'campo': 'umbral_amarillo',
+                'input_id': 'f018_umbral',
+                'etiqueta': 'Umbral amarillo',
+            })
+
+    for campo, input_id, etiqueta in CAMPOS_FICHA_018_TEXTO:
+        total += 1
+        valor = (getattr(indicador, campo, '') or '').strip()
+        if not valor:
+            faltantes.append({
+                'campo': campo,
+                'input_id': input_id,
+                'etiqueta': etiqueta,
+            })
+
+    total_faltantes = len(faltantes)
+    return {
+        'completa': total_faltantes == 0,
+        'completados': total - total_faltantes,
+        'total': total,
+        'total_faltantes': total_faltantes,
+        'faltantes': faltantes,
+        'primer_input_id': faltantes[0]['input_id'] if faltantes else '',
+    }
+
+
+def q_ficha_018_incompleta() -> Q:
+    """Filtro ORM ``Q`` equivalente a ``not evaluar_completitud_ficha_018(ind)['completa']``."""
+    cond = Q(
+        meta_operador__in=_OPERADORES_CON_UMBRAL,
+        meta_valor__isnull=False,
+        umbral_amarillo__isnull=True,
+    )
+    for campo, _, _ in CAMPOS_FICHA_018_TEXTO:
+        cond |= Q(**{f'{campo}__isnull': True}) | Q(**{f'{campo}__regex': r'^\s*$'})
+    return cond
+
+
+def _porcentajes_enteros_exactos(conteos: tuple[int, ...]) -> tuple[int, ...]:
+    """Convierte conteos a porcentajes enteros que suman 100 sin asignar >0 a conteos en 0."""
+    total = sum(conteos)
+    if total <= 0:
+        return tuple(0 for _ in conteos)
+    exactos = [(c * 100) / total for c in conteos]
+    pisos = [int(v) if c > 0 else 0 for c, v in zip(conteos, exactos)]
+    resto = 100 - sum(pisos)
+    orden = sorted(
+        (i for i, c in enumerate(conteos) if c > 0),
+        key=lambda i: (exactos[i] - pisos[i], conteos[i]),
+        reverse=True,
+    )
+    for idx in orden[:max(0, resto)]:
+        pisos[idx] += 1
+    return tuple(pisos)
+
+
+def periodo_actual_frecuencia(frecuencia: str, fecha_ref: date | None = None) -> dict[str, Any]:
+    """Devuelve el período vigente para ``fecha_ref`` según la frecuencia del indicador."""
+    ref = fecha_ref or timezone.localdate()
+    periodos = periodos_frecuencia(frecuencia, ref.year)
+    for p in periodos:
+        if p['periodo_inicio'] <= ref <= p['periodo_fin']:
+            return p
+    anteriores = [p for p in periodos if p['periodo_inicio'] <= ref]
+    return anteriores[-1] if anteriores else periodos[0]
+
+
+def _color_sparkline_semaforo(semaforo: str) -> str:
+    if semaforo == 'verde':
+        return '#16A34A'
+    if semaforo == 'amarillo':
+        return '#D97706'
+    if semaforo == 'rojo':
+        return '#DC2626'
+    return '#64748B'
+
+
+def _semaforo_efectivo_medicion(medicion) -> str:
+    if medicion.semaforo in ('verde', 'amarillo', 'rojo'):
+        return medicion.semaforo
+    if medicion.cumple_meta is True:
+        return 'verde'
+    if medicion.cumple_meta is False:
+        return 'rojo'
+    return ''
+
+
+def _construir_sparkline_bars(meds_ind: list) -> list[dict[str, Any]]:
+    """Genera rectángulos normalizados (últimas 6 mediciones) para SVG ``54x18``."""
+    con_valor = [m for m in meds_ind if m.valor_calculado is not None][-6:]
+    if not con_valor:
+        return []
+    valores = [float(m.valor_calculado) for m in con_valor]
+    max_v = max(abs(v) for v in valores)
+    if max_v <= 0:
+        max_v = 1.0
+    bars: list[dict[str, Any]] = []
+    offset_inicio = 6 - len(con_valor)
+    for idx, med in enumerate(con_valor):
+        val = abs(float(med.valor_calculado))
+        altura = int(round((val / max_v) * 15))
+        altura = max(3, min(16, altura))
+        bars.append({
+            'x': (offset_inicio + idx) * 9 + 1,
+            'y': 17 - altura,
+            'h': altura,
+            'color': _color_sparkline_semaforo(_semaforo_efectivo_medicion(med)),
+        })
+    return bars
+
+
+def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, Any] | None:
+    """Resumen agregado y Top 5 priorizado de indicadores para ``/inicio/``."""
+    from ..models import MedicionIndicador, RegistroFormato
+    from ..views_indicadores import _qs_indicadores_visibles, puede_acceder_indicadores
+    from .configuracion_acceso import flags_modulos_para_usuario
+
+    flags_mod = flags_modulos_para_usuario(usuario)
+    if not flags_mod.get('mod_indicadores', True):
+        return None
+    if not puede_acceder_indicadores(usuario):
+        return None
+
+    ref = timezone.localdate()
+    depto_perfil = getattr(perfil, 'departamento', None) if perfil else None
+    emp_perfil = ''
+    if depto_perfil is not None and getattr(depto_perfil, 'empresa_id', None) and getattr(depto_perfil, 'empresa', None):
+        emp_perfil = (depto_perfil.empresa.codigo or '').strip().upper()
+    codigo_matriz = codigo_formato_matriz(emp_perfil)
+    url_lista = reverse('documentos:indicadores_lista')
+    url_incompletas = f'{url_lista}?ficha=incompleta'
+    url_matriz = reverse('documentos:indicadores_matriz_objetivos')
+
+    indicadores = list(
+        _qs_indicadores_visibles(usuario)
+        .filter(activo=True)
+        .select_related('departamento', 'departamento__empresa')
+        .order_by('nombre')
+    )
+    total = len(indicadores)
+    if not total:
+        return {
+            'total': 0,
+            'verde': 0,
+            'amarillo': 0,
+            'rojo': 0,
+            'sin_medicion': 0,
+            'cumplen': 0,
+            'alerta': 0,
+            'pct_cumplimiento': 0,
+            'pct_verde': 0,
+            'pct_amarillo': 0,
+            'pct_rojo': 0,
+            'pct_sin_medicion': 0,
+            'en_racha_critica': 0,
+            'pendientes_medir': 0,
+            'fichas_incompletas': 0,
+            'prioritarios': [],
+            'url': url_lista,
+            'url_lista': url_lista,
+            'url_incompletas': url_incompletas,
+            'url_racha_o_lista': url_lista,
+            'url_matriz': url_matriz,
+            'codigo_matriz': codigo_matriz,
+        }
+
+    ids = [ind.id for ind in indicadores]
+    uuids = [str(ind.uuid) for ind in indicadores]
+
+    meds_por_ind: dict[int, list] = {}
+    for med in (
+        MedicionIndicador.objects
+        .filter(indicador_id__in=ids)
+        .order_by('indicador_id', 'periodo_fin', 'id')
+    ):
+        meds_por_ind.setdefault(med.indicador_id, []).append(med)
+
+    nc_activas_uuids: set[str] = set(
+        RegistroFormato.objects
+        .filter(
+            formato_codigo='SGC-FOR-010',
+            contexto_tipo='indicador',
+            contexto_id__in=uuids,
+            estado__in=('borrador', 'en_revision'),
+        )
+        .values_list('contexto_id', flat=True)
+    )
+
+    verde = amarillo = rojo = sin_medicion = 0
+    en_racha_critica = pendientes_medir = fichas_incompletas = 0
+    uuids_racha_critica: list[str] = []
+    candidatos: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
+    es_global = bool(perfil and perfil.es_administrador)
+
+    for ind in indicadores:
+        meds_ind = meds_por_ind.get(ind.id, [])
+        depto = getattr(ind, 'departamento', None)
+        emp_cod = ''
+        if depto is not None and getattr(depto, 'empresa_id', None) and getattr(depto, 'empresa', None):
+            cod = (depto.empresa.codigo or '').strip().upper()
+            if cod in EMPRESAS_VALIDAS:
+                emp_cod = cod
+        if emp_cod:
+            meds_eff = [m for m in meds_ind if (m.empresa or '').upper() in (emp_cod, '')]
+        else:
+            meds_eff = meds_ind
+
+        ultima = meds_eff[-1] if meds_eff else None
+        sem_ultimo = _semaforo_efectivo_medicion(ultima) if ultima else ''
+        if sem_ultimo == 'verde':
+            verde += 1
+        elif sem_ultimo == 'amarillo':
+            amarillo += 1
+        elif sem_ultimo == 'rojo':
+            rojo += 1
+        else:
+            sin_medicion += 1
+
+        # Racha consecutiva en rojo (sin NC activa -> crítica)
+        racha_rojos = 0
+        for m in reversed(meds_eff):
+            if _es_medicion_roja(m):
+                racha_rojos += 1
+            else:
+                break
+        tiene_nc_activa = str(ind.uuid) in nc_activas_uuids
+        racha_critica = racha_rojos >= 3 and not tiene_nc_activa
+        if racha_critica:
+            en_racha_critica += 1
+            uuids_racha_critica.append(str(ind.uuid))
+
+        # Pendiente por medir en el período vigente
+        per_actual = periodo_actual_frecuencia(ind.frecuencia, ref)
+        ya_medido_actual = any(
+            (m.anio == ref.year and m.numero_periodo == per_actual['numero'])
+            or (
+                m.anio is None
+                and per_actual['periodo_inicio'] <= m.periodo_fin <= per_actual['periodo_fin']
+            )
+            for m in meds_eff
+        )
+        if not ya_medido_actual:
+            pendientes_medir += 1
+
+        # Completitud Ficha SGC-FOR-018
+        ficha_info = evaluar_completitud_ficha_018(ind)
+        if not ficha_info['completa']:
+            fichas_incompletas += 1
+
+        # Determinar prioridad de acción rápida
+        url_det = reverse('documentos:indicador_detalle', args=[ind.uuid])
+        prioridad = None
+        if racha_critica:
+            prioridad = (0, -racha_rojos, ind.nombre.lower())
+            accion_label = 'Abrir NC'
+            accion_tono = 'danger'
+            accion_url = url_det
+        elif sem_ultimo == 'rojo':
+            prioridad = (1, -racha_rojos, ind.nombre.lower())
+            accion_label = 'Revisar rojo'
+            accion_tono = 'danger'
+            accion_url = url_det
+        elif sem_ultimo == 'amarillo':
+            prioridad = (2, 0, ind.nombre.lower())
+            accion_label = 'En alerta'
+            accion_tono = 'warning'
+            accion_url = url_det
+        elif not ya_medido_actual:
+            prioridad = (3, 0, ind.nombre.lower())
+            accion_label = f'Medir {per_actual["etiqueta_corta"]}'
+            accion_tono = 'warning'
+            accion_url = url_det
+        elif not ficha_info['completa']:
+            prioridad = (4, -ficha_info['total_faltantes'], ind.nombre.lower())
+            accion_label = 'Completar ficha'
+            accion_tono = 'info'
+            accion_url = f'{url_det}#sec-ficha-018'
+
+        if prioridad is not None:
+            ultimo_txt = 'Sin medición'
+            if ultima and ultima.valor_calculado is not None:
+                ultimo_txt = f'{Indicador_fmt_num(ultima.valor_calculado)}{(" " + ind.unidad) if ind.unidad else ""}'
+            meta_txt = ind.meta_display()
+            detalle_txt = f'{ultimo_txt} · Meta {meta_txt}' if meta_txt else ultimo_txt
+            candidatos.append((prioridad, {
+                'uuid': str(ind.uuid),
+                'nombre': ind.nombre,
+                'departamento_codigo': depto.codigo if (depto is not None and (es_global or depto.id != getattr(depto_perfil, 'id', None))) else '',
+                'semaforo': sem_ultimo or 'vacio',
+                'semaforo_color': _color_sparkline_semaforo(sem_ultimo),
+                'detalle_txt': detalle_txt,
+                'accion_label': accion_label,
+                'accion_tono': accion_tono,
+                'accion_url': accion_url,
+                'sparkline_bars': _construir_sparkline_bars(meds_eff),
+            }))
+
+    candidatos.sort(key=lambda item: item[0])
+    prioritarios = [item[1] for item in candidatos[:5]]
+
+    medidos = verde + amarillo + rojo
+    pct_cumplimiento = round((verde / medidos) * 100) if medidos else 0
+    pct_verde, pct_amarillo, pct_rojo, pct_sin_medicion = _porcentajes_enteros_exactos(
+        (verde, amarillo, rojo, sin_medicion),
+    )
+
+    if len(uuids_racha_critica) == 1:
+        url_racha_o_lista = reverse('documentos:indicador_detalle', args=[uuids_racha_critica[0]])
+    else:
+        url_racha_o_lista = url_lista
+
+    return {
+        'total': total,
+        'verde': verde,
+        'amarillo': amarillo,
+        'rojo': rojo,
+        'sin_medicion': sin_medicion,
+        'cumplen': verde,
+        'alerta': amarillo + rojo,
+        'pct_cumplimiento': pct_cumplimiento,
+        'pct_verde': pct_verde,
+        'pct_amarillo': pct_amarillo,
+        'pct_rojo': pct_rojo,
+        'pct_sin_medicion': pct_sin_medicion,
+        'en_racha_critica': en_racha_critica,
+        'pendientes_medir': pendientes_medir,
+        'fichas_incompletas': fichas_incompletas,
+        'prioritarios': prioritarios,
+        'url': url_lista,
+        'url_lista': url_lista,
+        'url_incompletas': url_incompletas,
+        'url_racha_o_lista': url_racha_o_lista,
+        'url_matriz': url_matriz,
+        'codigo_matriz': codigo_matriz,
+    }

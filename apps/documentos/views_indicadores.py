@@ -321,7 +321,10 @@ def _recalcular_mediciones_indicador(ind):
 
 
 def _marcar_permisos_edicion(indicadores, editables):
-    from .services.indicadores_resultados import evaluar_racha_rojos
+    from .services.indicadores_resultados import (
+        evaluar_completitud_ficha_018,
+        evaluar_racha_rojos,
+    )
 
     ids = [ind.id for ind in indicadores]
     ultimas_por_ind = {}
@@ -337,6 +340,7 @@ def _marcar_permisos_edicion(indicadores, editables):
         ind.puede_editar_usuario = (
             editables is None or ind.departamento_id in editables
         )
+        ind.ficha_018_info = evaluar_completitud_ficha_018(ind)
         ult = ultimas_por_ind.get(ind.id)
         ind.ultima_medicion = ult
         ind.ultimo_semaforo = ult.semaforo if ult else ''
@@ -352,6 +356,8 @@ def _marcar_permisos_edicion(indicadores, editables):
 @login_required(login_url='/login/')
 def indicadores_lista(request):
     """Catálogo de Indicadores agrupado ``Empresa -> Departamento`` (seguimiento global para GG)."""
+    from .services.indicadores_resultados import q_ficha_018_incompleta
+
     if not puede_acceder_indicadores(request.user):
         messages.error(
             request,
@@ -371,6 +377,9 @@ def indicadores_lista(request):
     frecuencia_f = (request.GET.get('frecuencia') or '').strip()
     tipo_f = (request.GET.get('tipo_calculo') or '').strip()
     estado_f = (request.GET.get('estado') or 'activos').strip()
+    ficha_f = (request.GET.get('ficha') or '').strip().lower()
+    if ficha_f not in ('incompleta', 'completa'):
+        ficha_f = ''
     empresa_f = (request.GET.get('empresa') or '').strip() if ve_todos_deptos else ''
     depto_f = (request.GET.get('departamento') or '').strip() if ve_todos_deptos else ''
     vista = (request.GET.get('vista') or 'agrupado').strip().lower()
@@ -378,6 +387,9 @@ def indicadores_lista(request):
         vista = 'agrupado'
 
     base_qs = _qs_indicadores_visibles(request.user)
+    total_fichas_incompletas = (
+        base_qs.filter(activo=True).filter(q_ficha_018_incompleta()).count()
+    )
     qs = base_qs.select_related(
         'departamento', 'departamento__empresa', 'creado_por',
     ).prefetch_related(
@@ -389,6 +401,10 @@ def indicadores_lista(request):
         qs = qs.filter(activo=True)
     elif estado_f == 'inactivos':
         qs = qs.filter(activo=False)
+    if ficha_f == 'incompleta':
+        qs = qs.filter(q_ficha_018_incompleta())
+    elif ficha_f == 'completa':
+        qs = qs.exclude(q_ficha_018_incompleta())
 
     if q:
         qs = qs.filter(
@@ -434,7 +450,7 @@ def indicadores_lista(request):
 
     editables = departamentos_editables_indicadores(request.user)
     hay_filtros = bool(
-        q or frecuencia_f or tipo_f or empresa_f or depto_f or estado_f != 'activos'
+        q or frecuencia_f or tipo_f or empresa_f or depto_f or ficha_f or estado_f != 'activos'
     )
 
     if vista == 'tabla':
@@ -474,6 +490,8 @@ def indicadores_lista(request):
         'frecuencia_filter': frecuencia_f,
         'tipo_filter': tipo_f,
         'estado_filter': estado_f,
+        'ficha_filter': ficha_f,
+        'total_fichas_incompletas': total_fichas_incompletas,
         'empresa_filter': empresa_f,
         'depto_filter': depto_f,
         'es_admin': es_admin,
@@ -615,6 +633,7 @@ def indicador_detalle(request, indicador_uuid):
     from .services.indicadores_resultados import (
         Indicador_fmt_num,
         _empresa_por_defecto_indicador,
+        evaluar_completitud_ficha_018,
         evaluar_racha_rojos,
         periodos_frecuencia,
     )
@@ -725,6 +744,7 @@ def indicador_detalle(request, indicador_uuid):
         'empresa_default': empresa_default,
         'requiere_denominador': ind.tipo_calculo in ('porcentaje', 'ratio'),
         'puede_gestionar': puede_editar_indicador(request.user, ind),
+        'ficha_018_info': evaluar_completitud_ficha_018(ind),
     })
 
 
@@ -1007,7 +1027,11 @@ def api_indicador_ficha_018_guardar(request, indicador_uuid):
                 status=400,
             )
 
-    from .services.indicadores_resultados import _empresa_por_defecto_indicador, evaluar_racha_rojos
+    from .services.indicadores_resultados import (
+        _empresa_por_defecto_indicador,
+        evaluar_completitud_ficha_018,
+        evaluar_racha_rojos,
+    )
 
     ind.umbral_amarillo = umbral_dec
     ind.objetivo_que = str(payload.get('objetivo_que') or '').strip()[:2000]
@@ -1043,6 +1067,7 @@ def api_indicador_ficha_018_guardar(request, indicador_uuid):
         'alertas': ind.alertas_estrategicas(),
         'mediciones_semaforo': mediciones_semaforo,
         'racha': _serializar_racha_info(evaluar_racha_rojos(ind, empresa=emp_eff)),
+        'ficha_018': evaluar_completitud_ficha_018(ind),
     })
 
 

@@ -36,14 +36,15 @@
     <div class="dash-pulse-box">
       <div class="dash-pulse-head">
         <span><i class="fa-solid fa-chart-line" style="color: var(--color-success);"></i> Indicadores de Gestión</span>
-        <span class="badge {% if pulso_indicadores.alerta > 0 %}badge--warning{% elif pulso_indicadores.total > 0 %}badge--success{% else %}badge--secondary{% endif %}">
+        <span class="badge {% if pulso_indicadores.rojo > 0 %}badge--danger{% elif pulso_indicadores.amarillo > 0 or pulso_indicadores.alerta > 0 %}badge--warning{% elif pulso_indicadores.verde > 0 or pulso_indicadores.total > 0 %}badge--success{% else %}badge--secondary{% endif %}">
           {% if pulso_indicadores.total %}{{ pulso_indicadores.pct_cumplimiento }}% en meta{% else %}Sin indicadores{% endif %}
         </span>
       </div>
       <div class="dash-pulse-metrics">
         <span><strong>{{ pulso_indicadores.total }}</strong> activos</span>
-        <span><strong>{{ pulso_indicadores.cumplen }}</strong> en meta</span>
-        <span><strong>{{ pulso_indicadores.alerta }}</strong> en alerta</span>
+        <span><strong>{{ pulso_indicadores.verde|default:pulso_indicadores.cumplen }}</strong> verde</span>
+        <span><strong>{{ pulso_indicadores.amarillo|default:0 }}</strong> amarillo</span>
+        <span><strong>{{ pulso_indicadores.rojo|default:0 }}</strong> rojo</span>
         {% if pulso_indicadores.sin_medicion %}
         <span><strong>{{ pulso_indicadores.sin_medicion }}</strong> sin medir</span>
         {% endif %}

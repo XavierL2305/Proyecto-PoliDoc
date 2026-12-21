@@ -301,9 +301,99 @@
       }
     });
 
-    // Guardar ficha técnica SGC-FOR-018
+    // Guardar ficha técnica SGC-FOR-018 + botón flotante ancla
     var btnSaveFicha = document.getElementById('ind-btn-save-ficha');
     var fichaMsg = document.getElementById('ind-ficha-msg');
+    var secFicha = document.getElementById('sec-ficha-018');
+    var fabWrap = document.getElementById('ind-fab-ficha-wrap');
+    var fabLink = document.getElementById('ind-fab-ficha-018');
+    var fabDismiss = document.getElementById('ind-fab-ficha-dismiss');
+    var fabCount = document.getElementById('ind-fab-ficha-count');
+    var statusBadge = document.getElementById('ind-ficha-status-badge');
+    var fabDescartado = false;
+    var highlightTimer = null;
+
+    function primerCampoVacioFicha() {
+      var pref = fabWrap ? (fabWrap.dataset.primerInput || '') : '';
+      if (pref) {
+        var elPref = document.getElementById(pref);
+        if (elPref) return elPref;
+      }
+      var ids = ['f018_umbral', 'f018_tendencia', 'f018_que', 'f018_como', 'f018_para_que', 'f018_glosario', 'f018_fuente', 'f018_resp_pa', 'f018_impacto'];
+      for (var i = 0; i < ids.length; i++) {
+        var el = document.getElementById(ids[i]);
+        if (el && !(el.value || '').trim()) return el;
+      }
+      return null;
+    }
+
+    function abrirYEnfocarFicha018(conScroll) {
+      if (!secFicha) return;
+      secFicha.open = true;
+      if (conScroll) {
+        secFicha.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      secFicha.classList.remove('is-highlight-pulse');
+      void secFicha.offsetWidth;
+      secFicha.classList.add('is-highlight-pulse');
+      if (highlightTimer) clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(function () {
+        secFicha.classList.remove('is-highlight-pulse');
+      }, 1600);
+      var targetInput = primerCampoVacioFicha();
+      if (targetInput) {
+        setTimeout(function () {
+          try { targetInput.focus({ preventScroll: true }); } catch (e) { targetInput.focus(); }
+        }, 350);
+      }
+    }
+
+    function syncEstadoFicha018(info) {
+      if (!info) return;
+      var completa = Boolean(info.completa);
+      var faltantes = Number(info.total_faltantes || 0);
+      if (statusBadge) {
+        statusBadge.className = 'badge ' + (completa ? 'badge--success' : 'badge--warning');
+        statusBadge.textContent = completa ? 'Completa ✓' : ('Incompleta · faltan ' + String(faltantes));
+      }
+      if (fabWrap) {
+        fabWrap.dataset.completa = completa ? 'true' : 'false';
+        fabWrap.dataset.primerInput = info.primer_input_id || '';
+        if (fabCount) fabCount.textContent = String(faltantes);
+        if (completa) {
+          fabWrap.hidden = true;
+        } else if (!fabDescartado) {
+          fabWrap.hidden = false;
+        }
+      }
+    }
+
+    if (fabLink) {
+      fabLink.addEventListener('click', function (e) {
+        e.preventDefault();
+        abrirYEnfocarFicha018(true);
+      });
+    }
+
+    if (fabDismiss && fabWrap) {
+      fabDismiss.addEventListener('click', function () {
+        fabDescartado = true;
+        fabWrap.hidden = true;
+      });
+    }
+
+    if (fabWrap && secFicha && 'IntersectionObserver' in window) {
+      var obsFicha = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          fabWrap.classList.toggle('is-hidden-scroll', entry.isIntersecting);
+        });
+      }, { threshold: 0.15 });
+      obsFicha.observe(secFicha);
+    }
+
+    if (window.location.hash === '#sec-ficha-018' && secFicha) {
+      abrirYEnfocarFicha018(true);
+    }
     if (btnSaveFicha && apiFicha) {
       btnSaveFicha.addEventListener('click', function () {
         var val = function (id) {
@@ -374,6 +464,7 @@
             drawChart();
             refreshUltimoFromSerie();
             updateRachaUI(res.data.racha);
+            syncEstadoFicha018(res.data.ficha_018);
             if (fichaMsg) {
               fichaMsg.className = 'alert alert--success';
               fichaMsg.textContent = 'Ficha técnica SGC-FOR-018 guardada y semáforo recalculado.';

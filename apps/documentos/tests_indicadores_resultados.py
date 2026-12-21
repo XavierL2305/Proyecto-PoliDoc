@@ -379,3 +379,198 @@ class IndicadoresResultadosISO9001Test(BaseDocumentosTest):
         self.assertEqual(r_mx.status_code, 302)
         self.assertTrue(FilaMatrizObjetivos.objects.filter(indicador=self.ind_gte).exists())
         self.assertFalse(FilaMatrizObjetivos.objects.filter(indicador=ind_th).exists())
+
+
+class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+        self.emp_pth, _ = Empresa.objects.get_or_create(
+            codigo='PTH', defaults={'nombre': 'Policlínica Táchira Hospitalización', 'activo': True},
+        )
+        self.depto_ti.empresa = self.emp_pth
+        self.depto_ti.save(update_fields=['empresa'])
+        self.depto_th.empresa = self.emp_pth
+        self.depto_th.save(update_fields=['empresa'])
+
+        self.ind_incompleto = Indicador.objects.create(
+            nombre='Disponibilidad Servidores TI',
+            objetivo='Mantener disponibilidad',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Horas arriba',
+            etiqueta_denominador='Horas totales',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('99.00'),
+            umbral_amarillo=None,
+            frecuencia='mensual',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.ind_completo = Indicador.objects.create(
+            nombre='Tiempo Respuesta Soporte',
+            objetivo='Responder tickets rápido',
+            tipo_calculo='numero',
+            unidad='min',
+            meta_operador='none',
+            frecuencia='mensual',
+            tendencia_esperada='Menor es mejor',
+            objetivo_que='Tiempo de respuesta',
+            objetivo_como='Promedio de atención',
+            objetivo_para_que='Mejorar servicio interno',
+            glosario='T = tiempo promedio',
+            fuente_datos='Mesa de ayuda',
+            responsable_planes_accion='Jefe de TI',
+            impacto_resultado='Operación clínica',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.ind_ajeno = Indicador.objects.create(
+            nombre='Rotación Personal TH',
+            objetivo='Controlar rotación',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Salidas',
+            etiqueta_denominador='Plantilla',
+            unidad='%',
+            meta_operador='lte',
+            meta_valor=Decimal('5.00'),
+            frecuencia='mensual',
+            departamento=self.depto_th,
+            creado_por=self.user_jefe_th,
+        )
+
+    def test_evaluar_completitud_y_api_ficha_018(self):
+        from documentos.services.indicadores_resultados import evaluar_completitud_ficha_018
+
+        info_inc = evaluar_completitud_ficha_018(self.ind_incompleto)
+        self.assertFalse(info_inc['completa'])
+        self.assertEqual(info_inc['total'], 9)
+        self.assertEqual(info_inc['total_faltantes'], 9)
+        self.assertEqual(info_inc['primer_input_id'], 'f018_umbral')
+
+        # meta_operador='none' no exige umbral_amarillo
+        info_comp = evaluar_completitud_ficha_018(self.ind_completo)
+        self.assertTrue(info_comp['completa'])
+        self.assertEqual(info_comp['total'], 8)
+        self.assertEqual(info_comp['total_faltantes'], 0)
+
+        # Completar vía API devuelve ficha_018.completa == True
+        self.client.force_login(self.user_jefe_ti)
+        resp = self.client.post(
+            reverse('documentos:api_indicador_ficha_018_guardar', args=[self.ind_incompleto.uuid]),
+            data=json.dumps({
+                'anio': 2026,
+                'empresa': 'PTH',
+                'umbral_amarillo': '95',
+                'tendencia_esperada': 'Mayor es mejor',
+                'objetivo_que': 'Disponibilidad',
+                'objetivo_como': 'Monitoreo continuo',
+                'objetivo_para_que': 'Continuidad operativa',
+                'glosario': 'A / B * 100',
+                'fuente_datos': 'Zabbix',
+                'responsable_planes_accion': 'Jefe TI',
+                'impacto_resultado': 'Sistemas críticos',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['ok'])
+        self.assertTrue(data['ficha_018']['completa'])
+        self.assertEqual(data['ficha_018']['total_faltantes'], 0)
+
+    def test_detalle_fab_visible_e_inactivo(self):
+        self.client.force_login(self.user_jefe_ti)
+
+        r_inc = self.client.get(reverse('documentos:indicador_detalle', args=[self.ind_incompleto.uuid]))
+        self.assertEqual(r_inc.status_code, 200)
+        html_inc = r_inc.content.decode('utf-8')
+        self.assertIn('id="ind-fab-ficha-wrap"', html_inc)
+        self.assertIn('href="#sec-ficha-018"', html_inc)
+        self.assertIn('data-completa="false"', html_inc)
+
+        r_comp = self.client.get(reverse('documentos:indicador_detalle', args=[self.ind_completo.uuid]))
+        self.assertEqual(r_comp.status_code, 200)
+        html_comp = r_comp.content.decode('utf-8')
+        self.assertIn('id="ind-fab-ficha-wrap"', html_comp)
+        self.assertIn('data-completa="true"', html_comp)
+        self.assertIn('Completa ✓', html_comp)
+
+    def test_lista_filtro_ficha_y_aislamiento(self):
+        self.client.force_login(self.user_jefe_ti)
+        url_lista = reverse('documentos:indicadores_lista')
+
+        r_inc = self.client.get(url_lista, {'ficha': 'incompleta'})
+        self.assertEqual(r_inc.status_code, 200)
+        self.assertContains(r_inc, self.ind_incompleto.nombre)
+        self.assertNotContains(r_inc, self.ind_completo.nombre)
+        self.assertNotContains(r_inc, self.ind_ajeno.nombre)
+
+        r_comp = self.client.get(url_lista, {'ficha': 'completa'})
+        self.assertEqual(r_comp.status_code, 200)
+        self.assertContains(r_comp, self.ind_completo.nombre)
+        self.assertNotContains(r_comp, self.ind_incompleto.nombre)
+        self.assertNotContains(r_comp, self.ind_ajeno.nombre)
+
+    def test_dashboard_inicio_jefe_y_trabajador(self):
+        from django.utils import timezone
+
+        hoy = timezone.localdate()
+        # Crear racha de 3 rojos en ind_incompleto (meses previos o año anterior para no chocar)
+        anio_prev = hoy.year - 1
+        for mes, val in ((10, 80), (11, 78), (12, 75)):
+            registrar_medicion_periodo(
+                self.ind_incompleto,
+                usuario=self.user_jefe_ti,
+                anio=anio_prev,
+                numero_periodo=mes,
+                valor_numerador=val,
+                valor_denominador=100,
+                empresa='PTH',
+            )
+
+        self.client.force_login(self.user_jefe_ti)
+        r_jefe = self.client.get(reverse('autenticacion:dashboard'))
+        self.assertEqual(r_jefe.status_code, 200)
+        pendientes = r_jefe.context['pendientes_items']
+        claves_pend = [p['clave'] for p in pendientes]
+        self.assertIn('ind_racha_critica', claves_pend)
+        self.assertIn('ind_pendientes_medir', claves_pend)
+        self.assertNotIn('ind_fichas_incompletas', claves_pend)
+        self.assertContains(r_jefe, 'Seguimiento de Indicadores')
+        self.assertContains(r_jefe, '?ficha=incompleta')
+        self.assertNotContains(r_jefe, self.ind_ajeno.nombre)
+
+        # Usuario trabajador sin jefatura no ve seguimiento ni indicadores ajenos
+        self.client.force_login(self.user_trabajador)
+        r_trab = self.client.get(reverse('autenticacion:dashboard'))
+        self.assertEqual(r_trab.status_code, 200)
+        self.assertIsNone(r_trab.context['seguimiento_indicadores'])
+        self.assertNotContains(r_trab, 'Seguimiento de Indicadores')
+        self.assertNotContains(r_trab, self.ind_ajeno.nombre)
+        self.assertNotContains(r_trab, self.ind_incompleto.nombre)
+
+    def test_ficha_solo_espacios_y_porcentajes_sin_barra_fantasma(self):
+        from documentos.services.indicadores_resultados import (
+            _porcentajes_enteros_exactos,
+            evaluar_completitud_ficha_018,
+            q_ficha_018_incompleta,
+        )
+
+        self.ind_completo.glosario = '   '
+        self.ind_completo.save(update_fields=['glosario'])
+
+        self.assertFalse(evaluar_completitud_ficha_018(self.ind_completo)['completa'])
+        self.assertTrue(
+            Indicador.objects.filter(q_ficha_018_incompleta(), pk=self.ind_completo.pk).exists()
+        )
+
+        p1 = _porcentajes_enteros_exactos((1, 1, 1, 0))
+        self.assertEqual(sum(p1), 100)
+        self.assertEqual(p1[3], 0)
+
+        p2 = _porcentajes_enteros_exactos((2, 2, 2, 0))
+        self.assertEqual(sum(p2), 100)
+        self.assertEqual(p2[3], 0)
+
+        self.assertEqual(_porcentajes_enteros_exactos((0, 0, 0, 0)), (0, 0, 0, 0))

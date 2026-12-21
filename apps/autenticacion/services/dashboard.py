@@ -64,7 +64,13 @@ def _construir_estados_resumen(resumen_docs: dict) -> list[dict]:
     return salida
 
 
-def _construir_pendientes_atencion(user, perfil, solicitudes_descarga_pend: int) -> list[dict]:
+def _construir_pendientes_atencion(
+    user,
+    perfil,
+    solicitudes_descarga_pend: int,
+    *,
+    seguimiento_indicadores: dict | None = None,
+) -> list[dict]:
     items = []
     aprobs_doc = SolicitudAprobacionDocumento.objects.filter(
         aprobador=user, estado='pendiente',
@@ -138,6 +144,25 @@ def _construir_pendientes_atencion(user, perfil, solicitudes_descarga_pend: int)
                 'tono': 'danger',
                 'url': reverse('documentos:mis_documentos'),
             })
+    if seguimiento_indicadores:
+        if seguimiento_indicadores.get('en_racha_critica'):
+            items.append({
+                'clave': 'ind_racha_critica',
+                'label': 'Indicadores en racha crítica (abrir NC)',
+                'count': seguimiento_indicadores['en_racha_critica'],
+                'icono': 'fa-triangle-exclamation',
+                'tono': 'danger',
+                'url': seguimiento_indicadores['url_racha_o_lista'],
+            })
+        if seguimiento_indicadores.get('pendientes_medir'):
+            items.append({
+                'clave': 'ind_pendientes_medir',
+                'label': 'Indicadores pendientes por medir',
+                'count': seguimiento_indicadores['pendientes_medir'],
+                'icono': 'fa-calendar-xmark',
+                'tono': 'warning',
+                'url': seguimiento_indicadores['url_lista'],
+            })
     return items
 
 
@@ -192,25 +217,34 @@ def _construir_pulso_indicadores(perfil) -> dict:
             'pct_cumplimiento': 0, 'url': reverse('documentos:indicadores_lista'),
         }
 
-    ultimas_por_ind: dict[int, bool | None] = {}
-    for ind_id, cumple in (
+    ultimas_por_ind: dict[int, tuple[str, bool | None]] = {}
+    for ind_id, sem, cumple in (
         MedicionIndicador.objects
         .filter(indicador_id__in=ids)
         .order_by('-periodo_fin', '-id')
-        .values_list('indicador_id', 'cumple_meta')
+        .values_list('indicador_id', 'semaforo', 'cumple_meta')
     ):
         if ind_id not in ultimas_por_ind:
-            ultimas_por_ind[ind_id] = cumple
+            ultimas_por_ind[ind_id] = (sem, cumple)
 
-    cumplen = sum(1 for v in ultimas_por_ind.values() if v is True)
-    alerta = sum(1 for v in ultimas_por_ind.values() if v is False)
-    medidos = cumplen + alerta
+    verde = amarillo = rojo = 0
+    for sem, cumple in ultimas_por_ind.values():
+        if sem == 'verde' or (not sem and cumple is True):
+            verde += 1
+        elif sem == 'amarillo':
+            amarillo += 1
+        elif sem == 'rojo' or (not sem and cumple is False):
+            rojo += 1
+    medidos = verde + amarillo + rojo
     sin_medicion = max(0, total - medidos)
-    pct_cumplimiento = round((cumplen / medidos) * 100) if medidos else 0
+    pct_cumplimiento = round((verde / medidos) * 100) if medidos else 0
     return {
         'total': total,
-        'cumplen': cumplen,
-        'alerta': alerta,
+        'verde': verde,
+        'amarillo': amarillo,
+        'rojo': rojo,
+        'cumplen': verde,
+        'alerta': amarillo + rojo,
         'sin_medicion': sin_medicion,
         'pct_cumplimiento': pct_cumplimiento,
         'url': reverse('documentos:indicadores_lista'),
@@ -401,7 +435,27 @@ def construir_contexto_dashboard(user, perfil, *, sin_cedula: bool = False) -> d
         for t in tipos_raw
     ]
 
-    pendientes_items = _construir_pendientes_atencion(user, perfil, solicitudes_pendientes)
+    from documentos.services.indicadores_resultados import (
+        construir_seguimiento_indicadores_dashboard,
+    )
+
+    seguimiento_indicadores = construir_seguimiento_indicadores_dashboard(user, perfil)
+    pulso_indicadores = (
+        seguimiento_indicadores
+        if seguimiento_indicadores is not None
+        else {
+            'total': 0, 'verde': 0, 'amarillo': 0, 'rojo': 0,
+            'cumplen': 0, 'alerta': 0, 'sin_medicion': 0,
+            'pct_cumplimiento': 0, 'url': reverse('documentos:indicadores_lista'),
+        }
+    )
+
+    pendientes_items = _construir_pendientes_atencion(
+        user,
+        perfil,
+        solicitudes_pendientes,
+        seguimiento_indicadores=seguimiento_indicadores,
+    )
     total_pendientes_atencion = sum(it['count'] for it in pendientes_items)
 
     return {
@@ -425,7 +479,8 @@ def construir_contexto_dashboard(user, perfil, *, sin_cedula: bool = False) -> d
         'ultimas_versiones': ultimas_versiones,
         'logs_recientes': logs_recientes,
         'pulso_contexto': _construir_pulso_contexto(perfil),
-        'pulso_indicadores': _construir_pulso_indicadores(perfil),
+        'pulso_indicadores': pulso_indicadores,
+        'seguimiento_indicadores': seguimiento_indicadores,
         'accesos_rapidos': _construir_accesos_rapidos(perfil, user),
         'sin_cedula': sin_cedula,
     }

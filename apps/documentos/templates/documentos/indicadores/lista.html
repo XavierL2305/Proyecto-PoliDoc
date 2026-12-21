@@ -117,11 +117,31 @@
       <option value="todos" {% if estado_filter == 'todos' %}selected{% endif %}>Todos</option>
     </select>
   </div>
+  <div class="form-group" style="margin:0; flex:0 1 145px;">
+    <label class="form-label" for="id_ficha">Ficha FOR-018</label>
+    <select id="id_ficha" name="ficha" class="form-input form-select">
+      <option value="" {% if not ficha_filter %}selected{% endif %}>Todas</option>
+      <option value="incompleta" {% if ficha_filter == 'incompleta' %}selected{% endif %}>Incompletas</option>
+      <option value="completa" {% if ficha_filter == 'completa' %}selected{% endif %}>Completas</option>
+    </select>
+  </div>
   <button type="submit" class="btn btn--primary btn--sm"><i class="fa-solid fa-filter"></i> Filtrar</button>
   {% if hay_filtros %}
   <a href="{% url 'documentos:indicadores_lista' %}?vista={{ vista }}" class="btn btn--ghost btn--sm">Limpiar</a>
   {% endif %}
 </form>
+
+{% if puede_gestionar and total_fichas_incompletas > 0 and ficha_filter != 'incompleta' %}
+<div class="alert alert--warning" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.65rem; margin-bottom:.9rem; padding:.65rem .95rem;">
+  <span style="font-size:.85rem;">
+    <i class="fa-solid fa-sliders"></i>
+    Tienes <strong>{{ total_fichas_incompletas }}</strong> indicador{{ total_fichas_incompletas|pluralize:"es" }} con Ficha Técnica <strong>SGC-FOR-018</strong> pendiente de completar.
+  </span>
+  <a href="?vista={{ vista }}&ficha=incompleta" class="btn btn--ghost btn--sm" style="white-space:nowrap;">
+    Ver solo incompletas <i class="fa-solid fa-arrow-right"></i>
+  </a>
+</div>
+{% endif %}
 
 <div class="ind-view-bar">
   <div class="ind-view-meta">
@@ -140,11 +160,11 @@
     </button>
     {% endif %}
     <a class="btn btn--sm {% if vista == 'agrupado' %}btn--primary{% else %}btn--ghost{% endif %}"
-       href="?vista=agrupado&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">
+       href="?vista=agrupado&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">
       <i class="fa-solid fa-sitemap"></i> Agrupado
     </a>
     <a class="btn btn--sm {% if vista == 'tabla' %}btn--primary{% else %}btn--ghost{% endif %}"
-       href="?vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">
+       href="?vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">
       <i class="fa-solid fa-table-list"></i> Tabla plana
     </a>
   </div>
@@ -218,6 +238,11 @@
                       {% elif ind.ultimo_semaforo == 'verde' %}<span class="badge badge--success" style="margin-top:.2rem;">Verde</span>
                       {% elif ind.ultimo_semaforo == 'amarillo' %}<span class="badge badge--warning" style="margin-top:.2rem;">Amarillo</span>
                       {% elif ind.ultimo_semaforo == 'rojo' %}<span class="badge badge--danger" style="margin-top:.2rem;">Rojo</span>{% endif %}
+                      {% if not ind.ficha_018_info.completa and ind.puede_editar_usuario %}
+                      <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}#sec-ficha-018" class="badge badge--warning" style="margin-top:.2rem; text-decoration:none;" title="Completar Ficha Técnica SGC-FOR-018">
+                        FOR-018 pendiente ({{ ind.ficha_018_info.total_faltantes }})
+                      </a>
+                      {% endif %}
                       <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
                     </td>
                     <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
@@ -300,6 +325,11 @@
               {% elif ind.ultimo_semaforo == 'verde' %}<span class="badge badge--success" style="margin-top:.2rem;">Verde</span>
               {% elif ind.ultimo_semaforo == 'amarillo' %}<span class="badge badge--warning" style="margin-top:.2rem;">Amarillo</span>
               {% elif ind.ultimo_semaforo == 'rojo' %}<span class="badge badge--danger" style="margin-top:.2rem;">Rojo</span>{% endif %}
+              {% if not ind.ficha_018_info.completa and ind.puede_editar_usuario %}
+              <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}#sec-ficha-018" class="badge badge--warning" style="margin-top:.2rem; text-decoration:none;" title="Completar Ficha Técnica SGC-FOR-018">
+                FOR-018 pendiente ({{ ind.ficha_018_info.total_faltantes }})
+              </a>
+              {% endif %}
               <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
             </td>
             <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
@@ -341,11 +371,11 @@
   {% if page_obj.has_other_pages %}
   <div style="display:flex; justify-content:center; gap:.5rem; margin-top:1rem;">
     {% if page_obj.has_previous %}
-    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Anterior</a>
+    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">Anterior</a>
     {% endif %}
     <span style="align-self:center; font-size:.85rem; color:var(--color-muted);">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
     {% if page_obj.has_next %}
-    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}">Siguiente</a>
+    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">Siguiente</a>
     {% endif %}
   </div>
   {% endif %}

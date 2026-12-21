@@ -1,0 +1,99 @@
+{% if seguimiento_indicadores %}
+<section class="section-card dash-ind-card" aria-label="Seguimiento de indicadores de gestión">
+  <div class="section-header">
+    <h3>
+      <i class="fa-solid fa-chart-line" style="color: var(--color-success);" aria-hidden="true"></i>
+      Seguimiento de Indicadores
+      <span class="badge badge--secondary">{{ seguimiento_indicadores.total }} activo{{ seguimiento_indicadores.total|pluralize:"s" }}</span>
+    </h3>
+    <div class="dash-ind-actions">
+      <a href="{{ seguimiento_indicadores.url_matriz }}" class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-table-cells" aria-hidden="true"></i> Matriz 6.2 ({{ seguimiento_indicadores.codigo_matriz }})
+      </a>
+      <a href="{{ seguimiento_indicadores.url_lista }}" class="btn btn--ghost btn--sm">
+        Ver todos <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+      </a>
+    </div>
+  </div>
+
+  <div class="section-body dash-ind-body">
+    {% if seguimiento_indicadores.total > 0 %}
+    <div class="dash-ind-sem-wrap">
+      <div class="dash-stacked-bar" role="img" aria-label="Distribución de semáforo de indicadores">
+        {% if seguimiento_indicadores.pct_verde > 0 %}
+        <div style="width: {{ seguimiento_indicadores.pct_verde }}%; background:#10B981;" title="Verde: {{ seguimiento_indicadores.verde }}"></div>
+        {% endif %}
+        {% if seguimiento_indicadores.pct_amarillo > 0 %}
+        <div style="width: {{ seguimiento_indicadores.pct_amarillo }}%; background:#F59E0B;" title="Amarillo: {{ seguimiento_indicadores.amarillo }}"></div>
+        {% endif %}
+        {% if seguimiento_indicadores.pct_rojo > 0 %}
+        <div style="width: {{ seguimiento_indicadores.pct_rojo }}%; background:#EF4444;" title="Rojo: {{ seguimiento_indicadores.rojo }}"></div>
+        {% endif %}
+        {% if seguimiento_indicadores.pct_sin_medicion > 0 %}
+        <div style="width: {{ seguimiento_indicadores.pct_sin_medicion }}%; background:var(--color-border);" title="Sin medir: {{ seguimiento_indicadores.sin_medicion }}"></div>
+        {% endif %}
+      </div>
+      <div class="dash-ind-sem-legend">
+        <span><span class="dash-dot" style="background:#10B981;"></span> Verde: <strong>{{ seguimiento_indicadores.verde }}</strong></span>
+        <span><span class="dash-dot" style="background:#F59E0B;"></span> Amarillo: <strong>{{ seguimiento_indicadores.amarillo }}</strong></span>
+        <span><span class="dash-dot" style="background:#EF4444;"></span> Rojo: <strong>{{ seguimiento_indicadores.rojo }}</strong></span>
+        <span><span class="dash-dot" style="background:var(--color-border);"></span> Sin medir: <strong>{{ seguimiento_indicadores.sin_medicion }}</strong></span>
+      </div>
+    </div>
+
+    {% if seguimiento_indicadores.prioritarios %}
+    <div class="dash-ind-list">
+      {% for it in seguimiento_indicadores.prioritarios %}
+      <a href="{{ it.accion_url }}" class="dash-ind-row">
+        <div class="dash-ind-row-main">
+          <span class="dash-dot" style="background: {{ it.semaforo_color }};" aria-hidden="true"></span>
+          <div class="dash-ind-row-text">
+            <span class="dash-ind-name">
+              {{ it.nombre }}
+              {% if it.departamento_codigo %}
+              <span class="badge badge--secondary dash-ind-depto">{{ it.departamento_codigo }}</span>
+              {% endif %}
+            </span>
+            <span class="dash-ind-meta">{{ it.detalle_txt }}</span>
+          </div>
+        </div>
+        <div class="dash-ind-row-side">
+          {% if it.sparkline_bars %}
+          <svg class="dash-ind-spark" viewBox="0 0 54 18" width="54" height="18" aria-hidden="true">
+            {% for b in it.sparkline_bars %}
+            <rect x="{{ b.x }}" y="{{ b.y }}" width="7" height="{{ b.h }}" rx="1.5" fill="{{ b.color }}"></rect>
+            {% endfor %}
+          </svg>
+          {% endif %}
+          <span class="badge badge--{{ it.accion_tono }}">{{ it.accion_label }}</span>
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="dash-ind-ok">
+      <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+      <span>Todos los indicadores activos están al día y en meta.</span>
+    </div>
+    {% endif %}
+
+    {% if seguimiento_indicadores.fichas_incompletas > 0 %}
+    <div class="dash-ind-ficha-strip">
+      <span>
+        <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+        Tienes <strong>{{ seguimiento_indicadores.fichas_incompletas }}</strong> indicador{{ seguimiento_indicadores.fichas_incompletas|pluralize:"es" }} con Ficha <strong>SGC-FOR-018</strong> incompleta.
+      </span>
+      <a href="{{ seguimiento_indicadores.url_incompletas }}" class="dash-ind-ficha-link">
+        Completar ahora <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+      </a>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="empty-state" style="padding:1.25rem;">
+      <i class="fa-solid fa-chart-line" aria-hidden="true"></i>
+      <p style="margin:0; font-size:.86rem;">Aún no hay indicadores activos registrados en tu alcance.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

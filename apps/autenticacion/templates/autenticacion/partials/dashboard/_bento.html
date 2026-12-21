@@ -88,6 +88,12 @@
     </div>
     {% endif %}
 
+    {% if seguimiento_indicadores %}
+    <div class="dash-bento-span-12">
+      {% include 'autenticacion/partials/dashboard/_seguimiento_indicadores.html' %}
+    </div>
+    {% endif %}
+
     <div class="dash-bento-span-8">
       {% include 'autenticacion/partials/dashboard/_tabla_documentos.html' %}
     </div>
