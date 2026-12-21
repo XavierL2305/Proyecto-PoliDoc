@@ -8,8 +8,9 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.db.models import Count, Q
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from auditoria.middleware import get_client_ip, resolver_ip_cliente
@@ -17,7 +18,15 @@ from auditoria.services import registrar_log_iso
 
 from .cache_utils import departamentos_activos, empresas_activas
 from .jefatura import departamentos_jefados
-from .models import Departamento, Empresa, Indicador, IndicadorDPR, MedicionIndicador
+from .models import (
+    Departamento,
+    Empresa,
+    FilaMatrizObjetivos,
+    Indicador,
+    IndicadorDPR,
+    MatrizObjetivosCalidad,
+    MedicionIndicador,
+)
 from .services.cambios_estado import es_jefe_gg
 from .services.dpr import serializar_indicador
 from .services.empresas import agrupar_indicadores_por_empresa_y_depto
@@ -296,11 +305,48 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
     return limpios, errores
 
 
+def _recalcular_mediciones_indicador(ind):
+    """Recalcula resultado, cumplimiento y semáforo de mediciones existentes."""
+    meds_upd = []
+    for m in MedicionIndicador.objects.filter(indicador=ind):
+        calc, cumple = ind.evaluar(m.valor_numerador, m.valor_denominador)
+        nuevo_sem = ind.evaluar_semaforo(calc)
+        if m.valor_calculado != calc or m.cumple_meta != cumple or m.semaforo != nuevo_sem:
+            m.valor_calculado = calc
+            m.cumple_meta = cumple
+            m.semaforo = nuevo_sem
+            meds_upd.append(m)
+    if meds_upd:
+        MedicionIndicador.objects.bulk_update(meds_upd, ['valor_calculado', 'cumple_meta', 'semaforo'])
+
+
 def _marcar_permisos_edicion(indicadores, editables):
+    from .services.indicadores_resultados import evaluar_racha_rojos
+
+    ids = [ind.id for ind in indicadores]
+    ultimas_por_ind = {}
+    if ids:
+        for med in (
+            MedicionIndicador.objects
+            .filter(indicador_id__in=ids)
+            .order_by('indicador_id', '-periodo_fin', '-id')
+        ):
+            ultimas_por_ind.setdefault(med.indicador_id, med)
+
     for ind in indicadores:
         ind.puede_editar_usuario = (
             editables is None or ind.departamento_id in editables
         )
+        ult = ultimas_por_ind.get(ind.id)
+        ind.ultima_medicion = ult
+        ind.ultimo_semaforo = ult.semaforo if ult else ''
+        if ult and (ult.semaforo == 'rojo' or (not ult.semaforo and ult.cumple_meta is False)):
+            racha_info = evaluar_racha_rojos(ind)
+            ind.en_alerta_3_rojos = racha_info['en_alerta']
+            ind.racha_rojos = racha_info['racha_rojos']
+        else:
+            ind.en_alerta_3_rojos = False
+            ind.racha_rojos = 0
 
 
 @login_required(login_url='/login/')
@@ -530,6 +576,7 @@ def indicador_editar(request, indicador_uuid):
                     f'Ya existe otro indicador con el nombre "{limpios["nombre"]}".',
                 )
             else:
+                _recalcular_mediciones_indicador(ind)
                 _auditar_indicador(request, ind, 'indicador_editado')
                 messages.success(request, f'Indicador "{ind.nombre}" actualizado.')
                 return redirect('documentos:indicador_detalle', indicador_uuid=ind.uuid)
@@ -564,7 +611,14 @@ def indicador_editar(request, indicador_uuid):
 
 @login_required(login_url='/login/')
 def indicador_detalle(request, indicador_uuid):
-    """Ficha del indicador: restringida a jefes del departamento y admins."""
+    """Ficha del indicador: captura periódica, semáforo, SGC-FOR-018 y enlace a SGC-FOR-010."""
+    from .services.indicadores_resultados import (
+        Indicador_fmt_num,
+        _empresa_por_defecto_indicador,
+        evaluar_racha_rojos,
+        periodos_frecuencia,
+    )
+
     if not puede_acceder_indicadores(request.user):
         messages.error(
             request,
@@ -573,14 +627,30 @@ def indicador_detalle(request, indicador_uuid):
         return redirect('documentos:mis_documentos')
 
     ind = get_object_or_404(
-        Indicador.objects.select_related('departamento', 'creado_por'),
+        Indicador.objects.select_related('departamento', 'departamento__empresa', 'creado_por'),
         uuid=indicador_uuid,
     )
     if not puede_ver_indicador(request.user, ind):
         messages.error(request, 'Solo puedes consultar indicadores de tu departamento.')
         return redirect('documentos:indicadores_lista')
 
+    anio_actual = timezone.localdate().year
+    raw_anio = (request.GET.get('anio') or '').strip()
+    try:
+        anio_sel = int(raw_anio) if raw_anio else anio_actual
+        if anio_sel < 2020 or anio_sel > 2100:
+            anio_sel = anio_actual
+    except (TypeError, ValueError):
+        anio_sel = anio_actual
+
+    anios_meds = set(
+        MedicionIndicador.objects.filter(indicador=ind)
+        .values_list('periodo_fin__year', flat=True)
+    )
+    anios_disponibles = sorted(anios_meds | {anio_actual - 1, anio_actual, anio_actual + 1, anio_sel})
+
     permitidos = departamentos_visibles_indicadores(request.user)
+    es_propietario_depto = (permitidos is None) or (ind.departamento_id in permitidos)
     usos_qs = IndicadorDPR.objects.filter(indicador=ind).select_related(
         'documento', 'documento__departamento',
     )
@@ -589,15 +659,71 @@ def indicador_detalle(request, indicador_uuid):
     )
     if permitidos is not None:
         usos_qs = usos_qs.filter(documento__departamento_id__in=permitidos)
-        mediciones_qs = mediciones_qs.filter(
-            Q(documento_dpr__departamento_id__in=permitidos)
-            | Q(documento_dpr__isnull=True)
+        if es_propietario_depto:
+            mediciones_qs = mediciones_qs.filter(
+                Q(documento_dpr__departamento_id__in=permitidos)
+                | Q(documento_dpr__isnull=True)
+            )
+        else:
+            mediciones_qs = mediciones_qs.filter(documento_dpr__departamento_id__in=permitidos)
+
+    empresa_default = _empresa_por_defecto_indicador(ind)
+    mediciones_anio_qs = mediciones_qs.filter(
+        Q(anio=anio_sel) | Q(anio__isnull=True, periodo_fin__year=anio_sel)
+    )
+    if empresa_default:
+        mediciones_anio_qs = mediciones_anio_qs.filter(Q(empresa=empresa_default) | Q(empresa=''))
+    mediciones_anio = list(mediciones_anio_qs.order_by('periodo_fin', 'id'))
+    med_por_periodo = {}
+    for m in mediciones_anio:
+        if m.numero_periodo:
+            med_por_periodo[m.numero_periodo] = m
+        else:
+            med_por_periodo[m.periodo_fin.month] = m
+
+    periodos_grid = []
+    serie_grafico = []
+    for p in periodos_frecuencia(ind.frecuencia, anio_sel):
+        med = med_por_periodo.get(p['numero'])
+        periodos_grid.append({
+            **p,
+            'medicion': med,
+            'valor_fmt': Indicador_fmt_num(med.valor_calculado) if med else '',
+        })
+        serie_grafico.append({
+            'numero': p['numero'],
+            'etiqueta': p['etiqueta_corta'],
+            'valor': float(med.valor_calculado) if (med and med.valor_calculado is not None) else None,
+            'semaforo': med.semaforo if med else '',
+        })
+
+    racha_info = evaluar_racha_rojos(ind, empresa=empresa_default)
+    if permitidos is not None and not es_propietario_depto:
+        from .services.registros import registros_visibles
+
+        visibles_ids = set(
+            registros_visibles(request.user).values_list('id', flat=True)
         )
+        racha_info['ncs_historial'] = [
+            nc for nc in racha_info['ncs_historial'] if nc.id in visibles_ids
+        ]
+        if racha_info['nc_activa'] and racha_info['nc_activa'].id not in visibles_ids:
+            racha_info['nc_activa'] = None
+    ultima_med = mediciones_qs.first()
 
     return render(request, 'documentos/indicadores/detalle.html', {
         'indicador': ind,
         'usos': usos_qs.order_by('documento__codigo'),
         'mediciones': mediciones_qs[:25],
+        'anio_sel': anio_sel,
+        'anios_disponibles': anios_disponibles,
+        'periodos_grid': periodos_grid,
+        'serie_grafico': serie_grafico,
+        'alertas_estrategicas': ind.alertas_estrategicas(),
+        'racha_info': racha_info,
+        'ultima_medicion': ultima_med,
+        'empresa_default': empresa_default,
+        'requiere_denominador': ind.tipo_calculo in ('porcentaje', 'ratio'),
         'puede_gestionar': puede_editar_indicador(request.user, ind),
     })
 
@@ -739,8 +865,412 @@ def api_indicador_editar(request, indicador_uuid):
             status=409,
         )
 
+    _recalcular_mediciones_indicador(ind)
     _auditar_indicador(request, ind, 'indicador_editado_inline', detalles={'cambios': cambios})
     return JsonResponse(
         {'ok': True, 'indicador': serializar_indicador(ind, puede_editar=True)},
         status=200,
     )
+
+
+def _serializar_racha_info(racha_info):
+    nc = racha_info.get('nc_activa')
+    return {
+        'racha_rojos': racha_info['racha_rojos'],
+        'en_alerta': racha_info['en_alerta'],
+        'requiere_nc': racha_info['requiere_nc'],
+        'nc_activa_uuid': str(nc.uuid) if nc else None,
+        'nc_activa_codigo': (nc.respuestas or {}).get('nc_numero', nc.codigo) if nc else None,
+    }
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_indicador_medicion_guardar(request, indicador_uuid):
+    """Registra o actualiza una medición periódica del indicador."""
+    from .services.indicadores_resultados import Indicador_fmt_num, registrar_medicion_periodo
+
+    if not puede_gestionar_indicadores(request.user):
+        return JsonResponse({'ok': False, 'error': 'Solo los jefes de departamento pueden registrar mediciones.'}, status=403)
+
+    ind = get_object_or_404(Indicador.objects.select_related('departamento', 'departamento__empresa'), uuid=indicador_uuid)
+    if not puede_editar_indicador(request.user, ind):
+        return JsonResponse({'ok': False, 'error': 'Solo puedes registrar mediciones en indicadores de tu departamento.'}, status=403)
+
+    payload, err_parse = _parsear_payload_indicador(request)
+    if err_parse:
+        return JsonResponse({'ok': False, 'error': err_parse}, status=400)
+
+    try:
+        med, racha_info = registrar_medicion_periodo(
+            ind,
+            usuario=request.user,
+            anio=payload.get('anio'),
+            numero_periodo=payload.get('numero_periodo'),
+            valor_numerador=payload.get('valor_numerador'),
+            valor_denominador=payload.get('valor_denominador'),
+            valor_directo=payload.get('valor_directo'),
+            empresa=payload.get('empresa') or '',
+            observaciones=payload.get('observaciones') or '',
+        )
+    except ValueError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+
+    _auditar_indicador(
+        request, ind, 'indicador_medicion_registrada',
+        detalles={
+            'medicion_id': med.id,
+            'anio': med.anio,
+            'numero_periodo': med.numero_periodo,
+            'valor_calculado': str(med.valor_calculado),
+            'semaforo': med.semaforo,
+        },
+    )
+    return JsonResponse({
+        'ok': True,
+        'medicion': {
+            'id': med.id,
+            'anio': med.anio,
+            'numero_periodo': med.numero_periodo,
+            'valor_numerador': str(med.valor_numerador) if med.valor_numerador is not None else '',
+            'valor_denominador': str(med.valor_denominador) if med.valor_denominador is not None else '',
+            'valor_calculado': float(med.valor_calculado) if med.valor_calculado is not None else None,
+            'valor_fmt': Indicador_fmt_num(med.valor_calculado),
+            'cumple_meta': med.cumple_meta,
+            'semaforo': med.semaforo,
+            'observaciones': med.observaciones,
+        },
+        'racha': _serializar_racha_info(racha_info),
+    })
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_indicador_medicion_eliminar(request, indicador_uuid, medicion_id):
+    """Elimina una medición registrada del indicador."""
+    from .services.indicadores_resultados import evaluar_racha_rojos
+
+    if not puede_gestionar_indicadores(request.user):
+        return JsonResponse({'ok': False, 'error': 'Sin permisos.'}, status=403)
+
+    ind = get_object_or_404(Indicador, uuid=indicador_uuid)
+    if not puede_editar_indicador(request.user, ind):
+        return JsonResponse({'ok': False, 'error': 'Solo puedes modificar indicadores de tu departamento.'}, status=403)
+
+    med = get_object_or_404(MedicionIndicador, pk=medicion_id, indicador=ind)
+    detalles = {'medicion_id': med.id, 'anio': med.anio, 'numero_periodo': med.numero_periodo}
+    med.delete()
+    _auditar_indicador(request, ind, 'indicador_medicion_eliminada', detalles=detalles)
+    return JsonResponse({'ok': True, 'racha': _serializar_racha_info(evaluar_racha_rojos(ind))})
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_indicador_ficha_018_guardar(request, indicador_uuid):
+    """Actualiza los metadatos técnicos de SGC-FOR-018 y el umbral amarillo del indicador."""
+    if not puede_gestionar_indicadores(request.user):
+        return JsonResponse({'ok': False, 'error': 'Sin permisos.'}, status=403)
+
+    ind = get_object_or_404(Indicador, uuid=indicador_uuid)
+    if not puede_editar_indicador(request.user, ind):
+        return JsonResponse({'ok': False, 'error': 'Solo puedes editar indicadores de tu departamento.'}, status=403)
+
+    payload, err_parse = _parsear_payload_indicador(request)
+    if err_parse:
+        return JsonResponse({'ok': False, 'error': err_parse}, status=400)
+
+    raw_umbral = payload.get('umbral_amarillo')
+    if raw_umbral in (None, ''):
+        umbral_dec = None
+    else:
+        try:
+            umbral_dec = Decimal(str(raw_umbral).strip().replace(',', '.'))
+            if not umbral_dec.is_finite() or abs(umbral_dec) >= Decimal('10000000000'):
+                raise InvalidOperation()
+        except (InvalidOperation, ValueError, TypeError):
+            return JsonResponse({'ok': False, 'error': 'El umbral amarillo debe ser un número válido.'}, status=400)
+
+    if umbral_dec is not None and ind.meta_valor is not None and ind.meta_operador != 'none':
+        if ind.meta_operador == 'gte' and umbral_dec >= ind.meta_valor:
+            return JsonResponse(
+                {'ok': False, 'error': 'Para metas "mayor o igual (≥)", el umbral amarillo debe ser menor que la meta.'},
+                status=400,
+            )
+        if ind.meta_operador == 'lte' and umbral_dec <= ind.meta_valor:
+            return JsonResponse(
+                {'ok': False, 'error': 'Para metas "menor o igual (≤)", el umbral amarillo debe ser mayor que la meta.'},
+                status=400,
+            )
+        if ind.meta_operador == 'eq' and umbral_dec < 0:
+            return JsonResponse(
+                {'ok': False, 'error': 'Para metas "igual (=)", la tolerancia amarilla debe ser mayor o igual a 0.'},
+                status=400,
+            )
+
+    from .services.indicadores_resultados import _empresa_por_defecto_indicador, evaluar_racha_rojos
+
+    ind.umbral_amarillo = umbral_dec
+    ind.objetivo_que = str(payload.get('objetivo_que') or '').strip()[:2000]
+    ind.objetivo_como = str(payload.get('objetivo_como') or '').strip()[:2000]
+    ind.objetivo_para_que = str(payload.get('objetivo_para_que') or '').strip()[:2000]
+    ind.glosario = str(payload.get('glosario') or '').strip()[:3000]
+    ind.fuente_datos = str(payload.get('fuente_datos') or '').strip()[:300]
+    ind.impacto_resultado = str(payload.get('impacto_resultado') or '').strip()[:2000]
+    ind.tendencia_esperada = str(payload.get('tendencia_esperada') or '').strip()[:250]
+    ind.responsable_planes_accion = str(payload.get('responsable_planes_accion') or '').strip()[:200]
+    ind.save()
+
+    _recalcular_mediciones_indicador(ind)
+    emp_eff = str(payload.get('empresa') or '').strip().upper() or _empresa_por_defecto_indicador(ind)
+    try:
+        anio_req = int(payload.get('anio') or timezone.localdate().year)
+    except (TypeError, ValueError):
+        anio_req = timezone.localdate().year
+    meds_sem_qs = MedicionIndicador.objects.filter(
+        indicador=ind,
+    ).filter(Q(anio=anio_req) | Q(anio__isnull=True, periodo_fin__year=anio_req))
+    if emp_eff:
+        meds_sem_qs = meds_sem_qs.filter(Q(empresa=emp_eff) | Q(empresa=''))
+    mediciones_semaforo = {
+        str(m.numero_periodo or m.periodo_fin.month): m.semaforo
+        for m in meds_sem_qs
+    }
+
+    _auditar_indicador(request, ind, 'indicador_ficha_018_actualizada')
+    return JsonResponse({
+        'ok': True,
+        'rango_display': ind.rango_display(),
+        'alertas': ind.alertas_estrategicas(),
+        'mediciones_semaforo': mediciones_semaforo,
+        'racha': _serializar_racha_info(evaluar_racha_rojos(ind, empresa=emp_eff)),
+    })
+
+
+@login_required(login_url='/login/')
+@require_GET
+def indicador_descargar_for_018(request, indicador_uuid, formato):
+    """Genera y descarga la ficha oficial SGC-FOR-018 en XLSX o PDF."""
+    from .services.indicadores_export import generar_sgc_for_018_pdf, generar_sgc_for_018_xlsx
+
+    if not puede_acceder_indicadores(request.user):
+        messages.error(request, 'Solo los jefes de departamento pueden acceder a SGC-FOR-018.')
+        return redirect('documentos:mis_documentos')
+
+    ind = get_object_or_404(Indicador.objects.select_related('departamento', 'departamento__empresa'), uuid=indicador_uuid)
+    if not puede_ver_indicador(request.user, ind):
+        messages.error(request, 'No tienes acceso a este indicador.')
+        return redirect('documentos:indicadores_lista')
+
+    fmt = (formato or '').strip().lower()
+    if fmt not in ('xlsx', 'pdf'):
+        messages.error(request, 'Formato no válido. Usa xlsx o pdf.')
+        return redirect('documentos:indicador_detalle', indicador_uuid=ind.uuid)
+
+    try:
+        anio = int(request.GET.get('anio') or timezone.localdate().year)
+    except (TypeError, ValueError):
+        anio = timezone.localdate().year
+
+    from .services.indicadores_resultados import _empresa_por_defecto_indicador
+
+    emp_eff = _empresa_por_defecto_indicador(ind)
+    try:
+        if fmt == 'xlsx':
+            contenido = generar_sgc_for_018_xlsx(ind, anio, empresa=emp_eff)
+            ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        else:
+            contenido = generar_sgc_for_018_pdf(ind, anio, empresa=emp_eff)
+            ctype = 'application/pdf'
+    except Exception as exc:  # noqa: BLE001
+        logger.error('Error exportando SGC-FOR-018 (%s) de %s: %s', fmt, ind.uuid, exc)
+        messages.error(request, f'No se pudo generar SGC-FOR-018 en {fmt.upper()}.')
+        return redirect('documentos:indicador_detalle', indicador_uuid=ind.uuid)
+
+    _auditar_indicador(request, ind, f'indicador_export_for_018_{fmt}', detalles={'anio': anio})
+    resp = HttpResponse(contenido, content_type=ctype)
+    resp['Content-Disposition'] = f'attachment; filename="SGC-FOR-018_{ind.uuid}_{anio}.{fmt}"'
+    return resp
+
+
+@login_required(login_url='/login/')
+@require_POST
+def indicador_abrir_nc(request, indicador_uuid):
+    """Abre un borrador SGC-FOR-010 prellenado desde el indicador y redirige a editarlo."""
+    from .services.indicadores_resultados import (
+        _empresa_por_defecto_indicador,
+        crear_nc_sgc_for_010_desde_indicador,
+    )
+
+    if not puede_gestionar_indicadores(request.user):
+        messages.error(request, 'Solo los jefes de departamento pueden abrir No Conformidades.')
+        return redirect('documentos:mis_documentos')
+
+    ind = get_object_or_404(Indicador.objects.select_related('departamento', 'departamento__empresa'), uuid=indicador_uuid)
+    if not puede_editar_indicador(request.user, ind):
+        messages.error(request, 'Solo puedes abrir No Conformidades para indicadores de tu departamento.')
+        return redirect('documentos:indicadores_lista')
+
+    try:
+        registro = crear_nc_sgc_for_010_desde_indicador(
+            ind, request.user, empresa=_empresa_por_defecto_indicador(ind),
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect('documentos:indicador_detalle', indicador_uuid=ind.uuid)
+
+    _auditar_indicador(
+        request, ind, 'indicador_nc_abierta',
+        detalles={'registro_uuid': str(registro.uuid), 'nc_numero': (registro.respuestas or {}).get('nc_numero', '')},
+    )
+    messages.success(
+        request,
+        f'Plan de Acción ante No Conformidad ({(registro.respuestas or {}).get("nc_numero", "SGC-FOR-010")}) creado y prellenado.',
+    )
+    return redirect('documentos:registro_editar', registro_uuid=registro.uuid)
+
+
+def _resolver_alcance_matriz(request):
+    from .services.indicadores_resultados import EMPRESAS_VALIDAS
+
+    ve_todos = _es_admin(request.user) or _es_jefe_gg(request.user)
+    deptos_visibles = _departamentos_selector_filtro(request.user)
+    empresas_disp = list(empresas_activas())
+
+    anio_actual = timezone.localdate().year
+    raw_anio = (request.POST.get('anio') or request.GET.get('anio') or '').strip()
+    try:
+        anio = int(raw_anio) if raw_anio else anio_actual
+        if anio < 2020 or anio > 2100:
+            anio = anio_actual
+    except (TypeError, ValueError):
+        anio = anio_actual
+
+    raw_depto = (request.POST.get('departamento') or request.GET.get('departamento') or '').strip()
+    depto_sel = None
+    if ve_todos:
+        if raw_depto.isdigit():
+            depto_sel = Departamento.objects.select_related('empresa').filter(pk=int(raw_depto), activo=True).first()
+    else:
+        if raw_depto.isdigit():
+            depto_sel = next((d for d in deptos_visibles if d.id == int(raw_depto)), None)
+        if depto_sel is None and deptos_visibles:
+            depto_sel = deptos_visibles[0]
+
+    if depto_sel and depto_sel.empresa_id and depto_sel.empresa:
+        raw_emp = depto_sel.empresa.codigo.upper()
+    else:
+        raw_emp = (request.POST.get('empresa') or request.GET.get('empresa') or '').strip().upper()
+    if raw_emp not in EMPRESAS_VALIDAS:
+        raw_emp = 'PTCA'
+
+    return anio, raw_emp, depto_sel, ve_todos, deptos_visibles, empresas_disp
+
+
+@login_required(login_url='/login/')
+def indicadores_matriz_objetivos(request):
+    """Vista consolidada Matriz 6.2 (PTH-FOR-010 para PTCA/PTH/FP; FS-FOR-007 para FS)."""
+    from .services.indicadores_resultados import obtener_datos_matriz_objetivos
+
+    if not puede_acceder_indicadores(request.user):
+        messages.error(request, 'Solo los jefes de departamento pueden acceder a la Matriz de Objetivos.')
+        return redirect('documentos:mis_documentos')
+
+    anio, emp, depto_sel, ve_todos, deptos_visibles, empresas_disp = _resolver_alcance_matriz(request)
+    editables = departamentos_editables_indicadores(request.user)
+    puede_editar_matriz = (
+        editables is None
+        or (depto_sel is not None and depto_sel.id in editables)
+    )
+
+    if request.method == 'POST':
+        if not puede_editar_matriz:
+            messages.error(request, 'No tienes permisos para editar esta matriz.')
+            return redirect('documentos:indicadores_matriz_objetivos')
+
+        matriz, _ = MatrizObjetivosCalidad.objects.get_or_create(
+            anio=anio,
+            empresa=emp,
+            departamento=depto_sel,
+            defaults={'actualizado_por': request.user},
+        )
+        matriz.politica_calidad = (request.POST.get('politica_calidad') or '').strip()[:4000]
+        matriz.actualizado_por = request.user
+        matriz.save(update_fields=['politica_calidad', 'actualizado_por', 'actualizado'])
+
+        datos_alcance = obtener_datos_matriz_objetivos(anio, emp, departamento=depto_sel)
+        ids_permitidos = {f['indicador_id'] for f in datos_alcance['filas']}
+
+        for key, val in request.POST.items():
+            if not key.startswith('obj_gen_'):
+                continue
+            ind_id_txt = key.replace('obj_gen_', '', 1)
+            if not ind_id_txt.isdigit():
+                continue
+            ind_id_int = int(ind_id_txt)
+            if ind_id_int not in ids_permitidos:
+                continue
+            FilaMatrizObjetivos.objects.update_or_create(
+                matriz=matriz,
+                indicador_id=ind_id_int,
+                defaults={
+                    'objetivo_general': (val or '').strip()[:1500],
+                    'objetivo_especifico': (request.POST.get(f'obj_esp_{ind_id_int}') or '').strip()[:1500],
+                },
+            )
+        messages.success(request, f'Matriz {matriz.codigo_formato} ({anio}) guardada correctamente.')
+        url_redir = f"{request.path}?anio={anio}&empresa={emp}" + (f"&departamento={depto_sel.id}" if depto_sel else '')
+        return redirect(url_redir)
+
+    datos = obtener_datos_matriz_objetivos(anio, emp, departamento=depto_sel)
+    anio_actual = timezone.localdate().year
+    anios_disp = sorted({anio_actual - 1, anio_actual, anio_actual + 1, anio})
+
+    return render(request, 'documentos/indicadores/matriz_objetivos.html', {
+        'datos': datos,
+        'anio_sel': anio,
+        'anios_disponibles': anios_disp,
+        'empresa_sel': emp,
+        'depto_sel': depto_sel,
+        've_todos_deptos': ve_todos,
+        'empresas_disponibles': empresas_disp,
+        'departamentos_visibles': deptos_visibles,
+        'puede_editar_matriz': puede_editar_matriz,
+    })
+
+
+@login_required(login_url='/login/')
+@require_GET
+def indicadores_matriz_descargar(request, formato):
+    """Exporta PTH-FOR-010 o FS-FOR-007 en XLSX o PDF."""
+    from .services.indicadores_export import generar_matriz_objetivos_pdf, generar_matriz_objetivos_xlsx
+    from .services.indicadores_resultados import obtener_datos_matriz_objetivos
+
+    if not puede_acceder_indicadores(request.user):
+        messages.error(request, 'Sin permisos.')
+        return redirect('documentos:mis_documentos')
+
+    fmt = (formato or '').strip().lower()
+    if fmt not in ('xlsx', 'pdf'):
+        messages.error(request, 'Formato no válido.')
+        return redirect('documentos:indicadores_matriz_objetivos')
+
+    anio, emp, depto_sel, _, _, _ = _resolver_alcance_matriz(request)
+    datos = obtener_datos_matriz_objetivos(anio, emp, departamento=depto_sel)
+    codigo = datos['codigo_formato']
+
+    try:
+        if fmt == 'xlsx':
+            contenido = generar_matriz_objetivos_xlsx(datos)
+            ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        else:
+            contenido = generar_matriz_objetivos_pdf(datos)
+            ctype = 'application/pdf'
+    except Exception as exc:  # noqa: BLE001
+        logger.error('Error exportando matriz %s (%s): %s', codigo, fmt, exc)
+        messages.error(request, f'No se pudo generar {codigo} en {fmt.upper()}.')
+        return redirect('documentos:indicadores_matriz_objetivos')
+
+    suf_depto = f'_{depto_sel.codigo}' if depto_sel else '_CONSOLIDADO'
+    resp = HttpResponse(contenido, content_type=ctype)
+    resp['Content-Disposition'] = f'attachment; filename="{codigo}_{emp}{suf_depto}_{anio}.{fmt}"'
+    return resp

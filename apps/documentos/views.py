@@ -7517,6 +7517,17 @@ def registro_editar(request, registro_uuid):
         else {}
     )
 
+    indicador_origen = None
+    if registro.contexto_tipo == 'indicador' and registro.contexto_id:
+        import uuid as _uuid
+        from .models import Indicador
+        try:
+            _uid = _uuid.UUID(str(registro.contexto_id))
+        except (ValueError, TypeError):
+            _uid = None
+        if _uid is not None:
+            indicador_origen = Indicador.objects.filter(uuid=_uid).first()
+
     return render(request, 'documentos/registro_form.html', {
         'form': form,
         'formato': formato,
@@ -7526,6 +7537,7 @@ def registro_editar(request, registro_uuid):
         'contexto_tipo': registro.contexto_tipo,
         'contexto_id': registro.contexto_id,
         'documento_contexto': svc.documento_de_contexto(registro),
+        'indicador_origen': indicador_origen,
         'credencial': None,
         'edicion': True,
         'registro': registro,
@@ -7565,11 +7577,23 @@ def registro_detalle(request, registro_uuid):
     puede_exportar_xlsx = svc.puede_exportar_xlsx_registro(registro)
     puede_ver_pdf = svc.puede_ver_pdf_registro(registro)
 
+    indicador_origen = None
+    if registro.contexto_tipo == 'indicador' and registro.contexto_id:
+        import uuid as _uuid
+        from .models import Indicador
+        try:
+            _uid = _uuid.UUID(str(registro.contexto_id))
+        except (ValueError, TypeError):
+            _uid = None
+        if _uid is not None:
+            indicador_origen = Indicador.objects.filter(uuid=_uid).first()
+
     return render(request, 'documentos/registro_detalle.html', {
         'registro': registro,
         'formato': registro.formato,
         'versiones': versiones_registro(registro),
         'documento_contexto': svc.documento_de_contexto(registro),
+        'indicador_origen': indicador_origen,
         'puede_editar': svc.puede_editar_registro(request.user, registro),
         'puede_aprobar': svc.puede_aprobar_registro(request.user, registro),
         'puede_exportar_xlsx': puede_exportar_xlsx,

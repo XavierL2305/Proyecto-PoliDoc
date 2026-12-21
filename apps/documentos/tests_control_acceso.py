@@ -371,3 +371,42 @@ class ControlAccesoPilotoTest(BaseDocumentosTest):
         )
         self.assertEqual(r_editar.status_code, 200)
         self.assertEqual(r_editar.json()['indicador']['nombre'], 'Indicador Solo DPR Editado')
+
+    def test_sgc_for_010_de_indicador_permitido_con_modulo_formatos_apagado(self):
+        from documentos.models import Formato, Indicador
+        from documentos.services.indicadores_resultados import crear_nc_sgc_for_010_desde_indicador
+
+        Formato.objects.get_or_create(
+            codigo='SGC-FOR-010',
+            defaults={
+                'nombre': 'Plan de Acción ante No Conformidades',
+                'version': '1',
+                'edicion': '1',
+                'permite_registros': True,
+                'activo': True,
+            },
+        )
+        ind = Indicador.objects.create(
+            nombre='Indicador Piloto NC',
+            objetivo='Validar acceso NC desde indicador',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='A',
+            etiqueta_denominador='B',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        nc = crear_nc_sgc_for_010_desde_indicador(ind, self.user_jefe_ti)
+
+        guardar_configuracion_acceso(PRESET_PILOTO_JEFATURAS, self.user_admin)
+        self.client.force_login(self.user_jefe_ti)
+
+        # El Hub general de formatos sigue bloqueado -> redirect a /inicio/
+        r_hub = self.client.get(reverse('documentos:registros_lista'))
+        self.assertEqual(r_hub.status_code, 302)
+        self.assertTrue(r_hub['Location'].startswith('/inicio/'))
+
+        # El registro SGC-FOR-010 vinculado al indicador sí está accesible
+        r_det = self.client.get(reverse('documentos:registro_detalle', args=[nc.uuid]))
+        self.assertEqual(r_det.status_code, 200)
+        r_edit = self.client.get(reverse('documentos:registro_editar', args=[nc.uuid]))
+        self.assertEqual(r_edit.status_code, 200)

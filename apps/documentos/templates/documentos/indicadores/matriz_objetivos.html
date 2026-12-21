@@ -1,0 +1,151 @@
+{% extends 'base_app.html' %}
+{% load static %}
+
+{% block title %}{{ datos.codigo_formato }} — Matriz de Objetivos y Resultados ({{ anio_sel }}) - POLIDOC{% endblock %}
+
+{% block extra_css %}
+<style>
+  .mx-header { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem; margin-bottom:1.15rem; }
+  .mx-filters { display:flex; gap:.65rem; flex-wrap:wrap; align-items:flex-end; margin-bottom:1.1rem; background:var(--color-surface); padding:.95rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-lg); }
+  .mx-table { width:100%; min-width:1300px; font-size:.81rem; }
+  .mx-table th { white-space:nowrap; text-align:center; }
+  .mx-table td { vertical-align:top; }
+  .mx-mes { text-align:center; font-weight:700; min-width:44px; white-space:nowrap; }
+  .mx-mes--verde { background:#DCFCE7; color:#166534; }
+  .mx-mes--amarillo { background:#FEF9C3; color:#854D0E; }
+  .mx-mes--rojo { background:#FEE2E2; color:#991B1B; }
+  .mx-textarea { min-width:165px; font-size:.8rem; padding:.35rem .45rem; }
+</style>
+{% endblock %}
+
+{% block app_content %}
+<div class="mx-header">
+  <div>
+    <h1 style="font-size:1.35rem; margin:0;">
+      <i class="fa-solid fa-table-cells" style="color:var(--color-primary);"></i>
+      Matriz de Objetivos y Resultados
+      <span class="badge badge--primary" style="vertical-align:middle; margin-left:.35rem;">{{ datos.codigo_formato }}</span>
+    </h1>
+    <p style="color:var(--color-muted); font-size:.85rem; margin:.25rem 0 0;">
+      ISO 9001:2015 cl. 6.2 · Alimentada automáticamente desde las mediciones de cada indicador ({{ empresa_sel }} · {{ anio_sel }}{% if depto_sel %} · {{ depto_sel.codigo }}{% else %} · Consolidado{% endif %}).
+    </p>
+  </div>
+  <div style="display:flex; gap:.45rem; flex-wrap:wrap;">
+    <a href="{% url 'documentos:indicadores_matriz_descargar' formato='pdf' %}?anio={{ anio_sel }}&empresa={{ empresa_sel }}{% if depto_sel %}&departamento={{ depto_sel.id }}{% endif %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-file-pdf" style="color:#DC2626;"></i> {{ datos.codigo_formato }} PDF
+    </a>
+    <a href="{% url 'documentos:indicadores_matriz_descargar' formato='xlsx' %}?anio={{ anio_sel }}&empresa={{ empresa_sel }}{% if depto_sel %}&departamento={{ depto_sel.id }}{% endif %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-file-excel" style="color:#16A34A;"></i> XLSX
+    </a>
+    <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-arrow-left"></i> Catálogo
+    </a>
+  </div>
+</div>
+
+<form method="get" class="mx-filters">
+  <div class="form-group" style="margin:0; flex:0 0 110px;">
+    <label class="form-label" for="mx_anio">Año</label>
+    <select id="mx_anio" name="anio" class="form-input form-select">
+      {% for y in anios_disponibles %}
+      <option value="{{ y }}" {% if y == anio_sel %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="margin:0; flex:0 1 220px;">
+    <label class="form-label" for="mx_empresa">Empresa (Formato)</label>
+    <select id="mx_empresa" name="empresa" class="form-input form-select">
+      {% for emp in empresas_disponibles %}
+      <option value="{{ emp.codigo }}" {% if emp.codigo == empresa_sel %}selected{% endif %}>
+        {{ emp.codigo }} — {% if emp.codigo == 'FS' %}FS-FOR-007{% else %}PTH-FOR-010{% endif %}
+      </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group" style="margin:0; flex:0 1 260px;">
+    <label class="form-label" for="mx_depto">Departamento</label>
+    <select id="mx_depto" name="departamento" class="form-input form-select">
+      {% if ve_todos_deptos %}
+      <option value="">Consolidado de la empresa</option>
+      {% endif %}
+      {% for d in departamentos_visibles %}
+      <option value="{{ d.id }}" {% if depto_sel and depto_sel.id == d.id %}selected{% endif %}>{{ d.codigo }} — {{ d.nombre }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn btn--primary btn--sm"><i class="fa-solid fa-filter"></i> Aplicar</button>
+</form>
+
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="anio" value="{{ anio_sel }}">
+  <input type="hidden" name="empresa" value="{{ empresa_sel }}">
+  {% if depto_sel %}<input type="hidden" name="departamento" value="{{ depto_sel.id }}">{% endif %}
+
+  <div class="form-card" style="margin-bottom:1.15rem;">
+    <div class="form-card-header"><h3>Política de la Calidad</h3></div>
+    <div class="form-card-body">
+      <textarea name="politica_calidad" rows="2" class="form-input" {% if not puede_editar_matriz %}readonly{% endif %} placeholder="Escribe la Política de la Calidad aplicable a {{ empresa_sel }}…">{{ datos.politica_calidad }}</textarea>
+    </div>
+  </div>
+
+  <div class="form-card">
+    <div class="form-card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
+      <h3 style="margin:0;">Indicadores y Resultados Mensuales {{ anio_sel }} ({{ datos.filas|length }})</h3>
+      {% if puede_editar_matriz %}
+      <button type="submit" class="btn btn--primary btn--sm">
+        <i class="fa-solid fa-floppy-disk"></i> Guardar Política y Objetivos
+      </button>
+      {% endif %}
+    </div>
+    <div class="form-card-body" style="padding:0;">
+      {% if datos.filas %}
+      <div class="table-wrapper">
+        <table class="table mx-table">
+          <thead>
+            <tr>
+              <th style="text-align:left;">Indicador / Proceso</th>
+              <th>Objetivo General</th>
+              <th>Objetivo Específico</th>
+              <th>Meta</th>
+              <th>Frec.</th>
+              {% for m in datos.meses_cabecera %}
+              <th>{{ m }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for f in datos.filas %}
+            <tr>
+              <td style="min-width:210px;">
+                <a href="{% url 'documentos:indicador_detalle' indicador_uuid=f.indicador.uuid %}?anio={{ anio_sel }}"><strong>{{ f.nombre_indicador }}</strong></a>
+                <div style="font-size:.73rem; color:var(--color-muted); margin-top:.15rem;">{{ f.procesos|default:"—" }}</div>
+                <div style="font-size:.72rem; color:var(--color-muted);">{{ f.formula_legible }}</div>
+              </td>
+              <td>
+                <textarea name="obj_gen_{{ f.indicador_id }}" rows="2" class="form-input mx-textarea" {% if not puede_editar_matriz %}readonly{% endif %} placeholder="Objetivo general…">{{ f.objetivo_general }}</textarea>
+              </td>
+              <td>
+                <textarea name="obj_esp_{{ f.indicador_id }}" rows="2" class="form-input mx-textarea" {% if not puede_editar_matriz %}readonly{% endif %} placeholder="Objetivo específico…">{{ f.objetivo_especifico }}</textarea>
+              </td>
+              <td style="white-space:nowrap; text-align:center;"><strong>{{ f.meta_display|default:"—" }}</strong></td>
+              <td style="white-space:nowrap; text-align:center;">{{ f.frecuencia_display }}</td>
+              {% for cel in f.meses %}
+              <td class="mx-mes {% if cel.semaforo %}mx-mes--{{ cel.semaforo }}{% endif %}">
+                {% if cel.valor is not None %}{{ cel.valor_fmt }}{% else %}<span style="color:var(--color-muted);">—</span>{% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div style="padding:2rem; text-align:center; color:var(--color-muted);">
+        No hay indicadores activos para {{ empresa_sel }}{% if depto_sel %} ({{ depto_sel.codigo }}){% endif %}.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</form>
+{% endblock %}

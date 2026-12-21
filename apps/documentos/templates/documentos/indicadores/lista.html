@@ -52,11 +52,16 @@
       {% endif %}
     </p>
   </div>
-  {% if puede_gestionar %}
-  <a href="{% url 'documentos:indicador_crear' %}" class="btn btn--primary btn--sm">
-    <i class="fa-solid fa-plus"></i> Nuevo Indicador
-  </a>
-  {% endif %}
+  <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+    <a href="{% url 'documentos:indicadores_matriz_objetivos' %}" class="btn btn--ghost btn--sm">
+      <i class="fa-solid fa-table-cells"></i> Matriz 6.2 (PTH-FOR-010 / FS-FOR-007)
+    </a>
+    {% if puede_gestionar %}
+    <a href="{% url 'documentos:indicador_crear' %}" class="btn btn--primary btn--sm">
+      <i class="fa-solid fa-plus"></i> Nuevo Indicador
+    </a>
+    {% endif %}
+  </div>
 </div>
 
 <form method="get" class="ind-filters">
@@ -209,6 +214,10 @@
                     <td>
                       <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
                       {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
+                      {% if ind.en_alerta_3_rojos %}<span class="badge badge--danger" style="margin-top:.2rem;"><i class="fa-solid fa-triangle-exclamation"></i> {{ ind.racha_rojos }} rojos · NC</span>
+                      {% elif ind.ultimo_semaforo == 'verde' %}<span class="badge badge--success" style="margin-top:.2rem;">Verde</span>
+                      {% elif ind.ultimo_semaforo == 'amarillo' %}<span class="badge badge--warning" style="margin-top:.2rem;">Amarillo</span>
+                      {% elif ind.ultimo_semaforo == 'rojo' %}<span class="badge badge--danger" style="margin-top:.2rem;">Rojo</span>{% endif %}
                       <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
                     </td>
                     <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>
@@ -287,6 +296,10 @@
               </div>
               {% endif %}
               {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
+              {% if ind.en_alerta_3_rojos %}<span class="badge badge--danger" style="margin-top:.2rem;"><i class="fa-solid fa-triangle-exclamation"></i> {{ ind.racha_rojos }} rojos · NC</span>
+              {% elif ind.ultimo_semaforo == 'verde' %}<span class="badge badge--success" style="margin-top:.2rem;">Verde</span>
+              {% elif ind.ultimo_semaforo == 'amarillo' %}<span class="badge badge--warning" style="margin-top:.2rem;">Amarillo</span>
+              {% elif ind.ultimo_semaforo == 'rojo' %}<span class="badge badge--danger" style="margin-top:.2rem;">Rojo</span>{% endif %}
               <div class="ind-obj" title="{{ ind.objetivo }}">{{ ind.objetivo }}</div>
             </td>
             <td><span class="ind-formula-pill">{{ ind.formula_legible }}</span></td>

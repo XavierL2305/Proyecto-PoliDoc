@@ -3,107 +3,406 @@
 
 {% block title %}{{ indicador.nombre }} - POLIDOC{% endblock %}
 
-{% block app_content %}
-<div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
-  <div>
-    <h1 style="font-size:1.35rem; margin:0;">
-      <i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i>
-      {{ indicador.nombre }}
-    </h1>
-    <p style="color:var(--color-muted); font-size:.85rem; margin:.25rem 0 0;">
-      {{ indicador.get_tipo_calculo_display }} · Frecuencia base: <strong>{{ indicador.get_frecuencia_display }}</strong>
-      {% if indicador.meta_display %} · Meta: <strong>{{ indicador.meta_display }}</strong>{% endif %}
-    </p>
-  </div>
-  <div style="display:flex; gap:.5rem;">
-    {% if puede_gestionar %}
-    <a href="{% url 'documentos:indicador_editar' indicador_uuid=indicador.uuid %}" class="btn btn--primary btn--sm">
-      <i class="fa-solid fa-pen"></i> Editar
-    </a>
-    {% endif %}
-    <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">
-      <i class="fa-solid fa-arrow-left"></i> Volver
-    </a>
-  </div>
-</div>
+{% block extra_css %}
+<style>
+  .ind-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:.85rem; margin-bottom:1.15rem; }
+  .ind-kpi-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); padding:.85rem 1rem; }
+  .ind-kpi-label { font-size:.75rem; text-transform:uppercase; letter-spacing:.04em; color:var(--color-muted); font-weight:600; }
+  .ind-kpi-val { font-size:1.3rem; font-weight:700; margin-top:.2rem; color:var(--color-text); }
+  .ind-sem-badge { display:inline-flex; align-items:center; gap:.35rem; padding:.22rem .6rem; border-radius:999px; font-size:.76rem; font-weight:700; white-space:nowrap; }
+  .ind-sem-verde { background:#DCFCE7; color:#166534; }
+  .ind-sem-amarillo { background:#FEF9C3; color:#854D0E; }
+  .ind-sem-rojo { background:#FEE2E2; color:#991B1B; }
+  .ind-sem-vacio { background:var(--color-bg); color:var(--color-muted); }
+  .ind-alert-nc { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.85rem; padding:1rem 1.15rem; margin-bottom:1.15rem; border-radius:var(--radius-lg); border:1px solid #FCA5A5; border-left:5px solid #DC2626; background:#FEF2F2; color:#7F1D1D; }
+  .ind-alert-nc[hidden], .btn[hidden], [hidden] { display:none !important; }
+  [data-theme="dark"] .ind-alert-nc { background:rgba(220,38,38,.14); border-color:rgba(248,113,113,.45); color:#FECACA; }
+  .ind-chart-wrap { width:100%; overflow-x:auto; padding:.5rem 0; }
+  .ind-chart-svg { width:100%; min-width:540px; height:220px; display:block; }
+  .ind-med-table th { white-space:nowrap; }
+  .ind-med-table td { vertical-align:middle; }
+  .ind-med-input { width:96px; padding:.35rem .5rem; font-size:.84rem; }
+  .ind-obs-input { min-width:160px; padding:.35rem .5rem; font-size:.84rem; }
+  .ind-ficha-grid { display:grid; grid-template-columns:1fr 1fr; gap:.85rem; }
+  @media (max-width:900px) { .ind-ficha-grid { grid-template-columns:1fr; } }
+  .ind-top-grid { display:grid; grid-template-columns:1fr 1fr; gap:1.15rem; margin-bottom:1.15rem; }
+  @media (max-width:900px) { .ind-top-grid { grid-template-columns:1fr; } }
+  .ind-alerta-legend { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; font-size:.8rem; }
+</style>
+{% endblock %}
 
-<div style="display:grid; grid-template-columns:1fr 1fr; gap:1.25rem; margin-bottom:1.25rem;">
-  <div class="form-card">
-    <div class="form-card-header"><h3>Definición y Fórmula</h3></div>
-    <div class="form-card-body">
-      <p style="margin-top:0;"><strong>Objetivo:</strong><br>{{ indicador.objetivo }}</p>
-      <div style="padding:.85rem; background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); text-align:center;">
-        {% if indicador.etiqueta_numerador and indicador.etiqueta_denominador %}
-          <div style="font-size:.9rem;">{{ indicador.etiqueta_numerador }}</div>
-          <hr style="margin:.35rem auto; width:75%; border-color:var(--color-text);">
-          <div style="font-size:.9rem;">{{ indicador.etiqueta_denominador }}</div>
-          {% if indicador.tipo_calculo == 'porcentaje' %}<div style="font-weight:700; margin-top:.3rem;">× 100</div>{% endif %}
-        {% else %}
-          <span style="font-weight:600;">{{ indicador.formula_legible }}</span>
-        {% endif %}
-      </div>
-      <p style="margin-bottom:0; margin-top:.85rem; font-size:.85rem; color:var(--color-muted);">
-        Responsable por defecto: <strong>{{ indicador.responsable_cargo|default:"—" }}</strong>
+{% block app_content %}
+<div id="ind-detail-root"
+     data-csrf="{{ csrf_token }}"
+     data-anio="{{ anio_sel }}"
+     data-empresa="{{ empresa_default }}"
+     data-requiere-den="{% if requiere_denominador %}true{% else %}false{% endif %}"
+     data-unidad="{{ indicador.unidad|default:'' }}"
+     data-meta-val="{{ indicador.meta_valor|default:'' }}"
+     data-umbral-amarillo="{{ indicador.umbral_amarillo|default:'' }}"
+     data-api-guardar-med="{% url 'documentos:api_indicador_medicion_guardar' indicador_uuid=indicador.uuid %}"
+     data-api-eliminar-med-tpl="{% url 'documentos:api_indicador_medicion_eliminar' indicador_uuid=indicador.uuid medicion_id=0 %}"
+     data-api-ficha="{% url 'documentos:api_indicador_ficha_018_guardar' indicador_uuid=indicador.uuid %}">
+
+  <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem; margin-bottom:1.15rem;">
+    <div>
+      <h1 style="font-size:1.35rem; margin:0;">
+        <i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i>
+        {{ indicador.nombre }}
+      </h1>
+      <p style="color:var(--color-muted); font-size:.85rem; margin:.25rem 0 0;">
+        {{ indicador.get_tipo_calculo_display }} · Frecuencia: <strong>{{ indicador.get_frecuencia_display }}</strong>
+        {% if indicador.meta_display %} · Meta: <strong>{{ indicador.meta_display }}</strong>{% endif %}
+        {% if indicador.departamento %} · Área: <strong>{{ indicador.departamento.codigo }}</strong>{% endif %}
       </p>
+    </div>
+    <div style="display:flex; gap:.45rem; flex-wrap:wrap; align-items:center;">
+      <form method="get" style="display:inline-flex; gap:.35rem; align-items:center; margin:0;">
+        <label for="ind-anio-select" style="font-size:.8rem; color:var(--color-muted); font-weight:600;">Año:</label>
+        <select id="ind-anio-select" name="anio" class="form-input form-select" style="padding:.32rem .6rem; font-size:.84rem;" onchange="this.form.submit()">
+          {% for y in anios_disponibles %}
+          <option value="{{ y }}" {% if y == anio_sel %}selected{% endif %}>{{ y }}</option>
+          {% endfor %}
+        </select>
+      </form>
+      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='pdf' %}?anio={{ anio_sel }}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en PDF">
+        <i class="fa-solid fa-file-pdf" style="color:#DC2626;"></i> SGC-FOR-018 PDF
+      </a>
+      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='xlsx' %}?anio={{ anio_sel }}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en Excel">
+        <i class="fa-solid fa-file-excel" style="color:#16A34A;"></i> XLSX
+      </a>
+      {% if puede_gestionar %}
+      <form method="post" action="{% url 'documentos:indicador_abrir_nc' indicador_uuid=indicador.uuid %}" style="margin:0;">
+        {% csrf_token %}
+        <button type="submit" class="btn btn--danger btn--sm" title="Iniciar Plan de Acción ante No Conformidad (SGC-FOR-010)">
+          <i class="fa-solid fa-triangle-exclamation"></i> Abrir NC (FOR-010)
+        </button>
+      </form>
+      <a href="{% url 'documentos:indicador_editar' indicador_uuid=indicador.uuid %}" class="btn btn--primary btn--sm">
+        <i class="fa-solid fa-pen"></i> Editar
+      </a>
+      {% endif %}
+      <a href="{% url 'documentos:indicadores_lista' %}" class="btn btn--ghost btn--sm">
+        <i class="fa-solid fa-arrow-left"></i> Volver
+      </a>
     </div>
   </div>
 
-  <div class="form-card">
-    <div class="form-card-header"><h3>DPRs que utilizan este indicador ({{ usos|length }})</h3></div>
+  <!-- Banner de Alerta ISO 9001:2015 cl. 10.2 (3 revisiones consecutivas en rojo) -->
+  <div id="ind-alert-3-rojos" class="ind-alert-nc" {% if not racha_info.en_alerta %}hidden{% endif %}>
+    <div>
+      <strong style="font-size:.92rem;">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        Alerta ISO 9001:2015 (cl. 10.2): <span id="ind-racha-count">{{ racha_info.racha_rojos }}</span> revisiones consecutivas en ROJO
+      </strong>
+      <div style="font-size:.82rem; margin-top:.2rem;" id="ind-alert-3-rojos-text">
+        {% if racha_info.nc_activa %}
+          Ya existe un Plan de Acción ante No Conformidad abierto para esta racha ({{ racha_info.nc_activa.respuestas.nc_numero|default:"SGC-FOR-010" }}).
+        {% else %}
+          El indicador lleva 3 o más períodos continuos fuera de rango. Se requiere análisis de causa raíz y plan de acción correctiva (SGC-FOR-010).
+        {% endif %}
+      </div>
+    </div>
+    <div style="display:flex; gap:.5rem; flex-wrap:wrap;">
+      {% if racha_info.nc_activa %}
+      <a href="{% url 'documentos:registro_detalle' registro_uuid=racha_info.nc_activa.uuid %}" class="btn btn--danger btn--sm">
+        <i class="fa-solid fa-arrow-up-right-from-square"></i> Ver NC activa
+      </a>
+      {% elif puede_gestionar %}
+      <form method="post" action="{% url 'documentos:indicador_abrir_nc' indicador_uuid=indicador.uuid %}" style="margin:0;">
+        {% csrf_token %}
+        <button type="submit" class="btn btn--danger btn--sm">
+          <i class="fa-solid fa-file-circle-plus"></i> Iniciar SGC-FOR-010
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- KPIs rápidos -->
+  <div class="ind-kpi-grid">
+    <div class="ind-kpi-card">
+      <div class="ind-kpi-label">Último resultado</div>
+      <div class="ind-kpi-val" id="ind-kpi-ultimo">
+        {% if ultima_medicion and ultima_medicion.valor_calculado is not None %}
+          {{ ultima_medicion.valor_calculado|floatformat:"-2" }}{% if indicador.unidad %} {{ indicador.unidad }}{% endif %}
+        {% else %}—{% endif %}
+      </div>
+    </div>
+    <div class="ind-kpi-card">
+      <div class="ind-kpi-label">Meta / Rango</div>
+      <div class="ind-kpi-val" style="font-size:1.05rem;">
+        {{ indicador.meta_display|default:"Sin meta" }}
+        {% if indicador.rango_display %}<div id="ind-kpi-rango" style="font-size:.78rem; color:var(--color-muted); font-weight:500;">Rango: {{ indicador.rango_display }}</div>{% else %}<div id="ind-kpi-rango" style="font-size:.78rem; color:var(--color-muted); font-weight:500;"></div>{% endif %}
+      </div>
+    </div>
+    <div class="ind-kpi-card">
+      <div class="ind-kpi-label">Semáforo actual</div>
+      <div class="ind-kpi-val" id="ind-kpi-semaforo">
+        {% if ultima_medicion.semaforo == 'verde' %}<span class="ind-sem-badge ind-sem-verde">● Verde · Óptimo</span>
+        {% elif ultima_medicion.semaforo == 'amarillo' %}<span class="ind-sem-badge ind-sem-amarillo">● Amarillo · Alerta</span>
+        {% elif ultima_medicion.semaforo == 'rojo' %}<span class="ind-sem-badge ind-sem-rojo">● Rojo · Crítico</span>
+        {% else %}<span class="ind-sem-badge ind-sem-vacio">Sin medición</span>{% endif %}
+      </div>
+    </div>
+    <div class="ind-kpi-card">
+      <div class="ind-kpi-label">Racha en rojo</div>
+      <div class="ind-kpi-val" id="ind-kpi-racha">{{ racha_info.racha_rojos }} / 3</div>
+    </div>
+  </div>
+
+  <!-- Definición + DPRs vinculados -->
+  <div class="ind-top-grid">
+    <div class="form-card">
+      <div class="form-card-header"><h3>Definición y Fórmula</h3></div>
+      <div class="form-card-body">
+        <p style="margin-top:0;"><strong>Objetivo:</strong><br>{{ indicador.objetivo }}</p>
+        <div style="padding:.85rem; background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius); text-align:center;">
+          {% if indicador.etiqueta_numerador and indicador.etiqueta_denominador %}
+            <div style="font-size:.9rem;">{{ indicador.etiqueta_numerador }}</div>
+            <hr style="margin:.35rem auto; width:75%; border-color:var(--color-text);">
+            <div style="font-size:.9rem;">{{ indicador.etiqueta_denominador }}</div>
+            {% if indicador.tipo_calculo == 'porcentaje' %}<div style="font-weight:700; margin-top:.3rem;">× 100</div>{% endif %}
+          {% else %}
+            <span style="font-weight:600;">{{ indicador.formula_legible }}</span>
+          {% endif %}
+        </div>
+        <div class="ind-alerta-legend" id="ind-alerta-legend">
+          <span class="ind-sem-badge ind-sem-verde">Verde: <span id="ind-leg-verde">{{ alertas_estrategicas.verde }}</span></span>
+          <span class="ind-sem-badge ind-sem-amarillo">Amarillo: <span id="ind-leg-amarillo">{{ alertas_estrategicas.amarillo }}</span></span>
+          <span class="ind-sem-badge ind-sem-rojo">Rojo: <span id="ind-leg-rojo">{{ alertas_estrategicas.rojo }}</span></span>
+        </div>
+        <p style="margin-bottom:0; margin-top:.85rem; font-size:.85rem; color:var(--color-muted);">
+          Responsable de presentar: <strong>{{ indicador.responsable_cargo|default:"—" }}</strong>
+          {% if indicador.responsable_planes_accion %}<br>Responsable de planes de acción: <strong>{{ indicador.responsable_planes_accion }}</strong>{% endif %}
+        </p>
+      </div>
+    </div>
+
+    <div class="form-card">
+      <div class="form-card-header"><h3>DPRs que utilizan este indicador ({{ usos|length }})</h3></div>
+      <div class="form-card-body" style="padding:0;">
+        {% if usos %}
+        <table class="table" style="width:100%;">
+          <thead><tr><th>DPR</th><th>Frecuencia</th><th>Responsable</th></tr></thead>
+          <tbody>
+            {% for u in usos %}
+            <tr>
+              <td>
+                <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}">
+                  <strong>{{ u.documento.codigo }}</strong> — {{ u.documento.nombre }}
+                </a>
+              </td>
+              <td>{{ u.frecuencia_efectiva_display }}</td>
+              <td>{{ u.responsable_efectivo|default:"—" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div style="padding:1.5rem; text-align:center; color:var(--color-muted);">Aún no está vinculado a ningún DPR.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Gráfico de evolución -->
+  <div class="form-card" style="margin-bottom:1.15rem;">
+    <div class="form-card-header">
+      <h3 style="margin:0;"><i class="fa-solid fa-chart-column"></i> Evolución {{ anio_sel }}</h3>
+    </div>
+    <div class="form-card-body">
+      <div class="ind-chart-wrap">
+        <svg id="ind-chart-svg" class="ind-chart-svg" viewBox="0 0 760 220" role="img" aria-label="Gráfico de evolución anual del indicador"></svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Captura periódica de mediciones -->
+  <div class="form-card" style="margin-bottom:1.15rem;">
+    <div class="form-card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
+      <h3 style="margin:0;"><i class="fa-solid fa-calendar-check"></i> Mediciones {{ anio_sel }} (Frecuencia: {{ indicador.get_frecuencia_display }})</h3>
+      <span id="ind-med-feedback" style="font-size:.82rem; font-weight:600;"></span>
+    </div>
     <div class="form-card-body" style="padding:0;">
-      {% if usos %}
-      <table class="table" style="width:100%;">
-        <thead><tr><th>DPR</th><th>Frecuencia</th><th>Responsable</th></tr></thead>
-        <tbody>
-          {% for u in usos %}
-          <tr>
-            <td>
-              <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}">
-                <strong>{{ u.documento.codigo }}</strong> — {{ u.documento.nombre }}
-              </a>
-            </td>
-            <td>{{ u.frecuencia_efectiva_display }}</td>
-            <td>{{ u.responsable_efectivo|default:"—" }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="table-wrapper">
+        <table class="table ind-med-table" style="width:100%;">
+          <thead>
+            <tr>
+              <th>Período</th>
+              {% if requiere_denominador %}
+                <th>Numerador (A)</th>
+                <th>Denominador (B)</th>
+              {% else %}
+                <th>Valor medido</th>
+              {% endif %}
+              <th>Resultado</th>
+              <th>Semáforo</th>
+              <th>Observaciones</th>
+              {% if puede_gestionar %}<th></th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in periodos_grid %}
+            <tr data-periodo="{{ p.numero }}" data-med-id="{% if p.medicion %}{{ p.medicion.id }}{% endif %}">
+              <td style="white-space:nowrap;">
+                <strong>{{ p.etiqueta }}</strong>
+                <div style="font-size:.73rem; color:var(--color-muted);">{{ p.periodo_inicio|date:"d/m" }}–{{ p.periodo_fin|date:"d/m/Y" }}</div>
+              </td>
+              {% if requiere_denominador %}
+              <td>
+                {% if puede_gestionar %}
+                <input type="number" step="any" class="form-input ind-med-input js-num" value="{% if p.medicion and p.medicion.valor_numerador is not None %}{{ p.medicion.valor_numerador }}{% endif %}" placeholder="A">
+                {% else %}
+                {% if p.medicion and p.medicion.valor_numerador is not None %}{{ p.medicion.valor_numerador }}{% else %}—{% endif %}
+                {% endif %}
+              </td>
+              <td>
+                {% if puede_gestionar %}
+                <input type="number" step="any" class="form-input ind-med-input js-den" value="{% if p.medicion and p.medicion.valor_denominador is not None %}{{ p.medicion.valor_denominador }}{% endif %}" placeholder="B">
+                {% else %}
+                {% if p.medicion and p.medicion.valor_denominador is not None %}{{ p.medicion.valor_denominador }}{% else %}—{% endif %}
+                {% endif %}
+              </td>
+              {% else %}
+              <td>
+                {% if puede_gestionar %}
+                <input type="number" step="any" class="form-input ind-med-input js-num" value="{% if p.medicion and p.medicion.valor_numerador is not None %}{{ p.medicion.valor_numerador }}{% endif %}" placeholder="Valor">
+                {% else %}
+                {% if p.medicion and p.medicion.valor_numerador is not None %}{{ p.medicion.valor_numerador }}{% else %}—{% endif %}
+                {% endif %}
+              </td>
+              {% endif %}
+              <td class="js-res-cell" style="white-space:nowrap;">
+                <strong>{% if p.medicion and p.medicion.valor_calculado is not None %}{{ p.valor_fmt }}{% if indicador.unidad %} {{ indicador.unidad }}{% endif %}{% else %}—{% endif %}</strong>
+              </td>
+              <td class="js-sem-cell">
+                {% if p.medicion.semaforo == 'verde' %}<span class="ind-sem-badge ind-sem-verde">● Verde</span>
+                {% elif p.medicion.semaforo == 'amarillo' %}<span class="ind-sem-badge ind-sem-amarillo">● Amarillo</span>
+                {% elif p.medicion.semaforo == 'rojo' %}<span class="ind-sem-badge ind-sem-rojo">● Rojo</span>
+                {% else %}<span class="ind-sem-badge ind-sem-vacio">—</span>{% endif %}
+              </td>
+              <td>
+                {% if puede_gestionar %}
+                <input type="text" class="form-input ind-obs-input js-obs" value="{% if p.medicion %}{{ p.medicion.observaciones }}{% endif %}" placeholder="Nota opcional">
+                {% else %}
+                {{ p.medicion.observaciones|default:"—" }}
+                {% endif %}
+              </td>
+              {% if puede_gestionar %}
+              <td style="white-space:nowrap; text-align:right;">
+                <button type="button" class="btn btn--primary btn--sm js-btn-save-med">
+                  <i class="fa-solid fa-floppy-disk"></i> Guardar
+                </button>
+                <button type="button" class="btn btn--ghost btn--sm js-btn-del-med" title="Eliminar medición" {% if not p.medicion %}hidden{% endif %}>
+                  <i class="fa-solid fa-trash-can" style="color:var(--color-danger);"></i>
+                </button>
+              </td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ficha técnica SGC-FOR-018 -->
+  {% if puede_gestionar %}
+  <details class="form-card" style="margin-bottom:1.15rem;">
+    <summary class="form-card-header" style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+      <h3 style="margin:0;"><i class="fa-solid fa-sliders"></i> Configurar Ficha Técnica SGC-FOR-018 (Semáforo, Glosario, Fuente, Impacto)</h3>
+      <span style="font-size:.8rem; color:var(--color-muted);">Clic para desplegar</span>
+    </summary>
+    <div class="form-card-body">
+      <div id="ind-ficha-msg" class="alert" hidden style="margin-bottom:.85rem;"></div>
+      <div class="ind-ficha-grid">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_umbral">Umbral amarillo (límite de tolerancia)</label>
+          <input id="f018_umbral" type="number" step="0.01" class="form-input" value="{% if indicador.umbral_amarillo is not None %}{{ indicador.umbral_amarillo }}{% endif %}" placeholder="Ej. 90 (si la meta es ≥ 95%)">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_tendencia">Tendencia esperada</label>
+          <input id="f018_tendencia" type="text" class="form-input" value="{{ indicador.tendencia_esperada }}" placeholder="Ej. Mientras mayor sea el resultado, mejor">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_que">Objetivo — ¿Qué?</label>
+          <textarea id="f018_que" rows="2" class="form-input">{{ indicador.objetivo_que }}</textarea>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_como">Objetivo — ¿Cómo?</label>
+          <textarea id="f018_como" rows="2" class="form-input">{{ indicador.objetivo_como }}</textarea>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_para_que">Objetivo — ¿Para qué?</label>
+          <textarea id="f018_para_que" rows="2" class="form-input">{{ indicador.objetivo_para_que }}</textarea>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_glosario">Glosario de variables</label>
+          <textarea id="f018_glosario" rows="2" class="form-input" placeholder="Define cada variable de la fórmula…">{{ indicador.glosario }}</textarea>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_fuente">Fuente de información</label>
+          <input id="f018_fuente" type="text" class="form-input" value="{{ indicador.fuente_datos }}" placeholder="Ej. Sistema administrativo / Registros del área">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="f018_resp_pa">Responsable de los planes de acción</label>
+          <input id="f018_resp_pa" type="text" class="form-input" value="{{ indicador.responsable_planes_accion }}" placeholder="Ej. Jefe del departamento">
+        </div>
+        <div class="form-group" style="margin:0; grid-column:1 / -1;">
+          <label class="form-label" for="f018_impacto">Impacto del resultado</label>
+          <textarea id="f018_impacto" rows="2" class="form-input" placeholder="Dónde se observa el efecto del indicador…">{{ indicador.impacto_resultado }}</textarea>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; margin-top:1rem;">
+        <button type="button" id="ind-btn-save-ficha" class="btn btn--primary btn--sm">
+          <i class="fa-solid fa-floppy-disk"></i> Guardar Ficha SGC-FOR-018
+        </button>
+      </div>
+    </div>
+  </details>
+  {% endif %}
+
+  <!-- No Conformidades vinculadas (SGC-FOR-010) -->
+  <div class="form-card">
+    <div class="form-card-header" style="display:flex; justify-content:space-between; align-items:center;">
+      <h3 style="margin:0;"><i class="fa-solid fa-triangle-exclamation"></i> Planes de Acción ante No Conformidades (SGC-FOR-010 · {{ racha_info.ncs_historial|length }})</h3>
+    </div>
+    <div class="form-card-body" style="padding:0;">
+      {% if racha_info.ncs_historial %}
+      <div class="table-wrapper">
+        <table class="table" style="width:100%;">
+          <thead><tr><th>NC Nº</th><th>Fecha</th><th>Estado</th><th>Responsable</th><th></th></tr></thead>
+          <tbody>
+            {% for nc in racha_info.ncs_historial %}
+            <tr>
+              <td><strong>{{ nc.respuestas.nc_numero|default:nc.codigo }}</strong></td>
+              <td>{{ nc.fecha|date:"d/m/Y" }}</td>
+              <td><span class="badge badge--secondary">{{ nc.get_estado_display }}</span></td>
+              <td>{{ nc.responsable.get_full_name|default:nc.responsable.username }}</td>
+              <td style="text-align:right; white-space:nowrap;">
+                <a href="{% url 'documentos:registro_detalle' registro_uuid=nc.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
+                {% if nc.estado == 'borrador' or nc.estado == 'rechazado' %}
+                <a href="{% url 'documentos:registro_editar' registro_uuid=nc.uuid %}" class="btn btn--primary btn--sm">Editar</a>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% else %}
-      <div style="padding:1.5rem; text-align:center; color:var(--color-muted);">Aún no está vinculado a ningún DPR.</div>
+      <div style="padding:1.25rem; text-align:center; color:var(--color-muted); font-size:.87rem;">
+        No hay No Conformidades (SGC-FOR-010) asociadas a este indicador todavía.
+      </div>
       {% endif %}
     </div>
   </div>
 </div>
 
-<div class="form-card">
-  <div class="form-card-header"><h3>Mediciones registradas ({{ mediciones|length }})</h3></div>
-  <div class="form-card-body" style="padding:0;">
-    {% if mediciones %}
-    <table class="table" style="width:100%;">
-      <thead><tr><th>Período</th><th>Empresa</th><th>DPR</th><th>Numerador</th><th>Denominador</th><th>Resultado</th><th>Meta</th></tr></thead>
-      <tbody>
-        {% for m in mediciones %}
-        <tr>
-          <td>{{ m.periodo_inicio|date:"d/m/Y" }} — {{ m.periodo_fin|date:"d/m/Y" }}</td>
-          <td>{{ m.empresa|default:"—" }}</td>
-          <td>{% if m.documento_dpr %}{{ m.documento_dpr.codigo }}{% else %}—{% endif %}</td>
-          <td>{{ m.valor_numerador|default:"—" }}</td>
-          <td>{{ m.valor_denominador|default:"—" }}</td>
-          <td><strong>{{ m.valor_calculado|default:"—" }}{% if m.valor_calculado and indicador.unidad %} {{ indicador.unidad }}{% endif %}</strong></td>
-          <td>
-            {% if m.cumple_meta is True %}<span class="badge badge--success">Cumple</span>
-            {% elif m.cumple_meta is False %}<span class="badge badge--danger">No cumple</span>
-            {% else %}—{% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <div style="padding:1.5rem; text-align:center; color:var(--color-muted);">
-      Este indicador ya está estructurado para capturar mediciones y generar métricas cuando habilites el módulo de resultados.
-    </div>
-    {% endif %}
-  </div>
-</div>
+{{ serie_grafico|json_script:"ind-serie-grafico-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script defer src="{% static 'js/indicador_detalle.js' %}?v=1"></script>
 {% endblock %}

@@ -4106,9 +4106,38 @@ class Indicador(models.Model):
         max_length=20, choices=FRECUENCIA_CHOICES, default='mensual',
         verbose_name='Frecuencia por defecto',
     )
+    umbral_amarillo = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        verbose_name='Umbral amarillo (límite de tolerancia)',
+    )
+    objetivo_que = models.TextField(
+        blank=True, default='', verbose_name='Objetivo — ¿Qué?',
+    )
+    objetivo_como = models.TextField(
+        blank=True, default='', verbose_name='Objetivo — ¿Cómo?',
+    )
+    objetivo_para_que = models.TextField(
+        blank=True, default='', verbose_name='Objetivo — ¿Para qué?',
+    )
+    glosario = models.TextField(
+        blank=True, default='', verbose_name='Glosario de variables',
+    )
+    fuente_datos = models.CharField(
+        max_length=300, blank=True, default='', verbose_name='Fuente de información',
+    )
+    impacto_resultado = models.TextField(
+        blank=True, default='', verbose_name='Impacto del resultado',
+    )
+    tendencia_esperada = models.CharField(
+        max_length=250, blank=True, default='', verbose_name='Tendencia esperada',
+    )
     responsable_cargo = models.CharField(
         max_length=200, blank=True, default='',
         verbose_name='Cargo responsable por defecto',
+    )
+    responsable_planes_accion = models.CharField(
+        max_length=200, blank=True, default='',
+        verbose_name='Responsable de los planes de acción',
     )
     responsable_usuario = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True,
@@ -4228,6 +4257,101 @@ class Indicador(models.Model):
                 cumple = val == meta
         return val, cumple
 
+    @staticmethod
+    def _fmt_decimal_corto(valor):
+        if valor is None:
+            return ''
+        dec = Decimal(str(valor))
+        if dec % 1 == 0:
+            return str(int(dec))
+        return f'{dec.normalize():f}'
+
+    def evaluar_semaforo(self, valor_calculado):
+        """Evalúa ``verde`` / ``amarillo`` / ``rojo`` según meta y ``umbral_amarillo``."""
+        if valor_calculado is None or self.meta_operador == 'none' or self.meta_valor is None:
+            return ''
+        try:
+            val = Decimal(str(valor_calculado))
+            meta = Decimal(str(self.meta_valor))
+        except (InvalidOperation, ValueError, TypeError):
+            return ''
+        if not val.is_finite() or not meta.is_finite():
+            return ''
+        amarillo = None
+        if self.umbral_amarillo is not None:
+            try:
+                amarillo = Decimal(str(self.umbral_amarillo))
+                if not amarillo.is_finite():
+                    amarillo = None
+            except (InvalidOperation, ValueError, TypeError):
+                amarillo = None
+
+        if self.meta_operador == 'gte':
+            if val >= meta:
+                return 'verde'
+            if amarillo is not None and val >= amarillo:
+                return 'amarillo'
+            return 'rojo'
+        if self.meta_operador == 'lte':
+            if val <= meta:
+                return 'verde'
+            if amarillo is not None and val <= amarillo:
+                return 'amarillo'
+            return 'rojo'
+        if self.meta_operador == 'eq':
+            if val == meta:
+                return 'verde'
+            if amarillo is not None and abs(val - meta) <= abs(amarillo):
+                return 'amarillo'
+            return 'rojo'
+        return ''
+
+    def rango_display(self):
+        """Rango de tolerancia entre ``umbral_amarillo`` y ``meta_valor``."""
+        if self.meta_operador == 'none' or self.meta_valor is None or self.umbral_amarillo is None:
+            return ''
+        u = (self.unidad or '').strip()
+        suf = f' {u}' if u and u != '%' else ('%' if u == '%' else '')
+        m_txt = f'{self._fmt_decimal_corto(self.meta_valor)}{suf}'
+        a_txt = f'{self._fmt_decimal_corto(self.umbral_amarillo)}{suf}'
+        if self.meta_operador == 'gte':
+            return f'{a_txt} — {m_txt}'
+        if self.meta_operador == 'lte':
+            return f'{m_txt} — {a_txt}'
+        return f'± {a_txt} sobre {m_txt}'
+
+    def alertas_estrategicas(self):
+        """Etiquetas matemáticas correctas para Verde, Amarillo y Rojo (SGC-FOR-018)."""
+        if self.meta_operador == 'none' or self.meta_valor is None:
+            return {'verde': '—', 'amarillo': '—', 'rojo': '—'}
+        u = (self.unidad or '').strip()
+        suf = f' {u}' if u and u != '%' else ('%' if u == '%' else '')
+        m_txt = f'{self._fmt_decimal_corto(self.meta_valor)}{suf}'
+        if self.umbral_amarillo is None:
+            if self.meta_operador == 'gte':
+                return {'verde': f'x ≥ {m_txt}', 'amarillo': '—', 'rojo': f'x < {m_txt}'}
+            if self.meta_operador == 'lte':
+                return {'verde': f'x ≤ {m_txt}', 'amarillo': '—', 'rojo': f'x > {m_txt}'}
+            return {'verde': f'x = {m_txt}', 'amarillo': '—', 'rojo': f'x ≠ {m_txt}'}
+        a_txt = f'{self._fmt_decimal_corto(self.umbral_amarillo)}{suf}'
+        if self.meta_operador == 'gte':
+            return {
+                'verde': f'x ≥ {m_txt}',
+                'amarillo': f'{a_txt} ≤ x < {m_txt}',
+                'rojo': f'x < {a_txt}',
+            }
+        if self.meta_operador == 'lte':
+            return {
+                'verde': f'x ≤ {m_txt}',
+                'amarillo': f'{m_txt} < x ≤ {a_txt}',
+                'rojo': f'x > {a_txt}',
+            }
+        return {
+            'verde': f'x = {m_txt}',
+            'amarillo': f'|x - {m_txt}| ≤ {a_txt}',
+            'rojo': f'|x - {m_txt}| > {a_txt}',
+        }
+
 
 class IndicadorDPR(models.Model):
     """Vínculo entre un documento DPR (SGC-FOR-017) y un ``Indicador`` del catálogo."""
@@ -4290,7 +4414,13 @@ class IndicadorDPR(models.Model):
 
 
 class MedicionIndicador(models.Model):
-    """Registro periódico de medición de un ``Indicador`` para métricas futuras."""
+    """Registro periódico de medición de un ``Indicador`` para métricas y reportes SGC."""
+
+    SEMAFORO_CHOICES = [
+        ('verde', 'Verde (Óptimo)'),
+        ('amarillo', 'Amarillo (Alerta)'),
+        ('rojo', 'Rojo (Crítico)'),
+    ]
 
     indicador = models.ForeignKey(
         Indicador, on_delete=models.CASCADE, related_name='mediciones',
@@ -4303,6 +4433,12 @@ class MedicionIndicador(models.Model):
     empresa = models.CharField(
         max_length=10, choices=Documento.EMPRESA_CHOICES, blank=True, default='',
         verbose_name='Empresa',
+    )
+    anio = models.PositiveSmallIntegerField(
+        null=True, blank=True, db_index=True, verbose_name='Año',
+    )
+    numero_periodo = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name='Número de período',
     )
     periodo_inicio = models.DateField(verbose_name='Inicio del período')
     periodo_fin = models.DateField(verbose_name='Fin del período')
@@ -4321,6 +4457,10 @@ class MedicionIndicador(models.Model):
     cumple_meta = models.BooleanField(
         null=True, blank=True, verbose_name='Cumple meta',
     )
+    semaforo = models.CharField(
+        max_length=12, choices=SEMAFORO_CHOICES, blank=True, default='',
+        verbose_name='Semáforo',
+    )
     observaciones = models.TextField(blank=True, default='', verbose_name='Observaciones')
     registrado_por = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True,
@@ -4332,8 +4472,17 @@ class MedicionIndicador(models.Model):
         verbose_name = 'Medición de Indicador'
         verbose_name_plural = 'Mediciones de Indicadores'
         ordering = ['-periodo_fin', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['indicador', 'empresa', 'anio', 'numero_periodo'],
+                condition=models.Q(anio__isnull=False, numero_periodo__isnull=False),
+                name='uniq_medicion_indicador_periodo',
+            ),
+        ]
 
     def save(self, *args, **kwargs):
+        if self.anio is None and self.periodo_fin:
+            self.anio = self.periodo_fin.year
         if self.valor_numerador is not None and self.indicador_id:
             calc, cumple = self.indicador.evaluar(
                 self.valor_numerador, self.valor_denominador,
@@ -4341,10 +4490,94 @@ class MedicionIndicador(models.Model):
             if calc is not None:
                 self.valor_calculado = calc
                 self.cumple_meta = cumple
+        if self.indicador_id:
+            self.semaforo = self.indicador.evaluar_semaforo(self.valor_calculado)
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.indicador.nombre} ({self.periodo_inicio}..{self.periodo_fin})'
+
+
+class MatrizObjetivosCalidad(models.Model):
+    """Cabecera anual de la Matriz de Objetivos de la Calidad (PTH-FOR-010 / FS-FOR-007)."""
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    anio = models.PositiveSmallIntegerField(db_index=True, verbose_name='Año')
+    empresa = models.CharField(
+        max_length=10, choices=Documento.EMPRESA_CHOICES, verbose_name='Empresa',
+    )
+    departamento = models.ForeignKey(
+        Departamento, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='matrices_objetivos', verbose_name='Departamento',
+    )
+    politica_calidad = models.TextField(
+        blank=True, default='', verbose_name='Política de la Calidad',
+    )
+    actualizado_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='matrices_objetivos_actualizadas', verbose_name='Actualizado por',
+    )
+    creado = models.DateTimeField(auto_now_add=True)
+    actualizado = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Matriz de Objetivos de la Calidad'
+        verbose_name_plural = 'Matrices de Objetivos de la Calidad'
+        ordering = ['-anio', 'empresa', 'departamento']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['anio', 'empresa', 'departamento'],
+                condition=models.Q(departamento__isnull=False),
+                name='uniq_matriz_obj_depto',
+            ),
+            models.UniqueConstraint(
+                fields=['anio', 'empresa'],
+                condition=models.Q(departamento__isnull=True),
+                name='uniq_matriz_obj_empresa',
+            ),
+        ]
+
+    @property
+    def codigo_formato(self):
+        return 'FS-FOR-007' if self.empresa == 'FS' else 'PTH-FOR-010'
+
+    def __str__(self):
+        ambito = self.departamento.codigo if self.departamento_id and self.departamento else 'Consolidado'
+        return f'{self.codigo_formato} · {self.empresa} · {ambito} ({self.anio})'
+
+
+class FilaMatrizObjetivos(models.Model):
+    """Objetivos generales/específicos asociados a un indicador dentro de una Matriz 6.2."""
+
+    matriz = models.ForeignKey(
+        MatrizObjetivosCalidad, on_delete=models.CASCADE, related_name='filas',
+        verbose_name='Matriz',
+    )
+    indicador = models.ForeignKey(
+        Indicador, on_delete=models.CASCADE, related_name='filas_matriz',
+        verbose_name='Indicador',
+    )
+    orden = models.PositiveSmallIntegerField(default=0, verbose_name='Orden')
+    objetivo_general = models.TextField(
+        blank=True, default='', verbose_name='Objetivo general',
+    )
+    objetivo_especifico = models.TextField(
+        blank=True, default='', verbose_name='Objetivo específico',
+    )
+
+    class Meta:
+        verbose_name = 'Fila de Matriz de Objetivos'
+        verbose_name_plural = 'Filas de Matriz de Objetivos'
+        ordering = ['orden', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['matriz', 'indicador'],
+                name='uniq_fila_matriz_indicador',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.matriz.codigo_formato} → {self.indicador.nombre}'
 
 
 class AnalisisContextoAnual(models.Model):

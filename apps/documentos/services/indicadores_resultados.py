@@ -1,0 +1,549 @@
+"""Servicios de dominio para resultados de indicadores, alerta de 3 rojos y Matriz 6.2.
+
+Cubre el ciclo ISO 9001:2015:
+- 9.1.1: Medición periódica según frecuencia del indicador + semáforo 3 colores.
+- 6.2: Consolidación anual de Objetivos de la Calidad (PTH-FOR-010 / FS-FOR-007).
+- 10.2: Detección de 3 revisiones consecutivas en rojo y apertura prellenada de SGC-FOR-010.
+"""
+from __future__ import annotations
+
+import calendar
+import logging
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from django.db import transaction
+from django.db.models import Q
+from django.urls import reverse
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+MESES_CORTOS: tuple[str, ...] = (
+    'ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN',
+    'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC',
+)
+MESES_LARGOS: tuple[str, ...] = (
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+)
+EMPRESAS_VALIDAS: frozenset[str] = frozenset({'PTCA', 'PTH', 'FP', 'FS'})
+
+
+def codigo_formato_matriz(empresa_codigo: str) -> str:
+    """Devuelve ``FS-FOR-007`` para FS y ``PTH-FOR-010`` para el resto de empresas."""
+    return 'FS-FOR-007' if (empresa_codigo or '').strip().upper() == 'FS' else 'PTH-FOR-010'
+
+
+def periodos_frecuencia(frecuencia: str, anio: int) -> list[dict[str, Any]]:
+    """Lista ordenada de períodos válidos de ``anio`` según la frecuencia del indicador."""
+    anio_int = int(anio)
+    freq = (frecuencia or 'mensual').strip().lower()
+
+    if freq == 'bimestral':
+        bloques = [
+            (1, 1, 2, 'B1 (Ene–Feb)', 'B1'),
+            (2, 3, 4, 'B2 (Mar–Abr)', 'B2'),
+            (3, 5, 6, 'B3 (May–Jun)', 'B3'),
+            (4, 7, 8, 'B4 (Jul–Ago)', 'B4'),
+            (5, 9, 10, 'B5 (Sep–Oct)', 'B5'),
+            (6, 11, 12, 'B6 (Nov–Dic)', 'B6'),
+        ]
+    elif freq == 'trimestral':
+        bloques = [
+            (1, 1, 3, 'T1 (Ene–Mar)', 'T1'),
+            (2, 4, 6, 'T2 (Abr–Jun)', 'T2'),
+            (3, 7, 9, 'T3 (Jul–Sep)', 'T3'),
+            (4, 10, 12, 'T4 (Oct–Dic)', 'T4'),
+        ]
+    elif freq == 'semestral':
+        bloques = [
+            (1, 1, 6, 'S1 (Ene–Jun)', 'S1'),
+            (2, 7, 12, 'S2 (Jul–Dic)', 'S2'),
+        ]
+    elif freq == 'anual':
+        bloques = [
+            (1, 1, 12, f'Anual {anio_int}', str(anio_int)),
+        ]
+    else:
+        # mensual, diaria, semanal, quincenal -> 12 cortes mensuales para SGC-FOR-018 y Matriz 6.2
+        bloques = [
+            (m, m, m, MESES_LARGOS[m - 1], MESES_CORTOS[m - 1])
+            for m in range(1, 13)
+        ]
+
+    resultado: list[dict[str, Any]] = []
+    for numero, mes_ini, mes_fin, etiqueta, etiqueta_corta in bloques:
+        ultimo_dia = calendar.monthrange(anio_int, mes_fin)[1]
+        resultado.append({
+            'numero': numero,
+            'mes_inicio': mes_ini,
+            'mes_cierre': mes_fin,
+            'etiqueta': etiqueta,
+            'etiqueta_corta': etiqueta_corta,
+            'periodo_inicio': date(anio_int, mes_ini, 1),
+            'periodo_fin': date(anio_int, mes_fin, ultimo_dia),
+        })
+    return resultado
+
+
+def _empresa_por_defecto_indicador(indicador) -> str:
+    depto = getattr(indicador, 'departamento', None)
+    if depto is not None and getattr(depto, 'empresa_id', None) and getattr(depto, 'empresa', None):
+        cod = (depto.empresa.codigo or '').strip().upper()
+        if cod in EMPRESAS_VALIDAS:
+            return cod
+    uso = (
+        indicador.usos_dpr
+        .select_related('documento')
+        .order_by('orden', 'id')
+        .first()
+    )
+    if uso and uso.documento and (uso.documento.empresa or '').strip().upper() in EMPRESAS_VALIDAS:
+        return uso.documento.empresa.strip().upper()
+    return ''
+
+
+def _parsear_decimal_finito(raw, nombre_campo: str) -> Decimal | None:
+    if raw in (None, ''):
+        return None
+    txt = str(raw).strip().replace(',', '.')
+    try:
+        dec = Decimal(txt)
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f'{nombre_campo} debe ser un número válido.') from exc
+    if not dec.is_finite():
+        raise ValueError(f'{nombre_campo} debe ser un número finito.')
+    if abs(dec) >= Decimal('10000000000'):
+        raise ValueError(f'{nombre_campo} excede el rango numérico permitido.')
+    return dec
+
+
+def _es_medicion_roja(medicion) -> bool:
+    if medicion.semaforo:
+        return medicion.semaforo == 'rojo'
+    return medicion.cumple_meta is False
+
+
+def evaluar_racha_rojos(indicador, *, empresa: str = '') -> dict[str, Any]:
+    """Evalúa la racha final de revisiones consecutivas en rojo (cruza cambio de año)."""
+    from ..models import MedicionIndicador, RegistroFormato
+
+    qs = MedicionIndicador.objects.filter(indicador=indicador)
+    emp_limpia = (empresa or '').strip().upper()
+    if emp_limpia:
+        qs = qs.filter(empresa=emp_limpia)
+    mediciones = list(qs.order_by('periodo_fin', 'id'))
+
+    racha = []
+    for med in reversed(mediciones):
+        if _es_medicion_roja(med):
+            racha.append(med)
+        else:
+            break
+    racha.reverse()
+
+    ncs_qs = (
+        RegistroFormato.objects
+        .filter(
+            formato_codigo='SGC-FOR-010',
+            contexto_tipo='indicador',
+            contexto_id=str(indicador.uuid),
+        )
+        .select_related('responsable', 'aprobador')
+        .order_by('-creado', '-id')
+    )
+    ncs_lista = list(ncs_qs[:20])
+    nc_activa = next(
+        (nc for nc in ncs_lista if nc.estado in ('borrador', 'en_revision')),
+        None,
+    )
+    en_alerta = len(racha) >= 3
+    return {
+        'racha_rojos': len(racha),
+        'en_alerta': en_alerta,
+        'requiere_nc': en_alerta and nc_activa is None,
+        'mediciones_racha': racha,
+        'nc_activa': nc_activa,
+        'ncs_historial': ncs_lista,
+    }
+
+
+def _notificar_alerta_3_rojos(indicador, racha_info: dict[str, Any]) -> None:
+    """Envía notificación interna al jefe del departamento y a SGC (sin duplicar no leídas)."""
+    try:
+        from django.contrib.auth.models import User
+        from autenticacion.models import Notificacion
+
+        destinatarios: set[int] = set()
+        depto = getattr(indicador, 'departamento', None)
+        if depto is not None:
+            if depto.jefe_id:
+                destinatarios.add(depto.jefe_id)
+        for uid in (
+            User.objects.filter(is_active=True, perfil__departamento__codigo='SGC')
+            .values_list('id', flat=True)
+        ):
+            destinatarios.add(uid)
+        if not destinatarios:
+            return
+
+        url_accion = reverse('documentos:indicador_detalle', args=[indicador.uuid])
+        periodos_txt = ', '.join(
+            f'{m.periodo_fin.strftime("%m/%Y")}' for m in racha_info.get('mediciones_racha', [])[-3:]
+        )
+        mensaje = (
+            f'Alerta ISO 9001:2015 (cl. 10.2): el indicador "{indicador.nombre}" acumula '
+            f'{racha_info["racha_rojos"]} revisiones consecutivas en ROJO ({periodos_txt}). '
+            'Se recomienda abrir un Plan de Acción ante No Conformidad (SGC-FOR-010).'
+        )
+
+        ya_notificados = set(
+            Notificacion.objects.filter(
+                usuario_id__in=destinatarios,
+                leida=False,
+                url_accion=url_accion,
+                titulo__startswith='Alerta 3 rojos:',
+            ).values_list('usuario_id', flat=True)
+        )
+        nuevas = [
+            Notificacion(
+                usuario_id=uid,
+                titulo=f'Alerta 3 rojos: {indicador.nombre}'[:180],
+                mensaje=mensaje,
+                tipo='sistema',
+                url_accion=url_accion,
+                departamento=depto,
+            )
+            for uid in destinatarios
+            if uid not in ya_notificados
+        ]
+        if nuevas:
+            Notificacion.objects.bulk_create(nuevas)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('No se pudo notificar alerta de 3 rojos para indicador %s: %s', indicador.uuid, exc)
+
+
+def registrar_medicion_periodo(
+    indicador,
+    *,
+    usuario,
+    anio: int,
+    numero_periodo: int,
+    valor_numerador=None,
+    valor_denominador=None,
+    valor_directo=None,
+    empresa: str = '',
+    documento_dpr=None,
+    observaciones: str = '',
+):
+    """Registra o actualiza la medición de un período y evalúa alerta de 3 rojos."""
+    from ..models import MedicionIndicador
+
+    try:
+        anio_int = int(anio)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Año inválido.') from exc
+    if anio_int < 2020 or anio_int > 2100:
+        raise ValueError('El año debe estar entre 2020 y 2100.')
+
+    try:
+        num_per_int = int(numero_periodo)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Número de período inválido.') from exc
+
+    periodos = {p['numero']: p for p in periodos_frecuencia(indicador.frecuencia, anio_int)}
+    periodo_info = periodos.get(num_per_int)
+    if periodo_info is None:
+        raise ValueError(
+            f'El período {num_per_int} no es válido para la frecuencia '
+            f'"{indicador.get_frecuencia_display()}".'
+        )
+
+    if indicador.tipo_calculo in ('porcentaje', 'ratio'):
+        num = _parsear_decimal_finito(valor_numerador, 'Numerador (A)')
+        den = _parsear_decimal_finito(valor_denominador, 'Denominador (B)')
+        if num is None or den is None:
+            raise ValueError('Debes indicar Numerador (A) y Denominador (B).')
+        if den == 0:
+            raise ValueError('El denominador no puede ser cero.')
+    else:
+        raw_val = valor_numerador if valor_numerador not in (None, '') else valor_directo
+        num = _parsear_decimal_finito(raw_val, 'Valor medido')
+        if num is None:
+            raise ValueError('Debes indicar el valor medido.')
+        den = None
+
+    if isinstance(empresa, (dict, list, bool)):
+        raise ValueError('Empresa inválida.')
+    if isinstance(observaciones, (dict, list, bool)):
+        raise ValueError('Observaciones inválidas.')
+    emp_eff = (str(empresa) if empresa is not None else '').strip().upper()
+    if emp_eff and emp_eff not in EMPRESAS_VALIDAS:
+        emp_eff = ''
+    if not emp_eff:
+        emp_eff = _empresa_por_defecto_indicador(indicador)
+
+    obs_limpia = (str(observaciones) if observaciones is not None else '').strip()[:1500]
+    estado_previo = evaluar_racha_rojos(indicador, empresa=emp_eff)
+
+    try:
+        with transaction.atomic():
+            medicion, _ = MedicionIndicador.objects.update_or_create(
+                indicador=indicador,
+                empresa=emp_eff,
+                anio=anio_int,
+                numero_periodo=num_per_int,
+                defaults={
+                    'periodo_inicio': periodo_info['periodo_inicio'],
+                    'periodo_fin': periodo_info['periodo_fin'],
+                    'valor_numerador': num,
+                    'valor_denominador': den,
+                    'observaciones': obs_limpia,
+                    'documento_dpr': documento_dpr,
+                    'registrado_por': usuario,
+                },
+            )
+    except InvalidOperation as exc:
+        raise ValueError('El resultado calculado excede el rango numérico permitido.') from exc
+
+    racha_info = evaluar_racha_rojos(indicador, empresa=emp_eff)
+    if racha_info['requiere_nc'] and not estado_previo['en_alerta']:
+        _notificar_alerta_3_rojos(indicador, racha_info)
+    return medicion, racha_info
+
+
+def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = ''):
+    """Crea un borrador de ``RegistroFormato`` ``SGC-FOR-010`` prellenado desde el indicador."""
+    from ..models import Formato, RegistroFormato
+
+    formato = Formato.objects.filter(codigo='SGC-FOR-010', activo=True).first()
+    if formato is None:
+        raise ValueError(
+            'El formato SGC-FOR-010 (Plan de Acción ante No Conformidades) '
+            'no está cargado o activo en el sistema.'
+        )
+
+    racha_info = evaluar_racha_rojos(indicador, empresa=empresa)
+    anio_actual = timezone.localdate().year
+    prefijo = f'NC-IND-{anio_actual}-'
+    with transaction.atomic():
+        from ..models import Indicador
+        Indicador.objects.select_for_update().get(pk=indicador.pk)
+        existentes = RegistroFormato.objects.filter(
+            formato_codigo='SGC-FOR-010',
+            contexto_tipo='indicador',
+            fecha__year=anio_actual,
+        ).values_list('respuestas', flat=True)
+        max_corr = 0
+        for resp in existentes:
+            num_txt = str((resp or {}).get('nc_numero') or '')
+            if num_txt.startswith(prefijo):
+                suf = num_txt[len(prefijo):]
+                if suf.isdigit():
+                    max_corr = max(max_corr, int(suf))
+        nc_numero = f'{prefijo}{max_corr + 1:03d}'
+
+    primer_uso = indicador.usos_dpr.select_related('documento').order_by('orden', 'id').first()
+    depto = getattr(indicador, 'departamento', None)
+    partes_origen = []
+    if primer_uso and primer_uso.documento:
+        partes_origen.append(f'{primer_uso.documento.codigo} {primer_uso.documento.nombre}')
+    if depto:
+        partes_origen.append(f'{depto.codigo} — {depto.nombre}')
+    proceso_origen = ' / '.join(partes_origen) if partes_origen else 'Indicadores de Gestión SGC'
+
+    meta_txt = indicador.meta_display() or 'Sin meta definida'
+    if racha_info['mediciones_racha']:
+        unidad = (indicador.unidad or '').strip()
+        detalle_meds = '; '.join(
+            f'{m.periodo_fin.strftime("%d/%m/%Y")}: '
+            f'{Indicador_fmt_num(m.valor_calculado)}{(" " + unidad) if unidad else ""}'
+            for m in racha_info['mediciones_racha']
+        )
+        descripcion_nc = (
+            f'Incumplimiento reiterado del indicador "{indicador.nombre}" '
+            f'(Meta: {meta_txt}). Se registraron {racha_info["racha_rojos"]} revisiones '
+            f'consecutivas en estado ROJO: {detalle_meds}. '
+            'Corresponde análisis de causa raíz y plan de acción correctiva conforme a '
+            'ISO 9001:2015 cláusulas 9.1 y 10.2.'
+        )
+    else:
+        descripcion_nc = (
+            f'No conformidad asociada al desempeño del indicador "{indicador.nombre}" '
+            f'(Meta: {meta_txt}). Describa la desviación detectada y la evidencia de soporte.'
+        )
+
+    respuestas = {
+        'nc_numero': nc_numero,
+        'fecha_analisis': timezone.localdate().isoformat(),
+        'proceso_origen': proceso_origen,
+        'descripcion_nc': descripcion_nc,
+        'deteccion': ['otros'],
+        'lider_equipo': (usuario.get_full_name() or usuario.username) if usuario else '',
+    }
+
+    registro = RegistroFormato.objects.create(
+        formato=formato,
+        formato_codigo=formato.codigo,
+        formato_version=formato.version or '',
+        formato_edicion=formato.edicion or '',
+        contexto_tipo='indicador',
+        contexto_id=str(indicador.uuid),
+        titulo=f'NC Indicador: {indicador.nombre}'[:200],
+        descripcion=descripcion_nc[:500],
+        fecha=timezone.localdate(),
+        responsable=usuario,
+        estado='borrador',
+        respuestas=respuestas,
+    )
+    return registro
+
+
+def Indicador_fmt_num(valor) -> str:
+    """Formatea un Decimal de resultado sin ceros finales innecesarios."""
+    if valor is None:
+        return '—'
+    try:
+        dec = Decimal(str(valor)).quantize(Decimal('0.01'))
+    except (InvalidOperation, ValueError, TypeError):
+        return str(valor)
+    if dec % 1 == 0:
+        return str(int(dec))
+    return f'{dec.normalize():f}'
+
+
+def _mes_cierre_medicion(med, indicador) -> int:
+    return med.periodo_fin.month
+
+
+def obtener_datos_matriz_objetivos(
+    anio: int,
+    empresa_codigo: str,
+    departamento=None,
+    *,
+    crear_si_no_existe: bool = False,
+) -> dict[str, Any]:
+    """Arma el dataset consolidado para PTH-FOR-010 (PTCA/PTH/FP) o FS-FOR-007 (FS)."""
+    from ..models import (
+        Indicador,
+        MatrizObjetivosCalidad,
+        MedicionIndicador,
+    )
+
+    anio_int = int(anio)
+    emp = (empresa_codigo or 'PTCA').strip().upper()
+    if departamento is not None and getattr(departamento, 'empresa_id', None) and getattr(departamento, 'empresa', None):
+        emp = departamento.empresa.codigo.strip().upper()
+    if emp not in EMPRESAS_VALIDAS:
+        emp = 'PTCA'
+    codigo_fmt = codigo_formato_matriz(emp)
+
+    if crear_si_no_existe:
+        matriz, _ = MatrizObjetivosCalidad.objects.get_or_create(
+            anio=anio_int,
+            empresa=emp,
+            departamento=departamento,
+        )
+    else:
+        matriz = (
+            MatrizObjetivosCalidad.objects
+            .filter(anio=anio_int, empresa=emp, departamento=departamento)
+            .first()
+        )
+
+    filas_meta: dict[int, Any] = {}
+    if matriz is not None:
+        for fm in matriz.filas.all():
+            filas_meta[fm.indicador_id] = fm
+
+    qs_ind = (
+        Indicador.objects
+        .filter(activo=True)
+        .select_related('departamento', 'departamento__empresa')
+        .prefetch_related('usos_dpr__documento')
+    )
+    if departamento is not None:
+        qs_ind = qs_ind.filter(
+            Q(departamento_id=departamento.id)
+            | Q(usos_dpr__documento__departamento_id=departamento.id)
+        ).distinct()
+    else:
+        qs_ind = qs_ind.filter(
+            Q(departamento__empresa__codigo=emp)
+            | Q(usos_dpr__documento__empresa=emp)
+        ).distinct()
+
+    indicadores = list(qs_ind.order_by('departamento__nombre', 'nombre', 'id'))
+    ind_ids = [i.id for i in indicadores]
+
+    meds_por_ind: dict[int, list[Any]] = {}
+    if ind_ids:
+        qs_meds = (
+            MedicionIndicador.objects
+            .filter(indicador_id__in=ind_ids)
+            .filter(Q(anio=anio_int) | Q(anio__isnull=True, periodo_fin__year=anio_int))
+            .filter(Q(empresa=emp) | Q(empresa=''))
+            .order_by('periodo_fin', 'id')
+        )
+        for m in qs_meds:
+            meds_por_ind.setdefault(m.indicador_id, []).append(m)
+
+    filas: list[dict[str, Any]] = []
+    for idx, ind in enumerate(indicadores, start=1):
+        fm = filas_meta.get(ind.id)
+        usos = list(ind.usos_dpr.all())
+        proc_parts = sorted({
+            f'{u.documento.codigo} — {u.documento.nombre}'
+            for u in usos
+            if getattr(u, 'documento', None)
+        })
+        if not proc_parts and ind.departamento:
+            proc_parts = [f'{ind.departamento.codigo} — {ind.departamento.nombre}']
+
+        meses: list[dict[str, Any]] = [
+            {'mes': m, 'etiqueta': MESES_CORTOS[m - 1], 'valor': None, 'valor_fmt': '', 'semaforo': ''}
+            for m in range(1, 13)
+        ]
+        for med in meds_por_ind.get(ind.id, []):
+            mes_idx = _mes_cierre_medicion(med, ind) - 1
+            if 0 <= mes_idx < 12:
+                meses[mes_idx] = {
+                    'mes': mes_idx + 1,
+                    'etiqueta': MESES_CORTOS[mes_idx],
+                    'valor': float(med.valor_calculado) if med.valor_calculado is not None else None,
+                    'valor_fmt': Indicador_fmt_num(med.valor_calculado),
+                    'semaforo': med.semaforo or '',
+                }
+
+        valores_serie = [cell['valor'] for cell in meses if cell['valor'] is not None]
+        filas.append({
+            'orden': fm.orden if fm else idx,
+            'indicador': ind,
+            'indicador_id': ind.id,
+            'objetivo_general': fm.objetivo_general if fm else '',
+            'objetivo_especifico': fm.objetivo_especifico if fm else '',
+            'procesos': ' / '.join(proc_parts),
+            'responsable': ind.responsable_cargo or (
+                usos[0].responsable_efectivo if usos else ''
+            ),
+            'nombre_indicador': ind.nombre,
+            'formula_legible': ind.formula_legible(),
+            'meta_display': ind.meta_display(),
+            'frecuencia_display': ind.get_frecuencia_display(),
+            'unidad': ind.unidad,
+            'meses': meses,
+            'valores_serie': valores_serie,
+        })
+
+    return {
+        'codigo_formato': codigo_fmt,
+        'anio': anio_int,
+        'empresa': emp,
+        'departamento': departamento,
+        'matriz': matriz,
+        'politica_calidad': matriz.politica_calidad if matriz else '',
+        'filas': filas,
+        'meses_cabecera': MESES_CORTOS,
+    }

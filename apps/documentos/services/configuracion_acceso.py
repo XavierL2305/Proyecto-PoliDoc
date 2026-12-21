@@ -139,6 +139,16 @@ PRESET_PRODUCCION_COMPLETA: dict[str, Any] = {
 
 _URLS_INDICADORES: frozenset[str] = frozenset({
     'indicadores_lista', 'indicador_crear', 'indicador_detalle', 'indicador_editar',
+    'indicadores_matriz_objetivos', 'indicadores_matriz_descargar',
+    'api_indicador_medicion_guardar', 'api_indicador_medicion_eliminar',
+    'api_indicador_ficha_018_guardar', 'indicador_descargar_for_018',
+    'indicador_abrir_nc',
+})
+_URLS_REGISTRO_NC_INDICADOR: frozenset[str] = frozenset({
+    'registro_detalle', 'registro_editar', 'registro_enviar',
+    'registro_aprobar', 'registro_rechazar', 'registro_xlsx', 'registro_pdf',
+    'registro_distribuir', 'registro_subir_acuse', 'registro_revocar_distribucion',
+    'registro_constancia', 'registro_descargar_archivo',
 })
 _URLS_INDICADORES_API_DPR: frozenset[str] = frozenset({
     'api_indicadores_buscar', 'api_indicador_crear', 'api_indicador_editar',
@@ -449,6 +459,21 @@ def modulo_de_peticion(url_name: str, kwargs: dict[str, Any] | None = None) -> s
         return 'indicadores'
     if nombre in _URLS_CONTEXTO:
         return 'contexto'
+    if nombre in _URLS_REGISTRO_NC_INDICADOR:
+        reg_uuid = (kwargs or {}).get('registro_uuid')
+        if reg_uuid:
+            try:
+                from ..models import RegistroFormato
+
+                if RegistroFormato.objects.filter(
+                    uuid=reg_uuid,
+                    formato_codigo='SGC-FOR-010',
+                    contexto_tipo='indicador',
+                ).exists():
+                    return 'indicadores'
+            except Exception:  # pragma: no cover - defensivo
+                pass
+        return 'formatos'
     if nombre in _URLS_FORMATOS:
         return 'formatos'
     if nombre in _URLS_LISTA_MAESTRA:
