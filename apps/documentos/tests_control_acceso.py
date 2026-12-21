@@ -322,3 +322,52 @@ class ControlAccesoPilotoTest(BaseDocumentosTest):
                 req_404.user = self.user_jefe_ti
                 with self.assertRaises(Http404):
                     servir_media_protegido(req_404, path='inexistente.txt')
+
+    def test_apis_inline_indicadores_permitidas_con_modulo_dpr_aunque_indicadores_este_apagado(self):
+        import json
+
+        cfg_solo_dpr = {
+            **PRESET_PILOTO_JEFATURAS,
+            'modulo_dpr': True,
+            'modulo_indicadores': False,
+        }
+        guardar_configuracion_acceso(cfg_solo_dpr, self.user_admin)
+
+        self.client.force_login(self.user_jefe_ti)
+
+        # Vista HTML del catálogo completo sigue bloqueada -> redirect a /inicio/
+        r_lista = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_lista.status_code, 302)
+        self.assertTrue(r_lista['Location'].startswith('/inicio/'))
+
+        # APIs inline del DPR siguen disponibles
+        r_buscar = self.client.get(reverse('documentos:api_indicadores_buscar'))
+        self.assertEqual(r_buscar.status_code, 200)
+
+        r_crear = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': 'Indicador Solo DPR',
+                'objetivo': 'Validar acceso inline',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'A',
+                'etiqueta_denominador': 'B',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_crear.status_code, 201)
+        ind_uuid = r_crear.json()['indicador']['uuid']
+
+        r_editar = self.client.post(
+            reverse('documentos:api_indicador_editar', args=[ind_uuid]),
+            data=json.dumps({
+                'nombre': 'Indicador Solo DPR Editado',
+                'objetivo': 'Validar edición inline',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'A2',
+                'etiqueta_denominador': 'B2',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_editar.status_code, 200)
+        self.assertEqual(r_editar.json()['indicador']['nombre'], 'Indicador Solo DPR Editado')

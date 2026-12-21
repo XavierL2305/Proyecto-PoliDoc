@@ -204,6 +204,7 @@ urlpatterns = [
     path('indicadores/<uuid:indicador_uuid>/editar/', views_indicadores.indicador_editar, name='indicador_editar'),
     path('api/indicadores/buscar/', views_indicadores.api_indicadores_buscar, name='api_indicadores_buscar'),
     path('api/indicadores/crear/', views_indicadores.api_indicador_crear, name='api_indicador_crear'),
+    path('api/indicadores/<uuid:indicador_uuid>/editar/', views_indicadores.api_indicador_editar, name='api_indicador_editar'),
     path('dpr/<uuid:documento_id>/modificar/', views_dpr.dpr_modificar, name='dpr_modificar'),
     path('dpr/<uuid:documento_id>/riesgos-oportunidades/', views_dpr.dpr_adecuar_riesgos_oportunidades, name='dpr_adecuar_riesgos_oportunidades'),
 

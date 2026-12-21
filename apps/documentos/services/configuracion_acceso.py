@@ -139,7 +139,9 @@ PRESET_PRODUCCION_COMPLETA: dict[str, Any] = {
 
 _URLS_INDICADORES: frozenset[str] = frozenset({
     'indicadores_lista', 'indicador_crear', 'indicador_detalle', 'indicador_editar',
-    'api_indicadores_buscar', 'api_indicador_crear',
+})
+_URLS_INDICADORES_API_DPR: frozenset[str] = frozenset({
+    'api_indicadores_buscar', 'api_indicador_crear', 'api_indicador_editar',
 })
 _URLS_CONTEXTO: frozenset[str] = frozenset({
     'contexto_lista', 'contexto_iniciar', 'contexto_iniciar_consolidado',
@@ -412,6 +414,8 @@ def modulo_habilitado_para_usuario(
         return True
     if modulo == 'documentos_base':
         return bool(cfg.modulo_dpr or cfg.modulo_otros_documentos)
+    if modulo == 'indicadores_dpr_api':
+        return bool(cfg.modulo_dpr or cfg.modulo_indicadores)
     if modulo not in CLAVES_MODULOS:
         return True
     return bool(getattr(cfg, f'modulo_{modulo}', True))
@@ -439,6 +443,8 @@ def modulo_de_peticion(url_name: str, kwargs: dict[str, Any] | None = None) -> s
     nombre = (url_name or '').strip()
     if not nombre:
         return None
+    if nombre in _URLS_INDICADORES_API_DPR:
+        return 'indicadores_dpr_api'
     if nombre in _URLS_INDICADORES:
         return 'indicadores'
     if nombre in _URLS_CONTEXTO:

@@ -70,6 +70,8 @@
       data-api-seq-url="{% url 'documentos:siguiente_secuencia' %}"
       data-api-ind-buscar="{% url 'documentos:api_indicadores_buscar' %}"
       data-api-ind-crear="{% url 'documentos:api_indicador_crear' %}"
+      data-api-ind-editar-tpl="{% url 'documentos:api_indicador_editar' indicador_uuid='00000000-0000-0000-0000-000000000000' %}"
+      data-doc-codigo="{{ codigo_preview }}"
       data-depto-id="{{ auto_departamento_id }}"
       data-empresa-actual="{{ empresa_seleccionada }}"
       data-codigo-locked="{% if modo == 'crear' %}false{% else %}true{% endif %}">
@@ -324,6 +326,8 @@
         <div id="dpr-ind-results" class="dpr-ind-results" hidden></div>
       </div>
 
+      <div id="dpr-ind-status" class="alert alert--success" hidden style="margin-bottom:.75rem; font-size:.84rem;"></div>
+
       <div style="overflow-x:auto;">
         <table class="table dpr-ind-table" style="width:100%;">
           <thead>
@@ -403,11 +407,12 @@
 <div id="dpr-ind-modal" class="dpr-modal-overlay" hidden>
   <div class="dpr-modal" role="dialog" aria-modal="true" aria-labelledby="dpr-ind-modal-title">
     <div class="dpr-modal-head">
-      <h3 id="dpr-ind-modal-title" style="margin:0;"><i class="fa-solid fa-chart-line"></i> Nuevo Indicador de Gestión</h3>
+      <h3 id="dpr-ind-modal-title" style="margin:0;"><i class="fa-solid fa-chart-line"></i> <span id="dpr-ind-modal-title-text">Nuevo Indicador de Gestión</span></h3>
       <button type="button" id="dpr-ind-modal-close" class="btn btn--ghost btn--xs" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
     <div class="dpr-modal-body">
       <div id="dpr-ind-modal-error" class="alert alert--danger" hidden></div>
+      <div id="dpr-ind-modal-shared-warn" class="alert alert--warning" hidden style="margin:0; font-size:.82rem;"></div>
       <div class="form-group" style="margin:0;">
         <label class="form-label" for="m_ind_nombre">Nombre del indicador *</label>
         <input id="m_ind_nombre" type="text" class="form-input" placeholder="Ej. % de Cumplimiento de la Planificación">
@@ -477,7 +482,7 @@
     <div class="dpr-modal-foot">
       <button type="button" id="dpr-ind-modal-cancel" class="btn btn--ghost btn--sm">Cancelar</button>
       <button type="button" id="dpr-ind-modal-save" class="btn btn--primary btn--sm">
-        <i class="fa-solid fa-check"></i> Crear y vincular
+        <i class="fa-solid fa-check"></i> <span id="dpr-ind-modal-save-label">Crear y vincular</span>
       </button>
     </div>
   </div>
@@ -498,5 +503,5 @@
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/editor.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=8"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=9"></script>
 {% endblock %}

@@ -957,7 +957,7 @@ def regenerar_pdf_dpr_aprobado(documento):
     return guardar_pdf_dpr(documento, documento.datos_dpr, version_obj=version_obj)
 
 
-def serializar_indicador(ind):
+def serializar_indicador(ind, *, puede_editar=None):
     """Representación JSON homogénea de ``Indicador`` para APIs y autocompletado DPR."""
     dprs_codigos = []
     usos_cache = getattr(ind, '_prefetched_objects_cache', {}).get('usos_dpr')
@@ -965,7 +965,10 @@ def serializar_indicador(ind):
         dprs_codigos = sorted({
             u.documento.codigo for u in usos_cache if getattr(u, 'documento', None)
         })
-    return {
+    usos_count = getattr(ind, 'usos_count', None)
+    if usos_count is None and usos_cache is not None:
+        usos_count = len(usos_cache)
+    data = {
         'id': ind.id,
         'uuid': str(ind.uuid),
         'nombre': ind.nombre,
@@ -983,6 +986,9 @@ def serializar_indicador(ind):
         'frecuencia': ind.frecuencia,
         'frecuencia_display': ind.get_frecuencia_display(),
         'responsable_cargo': ind.responsable_cargo,
-        'usos_count': getattr(ind, 'usos_count', None),
+        'usos_count': usos_count,
         'dprs_codigos': dprs_codigos,
     }
+    if puede_editar is not None:
+        data['puede_editar'] = bool(puede_editar)
+    return data

@@ -35,6 +35,8 @@
     var frequencies = readJsonScript('dpr-frecuencias-data', []);
     var apiBuscarUrl = form.dataset.apiIndBuscar || '';
     var apiCrearUrl = form.dataset.apiIndCrear || '';
+    var apiEditarTpl = form.dataset.apiIndEditarTpl || '';
+    var docCodigoActual = (form.dataset.docCodigo || '').trim().toUpperCase();
     var csrfInput = form.querySelector('[name=csrfmiddlewaretoken]');
     var csrfToken = csrfInput ? csrfInput.value : '';
 
@@ -358,13 +360,33 @@
         tdResp.appendChild(inpResp);
 
         var tdAct = el('td', { style: 'text-align:right; white-space:nowrap;' });
+        var actWrap = el('div', { style: 'display:inline-flex; gap:.35rem; align-items:center;' });
+        var puedeEditarInd = Boolean(apiEditarTpl && item.uuid && item.puede_editar !== false);
+        var btnEdit = el('button', {
+          type: 'button',
+          className: 'btn btn--ghost btn--sm',
+          title: puedeEditarInd
+            ? 'Editar indicador'
+            : 'Solo el jefe del departamento propietario o un administrador puede editar este indicador.',
+          'aria-label': 'Editar indicador',
+        });
+        btnEdit.appendChild(el('i', { className: 'fa-solid fa-pen-to-square' }));
+        if (puedeEditarInd) {
+          btnEdit.addEventListener('click', function () {
+            openEditIndModal(idx);
+          });
+        } else {
+          btnEdit.disabled = true;
+        }
         var btnRm = el('button', { type: 'button', className: 'btn btn--danger btn--sm', title: 'Desvincular de este DPR' });
         btnRm.appendChild(el('i', { className: 'fa-solid fa-xmark' }));
         btnRm.addEventListener('click', function () {
           selectedInds.splice(idx, 1);
           renderSelectedIndicators();
         });
-        tdAct.appendChild(btnRm);
+        actWrap.appendChild(btnEdit);
+        actWrap.appendChild(btnRm);
+        tdAct.appendChild(actWrap);
 
         tr.appendChild(tdName);
         tr.appendChild(tdForm);
@@ -379,13 +401,24 @@
       if (!ind || isAlreadyAdded(ind.id)) return;
       selectedInds.push({
         indicador_id: ind.id,
+        uuid: ind.uuid || '',
         nombre: ind.nombre,
         objetivo: ind.objetivo,
+        tipo_calculo: ind.tipo_calculo || 'porcentaje',
+        etiqueta_numerador: ind.etiqueta_numerador || '',
+        etiqueta_denominador: ind.etiqueta_denominador || '',
+        formula_texto: ind.formula_texto || '',
         formula_legible: ind.formula_legible,
+        unidad: ind.unidad || '',
+        meta_operador: ind.meta_operador || 'none',
+        meta_valor: ind.meta_valor !== undefined && ind.meta_valor !== null ? String(ind.meta_valor) : '',
         meta_display: ind.meta_display || '',
         frecuencia: ind.frecuencia || 'mensual',
         frecuencia_display: ind.frecuencia_display || 'Mensual',
         responsable_cargo: ind.responsable_cargo || '',
+        usos_count: ind.usos_count !== undefined ? ind.usos_count : null,
+        dprs_codigos: Array.isArray(ind.dprs_codigos) ? ind.dprs_codigos.slice() : [],
+        puede_editar: ind.puede_editar !== undefined ? Boolean(ind.puede_editar) : true,
         frecuencia_override: '',
         responsable_override: '',
         meta_valor_override: '',
@@ -437,13 +470,34 @@
       if (!apiBuscarUrl) return;
       var url = apiBuscarUrl + '?q=' + encodeURIComponent(query || '');
       fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (data) {
-          if (data && Array.isArray(data.indicadores)) {
-            renderSearchResults(data.indicadores);
+        .then(function (r) {
+          return r.text().then(function (txt) {
+            var data = null;
+            try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+            return { ok: r.ok, status: r.status, data: data };
+          });
+        })
+        .then(function (res) {
+          if (!res.ok) {
+            if (resultsBox) {
+              resultsBox.innerHTML = '';
+              var errMsg = (res.data && res.data.error) || ('No se pudo consultar el catálogo de indicadores (HTTP ' + res.status + ').');
+              resultsBox.appendChild(el('div', { className: 'dpr-search-empty' }, errMsg));
+              resultsBox.hidden = false;
+            }
+            return;
+          }
+          if (res.data && Array.isArray(res.data.indicadores)) {
+            renderSearchResults(res.data.indicadores);
           }
         })
-        .catch(function () {});
+        .catch(function () {
+          if (resultsBox) {
+            resultsBox.innerHTML = '';
+            resultsBox.appendChild(el('div', { className: 'dpr-search-empty' }, 'Error de conexión al buscar indicadores.'));
+            resultsBox.hidden = false;
+          }
+        });
     }
 
     if (searchInp) {
@@ -465,14 +519,19 @@
 
     renderSelectedIndicators();
 
-    // 5. Modal "Crear indicador nuevo" (POST inline al catálogo)
+    // 5. Modal "Crear / Editar indicador" (POST inline al catálogo)
     var modal = document.getElementById('dpr-ind-modal');
     var openModalBtn = document.getElementById('dpr-btn-open-ind-modal');
     var closeModalBtn = document.getElementById('dpr-ind-modal-close');
     var cancelModalBtn = document.getElementById('dpr-ind-modal-cancel');
     var saveModalBtn = document.getElementById('dpr-ind-modal-save');
+    var saveModalLabel = document.getElementById('dpr-ind-modal-save-label');
+    var modalTitleText = document.getElementById('dpr-ind-modal-title-text');
     var errBox = document.getElementById('dpr-ind-modal-error');
+    var sharedWarnBox = document.getElementById('dpr-ind-modal-shared-warn');
+    var statusBox = document.getElementById('dpr-ind-status');
     var previewBox = document.getElementById('dpr-ind-modal-preview');
+    var editingIndex = null;
 
     function updateModalPreview() {
       if (!previewBox) return;
@@ -489,6 +548,41 @@
       }
     }
 
+    function syncModalMetaInput() {
+      var opEl = document.getElementById('m_ind_meta_op');
+      var valEl = document.getElementById('m_ind_meta_val');
+      if (!opEl || !valEl) return;
+      var sinMeta = opEl.value === 'none';
+      valEl.disabled = sinMeta;
+      valEl.placeholder = sinMeta ? 'Sin meta' : '';
+    }
+
+    function resetModalFields() {
+      var defaults = {
+        m_ind_nombre: '',
+        m_ind_objetivo: '',
+        m_ind_tipo: 'porcentaje',
+        m_ind_num: '',
+        m_ind_den: '',
+        m_ind_libre: '',
+        m_ind_unidad: '%',
+        m_ind_meta_op: 'none',
+        m_ind_meta_val: '',
+        m_ind_freq: 'mensual',
+        m_ind_resp: '',
+      };
+      Object.keys(defaults).forEach(function (fid) {
+        var fn = document.getElementById(fid);
+        if (fn) fn.value = defaults[fid];
+      });
+    }
+
+    function showIndStatus(msg) {
+      if (!statusBox) return;
+      statusBox.textContent = msg;
+      statusBox.hidden = false;
+    }
+
     ['m_ind_tipo', 'm_ind_num', 'm_ind_den', 'm_ind_libre'].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) {
@@ -496,24 +590,97 @@
         node.addEventListener('change', updateModalPreview);
       }
     });
+    var metaOpNode = document.getElementById('m_ind_meta_op');
+    if (metaOpNode) {
+      metaOpNode.addEventListener('change', syncModalMetaInput);
+    }
 
-    function openIndModal() {
+    function openCreateIndModal() {
       if (!modal) return;
+      editingIndex = null;
+      resetModalFields();
       if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+      if (sharedWarnBox) { sharedWarnBox.hidden = true; sharedWarnBox.textContent = ''; }
+      if (modalTitleText) modalTitleText.textContent = 'Nuevo Indicador de Gestión';
+      if (saveModalLabel) saveModalLabel.textContent = 'Crear y vincular';
+      syncModalMetaInput();
+      updateModalPreview();
+      modal.hidden = false;
+    }
+
+    function openEditIndModal(idx) {
+      if (!modal) return;
+      var item = selectedInds[idx];
+      if (!item) return;
+      editingIndex = idx;
+      var setVal = function (id, val) {
+        var node = document.getElementById(id);
+        if (node) node.value = val !== undefined && val !== null ? String(val) : '';
+      };
+      setVal('m_ind_nombre', item.nombre || '');
+      setVal('m_ind_objetivo', item.objetivo || '');
+      setVal('m_ind_tipo', item.tipo_calculo || 'porcentaje');
+      setVal('m_ind_num', item.etiqueta_numerador || '');
+      setVal('m_ind_den', item.etiqueta_denominador || '');
+      setVal('m_ind_libre', item.formula_texto || '');
+      setVal('m_ind_unidad', item.unidad || '');
+      setVal('m_ind_meta_op', item.meta_operador || 'none');
+      setVal('m_ind_meta_val', item.meta_valor || '');
+      setVal('m_ind_freq', item.frecuencia || 'mensual');
+      setVal('m_ind_resp', item.responsable_cargo || '');
+
+      if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+      if (sharedWarnBox) {
+        var otrosDprs = (Array.isArray(item.dprs_codigos) ? item.dprs_codigos : []).filter(function (cod) {
+          return String(cod || '').trim().toUpperCase() !== docCodigoActual;
+        });
+        var compartido = otrosDprs.length > 0 || Number(item.usos_count || 0) > 1;
+        if (compartido) {
+          var detalle = otrosDprs.length
+            ? (' (' + otrosDprs.join(', ') + ')')
+            : '';
+          sharedWarnBox.textContent = 'Este indicador también está vinculado en otros DPRs' + detalle + '. Los cambios actualizarán su definición en el catálogo compartido.';
+          sharedWarnBox.hidden = false;
+        } else {
+          sharedWarnBox.hidden = true;
+          sharedWarnBox.textContent = '';
+        }
+      }
+      if (modalTitleText) modalTitleText.textContent = 'Editar Indicador de Gestión';
+      if (saveModalLabel) saveModalLabel.textContent = 'Guardar cambios';
+      syncModalMetaInput();
       updateModalPreview();
       modal.hidden = false;
     }
 
     function closeIndModal() {
       if (modal) modal.hidden = true;
+      editingIndex = null;
     }
 
-    if (openModalBtn) openModalBtn.addEventListener('click', openIndModal);
+    if (openModalBtn) openModalBtn.addEventListener('click', openCreateIndModal);
     if (closeModalBtn) closeModalBtn.addEventListener('click', closeIndModal);
     if (cancelModalBtn) cancelModalBtn.addEventListener('click', closeIndModal);
+    if (modal) {
+      modal.addEventListener('click', function (ev) {
+        if (ev.target === modal) closeIndModal();
+      });
+    }
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && modal && !modal.hidden) {
+        closeIndModal();
+      }
+    });
 
-    if (saveModalBtn && apiCrearUrl) {
+    if (saveModalBtn && (apiCrearUrl || apiEditarTpl)) {
       saveModalBtn.addEventListener('click', function () {
+        var isEdit = editingIndex !== null;
+        var target = isEdit ? selectedInds[editingIndex] : null;
+        var url = isEdit
+          ? apiEditarTpl.replace('00000000-0000-0000-0000-000000000000', encodeURIComponent((target && target.uuid) || ''))
+          : apiCrearUrl;
+        if (!url) return;
+
         var payload = {
           nombre: (document.getElementById('m_ind_nombre') || {}).value || '',
           objetivo: (document.getElementById('m_ind_objetivo') || {}).value || '',
@@ -521,16 +688,18 @@
           etiqueta_numerador: (document.getElementById('m_ind_num') || {}).value || '',
           etiqueta_denominador: (document.getElementById('m_ind_den') || {}).value || '',
           formula_texto: (document.getElementById('m_ind_libre') || {}).value || '',
-          unidad: (document.getElementById('m_ind_unidad') || {}).value || '%',
+          unidad: (document.getElementById('m_ind_unidad') || {}).value || '',
           meta_operador: (document.getElementById('m_ind_meta_op') || {}).value || 'none',
           meta_valor: (document.getElementById('m_ind_meta_val') || {}).value || '',
           frecuencia: (document.getElementById('m_ind_freq') || {}).value || 'mensual',
           responsable_cargo: (document.getElementById('m_ind_resp') || {}).value || '',
-          departamento_id: deptoId || '',
         };
+        if (!isEdit) {
+          payload.departamento_id = deptoId || '';
+        }
 
         saveModalBtn.disabled = true;
-        fetch(apiCrearUrl, {
+        fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -540,25 +709,58 @@
           body: JSON.stringify(payload),
         })
           .then(function (r) {
-            return r.json().then(function (d) { return { ok: r.ok, data: d }; });
+            return r.text().then(function (txt) {
+              var d = null;
+              try { d = txt ? JSON.parse(txt) : null; } catch (e) { d = null; }
+              return { ok: r.ok, status: r.status, data: d };
+            });
           })
           .then(function (res) {
             saveModalBtn.disabled = false;
-            if (!res.ok || !res.data.indicador) {
+            if (!res.ok || !res.data || !res.data.indicador) {
               if (errBox) {
-                errBox.textContent = (res.data && res.data.error) || 'No se pudo crear el indicador.';
+                errBox.textContent = (res.data && res.data.error) || (
+                  isEdit ? 'No se pudo actualizar el indicador.' : 'No se pudo crear el indicador.'
+                );
                 errBox.hidden = false;
                 errBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
               }
               return;
             }
-            addIndicatorFromCatalog(res.data.indicador);
-            ['m_ind_nombre', 'm_ind_objetivo', 'm_ind_num', 'm_ind_den', 'm_ind_libre', 'm_ind_meta_val', 'm_ind_resp']
-              .forEach(function (fid) {
-                var fn = document.getElementById(fid);
-                if (fn) fn.value = '';
-              });
-            closeIndModal();
+            var ind = res.data.indicador;
+            if (isEdit && target) {
+              selectedInds[editingIndex] = {
+                indicador_id: ind.id,
+                uuid: ind.uuid || target.uuid || '',
+                nombre: ind.nombre,
+                objetivo: ind.objetivo,
+                tipo_calculo: ind.tipo_calculo || 'porcentaje',
+                etiqueta_numerador: ind.etiqueta_numerador || '',
+                etiqueta_denominador: ind.etiqueta_denominador || '',
+                formula_texto: ind.formula_texto || '',
+                formula_legible: ind.formula_legible,
+                unidad: ind.unidad || '',
+                meta_operador: ind.meta_operador || 'none',
+                meta_valor: ind.meta_valor !== undefined && ind.meta_valor !== null ? String(ind.meta_valor) : '',
+                meta_display: ind.meta_display || '',
+                frecuencia: ind.frecuencia || 'mensual',
+                frecuencia_display: ind.frecuencia_display || 'Mensual',
+                responsable_cargo: ind.responsable_cargo || '',
+                usos_count: ind.usos_count !== undefined ? ind.usos_count : target.usos_count,
+                dprs_codigos: Array.isArray(ind.dprs_codigos) ? ind.dprs_codigos.slice() : (target.dprs_codigos || []),
+                puede_editar: ind.puede_editar !== undefined ? Boolean(ind.puede_editar) : true,
+                frecuencia_override: target.frecuencia_override || '',
+                responsable_override: target.responsable_override || '',
+                meta_valor_override: target.meta_valor_override || '',
+              };
+              renderSelectedIndicators();
+              closeIndModal();
+              showIndStatus('Indicador actualizado. Recuerda guardar el borrador para regenerar el PDF SGC-FOR-017.');
+            } else {
+              addIndicatorFromCatalog(ind);
+              resetModalFields();
+              closeIndModal();
+            }
           })
           .catch(function () {
             saveModalBtn.disabled = false;

@@ -597,6 +597,20 @@ def indicador_detalle(request, indicador_uuid):
     })
 
 
+def _parsear_payload_indicador(request):
+    """Parsea JSON o POST de formulario para las APIs inline de indicadores."""
+    ctype = (request.content_type or '').lower()
+    if 'application/json' in ctype:
+        try:
+            payload = json.loads((request.body or b'{}').decode('utf-8'))
+            if not isinstance(payload, dict):
+                raise ValueError('JSON inválido')
+            return payload, None
+        except (ValueError, UnicodeDecodeError):
+            return None, 'Cuerpo JSON inválido.'
+    return request.POST.dict(), None
+
+
 @login_required(login_url='/login/')
 @require_GET
 def api_indicadores_buscar(request):
@@ -627,7 +641,14 @@ def api_indicadores_buscar(request):
     else:
         qs = qs.order_by('-usos_count', '-fecha_creacion', 'nombre')
 
-    items = [serializar_indicador(ind) for ind in qs[:25]]
+    editables = departamentos_editables_indicadores(request.user)
+    items = [
+        serializar_indicador(
+            ind,
+            puede_editar=(editables is None or ind.departamento_id in editables),
+        )
+        for ind in qs[:25]
+    ]
     return JsonResponse({'indicadores': items})
 
 
@@ -641,16 +662,9 @@ def api_indicador_crear(request):
             status=403,
         )
 
-    ctype = (request.content_type or '').lower()
-    if 'application/json' in ctype:
-        try:
-            payload = json.loads((request.body or b'{}').decode('utf-8'))
-            if not isinstance(payload, dict):
-                raise ValueError('JSON inválido')
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({'error': 'Cuerpo JSON inválido.'}, status=400)
-    else:
-        payload = request.POST
+    payload, err_parse = _parsear_payload_indicador(request)
+    if err_parse:
+        return JsonResponse({'error': err_parse}, status=400)
 
     limpios, errores = _validar_y_extraer_indicador(payload, usuario=request.user)
     if errores:
@@ -665,4 +679,63 @@ def api_indicador_crear(request):
         )
 
     _auditar_indicador(request, ind, 'indicador_creado_inline')
-    return JsonResponse({'ok': True, 'indicador': serializar_indicador(ind)}, status=201)
+    return JsonResponse(
+        {'ok': True, 'indicador': serializar_indicador(ind, puede_editar=True)},
+        status=201,
+    )
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_indicador_editar(request, indicador_uuid):
+    """Edita un indicador inline desde el formulario DPR."""
+    if not puede_gestionar_indicadores(request.user):
+        return JsonResponse(
+            {'error': 'Solo los jefes de departamento pueden editar indicadores.'},
+            status=403,
+        )
+
+    ind = get_object_or_404(
+        Indicador.objects.prefetch_related('usos_dpr__documento'),
+        uuid=indicador_uuid,
+    )
+    if not puede_editar_indicador(request.user, ind):
+        return JsonResponse(
+            {'error': 'Solo puedes editar indicadores de tu departamento.'},
+            status=403,
+        )
+
+    payload, err_parse = _parsear_payload_indicador(request)
+    if err_parse:
+        return JsonResponse({'error': err_parse}, status=400)
+
+    payload_eff = dict(payload)
+    if 'departamento_id' not in payload_eff and 'departamento' not in payload_eff:
+        payload_eff['departamento_id'] = ind.departamento_id
+
+    limpios, errores = _validar_y_extraer_indicador(
+        payload_eff, instancia=ind, usuario=request.user,
+    )
+    if errores:
+        return JsonResponse({'error': errores[0], 'errores': errores}, status=400)
+
+    cambios = {}
+    for k, v in limpios.items():
+        anterior = getattr(ind, k)
+        if anterior != v:
+            cambios[k] = {'antes': str(anterior or ''), 'despues': str(v or '')}
+            setattr(ind, k, v)
+
+    try:
+        ind.save()
+    except IntegrityError:
+        return JsonResponse(
+            {'error': f'Ya existe otro indicador con el nombre "{limpios["nombre"]}".'},
+            status=409,
+        )
+
+    _auditar_indicador(request, ind, 'indicador_editado_inline', detalles={'cambios': cambios})
+    return JsonResponse(
+        {'ok': True, 'indicador': serializar_indicador(ind, puede_editar=True)},
+        status=200,
+    )

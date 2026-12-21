@@ -125,33 +125,60 @@ def _selector_relacionados_desde_post(request, documento=None):
     return cfg
 
 
-def _indicadores_iniciales_desde_datos(documento, datos_dpr):
+def _indicadores_iniciales_desde_datos(documento, datos_dpr, usuario=None):
     """Serializa indicadores ya vinculados al DPR (o desde ``datos_dpr``)."""
+    from .views_indicadores import departamentos_editables_indicadores
+
+    editables = departamentos_editables_indicadores(usuario) if usuario is not None else None
+
+    def _armar_item_ind(ind, freq_ov, resp_ov, meta_ov):
+        puede_ed = (
+            True
+            if usuario is None
+            else (editables is None or ind.departamento_id in editables)
+        )
+        info = serializar_indicador(ind, puede_editar=puede_ed)
+        return {
+            'indicador_id': ind.id,
+            'uuid': info['uuid'],
+            'nombre': info['nombre'],
+            'objetivo': info['objetivo'],
+            'tipo_calculo': info['tipo_calculo'],
+            'etiqueta_numerador': info['etiqueta_numerador'],
+            'etiqueta_denominador': info['etiqueta_denominador'],
+            'formula_texto': info['formula_texto'],
+            'formula_legible': info['formula_legible'],
+            'unidad': info['unidad'],
+            'meta_operador': info['meta_operador'],
+            'meta_valor': info['meta_valor'],
+            'meta_display': info['meta_display'],
+            'frecuencia': info['frecuencia'],
+            'frecuencia_display': info['frecuencia_display'],
+            'responsable_cargo': info['responsable_cargo'],
+            'usos_count': info['usos_count'],
+            'dprs_codigos': info['dprs_codigos'],
+            'puede_editar': info['puede_editar'],
+            'frecuencia_override': freq_ov or '',
+            'responsable_override': resp_ov or '',
+            'meta_valor_override': meta_ov,
+        }
+
     resultado = []
     if documento is not None and getattr(documento, 'pk', None) and not (datos_dpr or {}).get('_desde_post'):
         qs = (
             IndicadorDPR.objects
             .filter(documento=documento)
             .select_related('indicador')
+            .prefetch_related('indicador__usos_dpr__documento')
             .order_by('orden', 'id')
         )
         for vinc in qs:
-            info = serializar_indicador(vinc.indicador)
-            resultado.append({
-                'indicador_id': vinc.indicador_id,
-                'nombre': info['nombre'],
-                'objetivo': info['objetivo'],
-                'formula_legible': info['formula_legible'],
-                'meta_display': info['meta_display'],
-                'frecuencia': info['frecuencia'],
-                'frecuencia_display': info['frecuencia_display'],
-                'responsable_cargo': info['responsable_cargo'],
-                'frecuencia_override': vinc.frecuencia_override,
-                'responsable_override': vinc.responsable_override,
-                'meta_valor_override': (
-                    str(vinc.meta_valor_override) if vinc.meta_valor_override is not None else ''
-                ),
-            })
+            resultado.append(_armar_item_ind(
+                vinc.indicador,
+                vinc.frecuencia_override,
+                vinc.responsable_override,
+                str(vinc.meta_valor_override) if vinc.meta_valor_override is not None else '',
+            ))
         if resultado:
             return resultado
 
@@ -159,25 +186,20 @@ def _indicadores_iniciales_desde_datos(documento, datos_dpr):
     ids = [v.get('indicador_id') for v in vincs if v.get('indicador_id')]
     if not ids:
         return []
-    ind_map = {ind.id: ind for ind in Indicador.objects.filter(id__in=ids, activo=True)}
+    ind_map = {
+        ind.id: ind
+        for ind in Indicador.objects.filter(id__in=ids, activo=True).prefetch_related('usos_dpr__documento')
+    }
     for v in vincs:
         ind = ind_map.get(v.get('indicador_id'))
         if not ind:
             continue
-        info = serializar_indicador(ind)
-        resultado.append({
-            'indicador_id': ind.id,
-            'nombre': info['nombre'],
-            'objetivo': info['objetivo'],
-            'formula_legible': info['formula_legible'],
-            'meta_display': info['meta_display'],
-            'frecuencia': info['frecuencia'],
-            'frecuencia_display': info['frecuencia_display'],
-            'responsable_cargo': info['responsable_cargo'],
-            'frecuencia_override': v.get('frecuencia_override') or '',
-            'responsable_override': v.get('responsable_override') or '',
-            'meta_valor_override': str(v.get('meta_valor_override') or ''),
-        })
+        resultado.append(_armar_item_ind(
+            ind,
+            v.get('frecuencia_override') or '',
+            v.get('responsable_override') or '',
+            str(v.get('meta_valor_override') or ''),
+        ))
     return resultado
 
 
@@ -259,7 +281,9 @@ def _contexto_base_dpr(request, *, modo, datos_dpr, documento=None, form=None,
         'empresas_choices': Documento.EMPRESA_CHOICES,
         'datos_dpr': datos_efectivos,
         'flujograma_json': flujo_json,
-        'indicadores_iniciales': _indicadores_iniciales_desde_datos(documento, datos_efectivos),
+        'indicadores_iniciales': _indicadores_iniciales_desde_datos(
+            documento, datos_efectivos, usuario=request.user,
+        ),
         'frecuencias_choices': [[k, lbl] for k, lbl in Indicador.FRECUENCIA_CHOICES],
         'tipos_calculo_choices': Indicador.TIPO_CALCULO_CHOICES,
         'operadores_meta_choices': Indicador.META_OPERADOR_CHOICES,

@@ -1948,6 +1948,217 @@ class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
         for p_item in participantes:
             self.assertIn(p_item, texto)
 
+    def test_api_indicador_editar_permisos_duplicado_y_admin_preserva_depto(self):
+        ind_ti = Indicador.objects.create(
+            nombre='Tasa Original TI',
+            objetivo='Objetivo inicial TI',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Cerrados',
+            etiqueta_denominador='Totales',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor='90.00',
+            frecuencia='mensual',
+            responsable_cargo='Jefe de TI',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        Indicador.objects.create(
+            nombre='Otro Indicador TI',
+            objetivo='Otro objetivo',
+            tipo_calculo='valor_directo',
+            etiqueta_numerador='Cantidad',
+            unidad='u',
+            frecuencia='mensual',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        url_edit = reverse('documentos:api_indicador_editar', args=[ind_ti.uuid])
+
+        # 1. Jefe de otro departamento -> 403
+        self.client.force_login(self.user_jefe_th)
+        r_otro = self.client.post(
+            url_edit,
+            data=json.dumps({'nombre': 'Intento TH', 'objetivo': 'X', 'tipo_calculo': 'valor_directo', 'etiqueta_numerador': 'A'}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_otro.status_code, 403)
+
+        # 2. Trabajador -> 403
+        self.client.force_login(self.user_trabajador)
+        r_trab = self.client.post(
+            url_edit,
+            data=json.dumps({'nombre': 'Intento Trab', 'objetivo': 'X', 'tipo_calculo': 'valor_directo', 'etiqueta_numerador': 'A'}),
+            content_type='application/json',
+        )
+        self.assertEqual(r_trab.status_code, 403)
+
+        # 3. Jefe dueño -> duplicado en mismo depto -> 400
+        self.client.force_login(self.user_jefe_ti)
+        r_dup = self.client.post(
+            url_edit,
+            data=json.dumps({
+                'nombre': 'otro indicador ti',
+                'objetivo': 'Obj',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'A',
+                'etiqueta_denominador': 'B',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_dup.status_code, 400)
+
+        # 4. Jefe dueño edita correctamente -> 200
+        r_ok = self.client.post(
+            url_edit,
+            data=json.dumps({
+                'nombre': 'Tasa Actualizada TI',
+                'objetivo': 'Objetivo actualizado TI',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Tickets resueltos',
+                'etiqueta_denominador': 'Tickets recibidos',
+                'unidad': '%',
+                'meta_operador': 'gte',
+                'meta_valor': '95',
+                'frecuencia': 'trimestral',
+                'responsable_cargo': 'Coordinador de TI',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        data_ok = r_ok.json()
+        self.assertTrue(data_ok['ok'])
+        self.assertTrue(data_ok['indicador']['puede_editar'])
+        self.assertEqual(data_ok['indicador']['nombre'], 'Tasa Actualizada TI')
+        ind_ti.refresh_from_db()
+        self.assertEqual(ind_ti.nombre, 'Tasa Actualizada TI')
+        self.assertEqual(ind_ti.frecuencia, 'trimestral')
+        self.assertEqual(ind_ti.departamento_id, self.depto_ti.id)
+
+        # 5. Admin edita sin enviar departamento_id -> conserva self.depto_ti
+        self.client.force_login(self.user_admin)
+        r_adm = self.client.post(
+            url_edit,
+            data=json.dumps({
+                'nombre': 'Tasa Editada Admin',
+                'objetivo': 'Objetivo editado por admin',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Tickets cerrados',
+                'etiqueta_denominador': 'Tickets totales',
+                'unidad': '%',
+                'meta_operador': 'gte',
+                'meta_valor': '98',
+                'frecuencia': 'mensual',
+                'responsable_cargo': 'Jefe de TI',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_adm.status_code, 200)
+        ind_ti.refresh_from_db()
+        self.assertEqual(ind_ti.nombre, 'Tasa Editada Admin')
+        self.assertEqual(ind_ti.departamento_id, self.depto_ti.id)
+
+    def test_editar_borrador_hidrata_indicadores_y_regenera_pdf_con_edicion_inline(self):
+        from pypdf import PdfReader
+
+        ind = Indicador.objects.create(
+            nombre='Indicador Borrador Inicial',
+            objetivo='Medir cumplimiento inicial',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Cumplidos',
+            etiqueta_denominador='Planificados',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor='85.00',
+            frecuencia='mensual',
+            responsable_cargo='Jefe de TI',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        payload = _payload_dpr_completo()
+        payload['indicadores_vinc'] = [{
+            'indicador_id': ind.id,
+            'orden': 0,
+            'frecuencia_override': 'trimestral',
+            'responsable_override': 'Responsable Específico DPR',
+            'meta_valor_override': None,
+        }]
+        doc = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='DPR Edición Inline Indicador',
+            codigo='PTH-DPR-956',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=payload,
+        )
+        IndicadorDPR.objects.create(
+            documento=doc,
+            indicador=ind,
+            orden=0,
+            frecuencia_override='trimestral',
+            responsable_override='Responsable Específico DPR',
+        )
+
+        self.client.force_login(self.user_jefe_ti)
+        url_borrador = reverse('documentos:editar_borrador', args=[doc.tipo_id, doc.uuid])
+        r_get = self.client.get(url_borrador)
+        self.assertEqual(r_get.status_code, 200)
+
+        inds_init = r_get.context['indicadores_iniciales']
+        self.assertEqual(len(inds_init), 1)
+        item = inds_init[0]
+        self.assertEqual(item['uuid'], str(ind.uuid))
+        self.assertEqual(item['tipo_calculo'], 'porcentaje')
+        self.assertEqual(item['etiqueta_numerador'], 'Cumplidos')
+        self.assertEqual(item['etiqueta_denominador'], 'Planificados')
+        self.assertEqual(item['meta_operador'], 'gte')
+        self.assertEqual(item['meta_valor'], '85.00')
+        self.assertTrue(item['puede_editar'])
+        self.assertEqual(item['frecuencia_override'], 'trimestral')
+
+        # Editar inline el indicador
+        r_edit_ind = self.client.post(
+            reverse('documentos:api_indicador_editar', args=[ind.uuid]),
+            data=json.dumps({
+                'nombre': 'Indicador Borrador Modificado',
+                'objetivo': 'Medir cumplimiento actualizado',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Entregas puntuales',
+                'etiqueta_denominador': 'Total entregas',
+                'unidad': '%',
+                'meta_operador': 'gte',
+                'meta_valor': '96',
+                'frecuencia': 'mensual',
+                'responsable_cargo': 'Jefe de TI',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_edit_ind.status_code, 200)
+
+        # Guardar el borrador -> regenera PDF con el nuevo nombre y preserva overrides
+        r_post = self.client.post(url_borrador, {
+            'nombre': doc.nombre,
+            'descripcion': 'Borrador actualizado',
+            'clasificacion': 'interno',
+            'accion': 'borrador',
+            'datos_dpr_json': json.dumps(payload),
+        })
+        self.assertEqual(r_post.status_code, 302)
+        doc.refresh_from_db()
+        vinc = IndicadorDPR.objects.get(documento=doc, indicador=ind)
+        self.assertEqual(vinc.frecuencia_override, 'trimestral')
+        self.assertEqual(vinc.responsable_override, 'Responsable Específico DPR')
+
+        with doc.archivo.open('rb') as fh:
+            pdf_txt = ' '.join((p.extract_text() or '') for p in PdfReader(fh).pages)
+        self.assertIn('Indicador Borrador Modificado', pdf_txt)
+        self.assertIn('Entregas puntuales', pdf_txt)
+
+
 
 
 
