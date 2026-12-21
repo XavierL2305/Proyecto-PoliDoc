@@ -1,0 +1,4 @@
+# Requisitos opcionales para generar el Manual Piloto de Jefaturas (Word y PDF).
+# No forman parte del entorno de ejecución de Django.
+python-docx>=1.1
+Pillow>=10.0

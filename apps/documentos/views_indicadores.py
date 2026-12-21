@@ -143,9 +143,14 @@ def _resolver_departamento_permitido(usuario, raw_depto_id, *, instancia=None):
         if raw_depto_id in (None, ''):
             return None, None
         try:
-            depto = Departamento.objects.filter(pk=int(raw_depto_id), activo=True).first()
+            depto_id_int = int(raw_depto_id)
         except (TypeError, ValueError):
-            depto = None
+            return None, 'Departamento inválido.'
+        depto = Departamento.objects.filter(pk=depto_id_int).first()
+        if depto is None:
+            return None, 'Departamento no encontrado.'
+        if not depto.activo and (instancia is None or instancia.departamento_id != depto.id):
+            return None, 'Departamento inactivo.'
         return depto, None
 
     if not permitidos:

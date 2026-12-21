@@ -127,7 +127,10 @@ def _selector_relacionados_desde_post(request, documento=None):
 
 def _indicadores_iniciales_desde_datos(documento, datos_dpr, usuario=None):
     """Serializa indicadores ya vinculados al DPR (o desde ``datos_dpr``)."""
-    from .views_indicadores import departamentos_editables_indicadores
+    from .views_indicadores import (
+        _qs_indicadores_visibles,
+        departamentos_editables_indicadores,
+    )
 
     editables = departamentos_editables_indicadores(usuario) if usuario is not None else None
 
@@ -186,9 +189,14 @@ def _indicadores_iniciales_desde_datos(documento, datos_dpr, usuario=None):
     ids = [v.get('indicador_id') for v in vincs if v.get('indicador_id')]
     if not ids:
         return []
+    qs_inds = (
+        _qs_indicadores_visibles(usuario)
+        if usuario is not None
+        else Indicador.objects.all()
+    )
     ind_map = {
         ind.id: ind
-        for ind in Indicador.objects.filter(id__in=ids, activo=True).prefetch_related('usos_dpr__documento')
+        for ind in qs_inds.filter(id__in=ids, activo=True).prefetch_related('usos_dpr__documento')
     }
     for v in vincs:
         ind = ind_map.get(v.get('indicador_id'))

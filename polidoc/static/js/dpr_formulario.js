@@ -675,7 +675,8 @@
     if (saveModalBtn && (apiCrearUrl || apiEditarTpl)) {
       saveModalBtn.addEventListener('click', function () {
         var isEdit = editingIndex !== null;
-        var target = isEdit ? selectedInds[editingIndex] : null;
+        var editIdx = editingIndex;
+        var target = isEdit ? selectedInds[editIdx] : null;
         var url = isEdit
           ? apiEditarTpl.replace('00000000-0000-0000-0000-000000000000', encodeURIComponent((target && target.uuid) || ''))
           : apiCrearUrl;
@@ -729,32 +730,38 @@
             }
             var ind = res.data.indicador;
             if (isEdit && target) {
-              selectedInds[editingIndex] = {
-                indicador_id: ind.id,
-                uuid: ind.uuid || target.uuid || '',
-                nombre: ind.nombre,
-                objetivo: ind.objetivo,
-                tipo_calculo: ind.tipo_calculo || 'porcentaje',
-                etiqueta_numerador: ind.etiqueta_numerador || '',
-                etiqueta_denominador: ind.etiqueta_denominador || '',
-                formula_texto: ind.formula_texto || '',
-                formula_legible: ind.formula_legible,
-                unidad: ind.unidad || '',
-                meta_operador: ind.meta_operador || 'none',
-                meta_valor: ind.meta_valor !== undefined && ind.meta_valor !== null ? String(ind.meta_valor) : '',
-                meta_display: ind.meta_display || '',
-                frecuencia: ind.frecuencia || 'mensual',
-                frecuencia_display: ind.frecuencia_display || 'Mensual',
-                responsable_cargo: ind.responsable_cargo || '',
-                usos_count: ind.usos_count !== undefined ? ind.usos_count : target.usos_count,
-                dprs_codigos: Array.isArray(ind.dprs_codigos) ? ind.dprs_codigos.slice() : (target.dprs_codigos || []),
-                puede_editar: ind.puede_editar !== undefined ? Boolean(ind.puede_editar) : true,
-                frecuencia_override: target.frecuencia_override || '',
-                responsable_override: target.responsable_override || '',
-                meta_valor_override: target.meta_valor_override || '',
-              };
-              renderSelectedIndicators();
-              closeIndModal();
+              var resolvedIdx = selectedInds.indexOf(target);
+              if (resolvedIdx === -1 && editIdx !== null && selectedInds[editIdx] && selectedInds[editIdx].uuid === target.uuid) {
+                resolvedIdx = editIdx;
+              }
+              if (resolvedIdx !== -1) {
+                selectedInds[resolvedIdx] = {
+                  indicador_id: ind.id,
+                  uuid: ind.uuid || target.uuid || '',
+                  nombre: ind.nombre,
+                  objetivo: ind.objetivo,
+                  tipo_calculo: ind.tipo_calculo || 'porcentaje',
+                  etiqueta_numerador: ind.etiqueta_numerador || '',
+                  etiqueta_denominador: ind.etiqueta_denominador || '',
+                  formula_texto: ind.formula_texto || '',
+                  formula_legible: ind.formula_legible,
+                  unidad: ind.unidad || '',
+                  meta_operador: ind.meta_operador || 'none',
+                  meta_valor: ind.meta_valor !== undefined && ind.meta_valor !== null ? String(ind.meta_valor) : '',
+                  meta_display: ind.meta_display || '',
+                  frecuencia: ind.frecuencia || 'mensual',
+                  frecuencia_display: ind.frecuencia_display || 'Mensual',
+                  responsable_cargo: ind.responsable_cargo || '',
+                  usos_count: ind.usos_count !== undefined ? ind.usos_count : target.usos_count,
+                  dprs_codigos: Array.isArray(ind.dprs_codigos) ? ind.dprs_codigos.slice() : (target.dprs_codigos || []),
+                  puede_editar: ind.puede_editar !== undefined ? Boolean(ind.puede_editar) : true,
+                  frecuencia_override: target.frecuencia_override || '',
+                  responsable_override: target.responsable_override || '',
+                  meta_valor_override: target.meta_valor_override || '',
+                };
+                renderSelectedIndicators();
+              }
+              if (editingIndex === editIdx) closeIndModal();
               showIndStatus('Indicador actualizado. Recuerda guardar el borrador para regenerar el PDF SGC-FOR-017.');
             } else {
               addIndicatorFromCatalog(ind);
