@@ -27,7 +27,7 @@ def _archivo(nombre='doc.pdf'):
     )
 
 
-@override_settings(MEDIA_ROOT=TEST_MEDIA)
+@override_settings(MEDIA_ROOT=TEST_MEDIA, PERSONAL_DOCS_ENABLED=True)
 class BasePurgaTest(BaseDocumentosTest):
     def setUp(self):
         super().setUp()
@@ -180,3 +180,19 @@ class PurgaTest(BasePurgaTest):
         self.assertEqual(resumen['purgados'], 1)
         self.assertTrue(DocumentoSinCodigo.objects.filter(pk=docs[0].pk).exists())
         self.assertFalse(self._avisos().exists())
+
+    @override_settings(PERSONAL_DOCS_ENABLED=False)
+    def test_deshabilitado_no_ejecuta_purga(self):
+        docs = self._personal(n=1)
+        self._inactivo(self.user_trabajador, 91)
+
+        resumen = svc.procesar_purga_personal()
+
+        self.assertTrue(resumen.get('deshabilitado'))
+        self.assertEqual(resumen['purgados'], 0)
+        self.assertEqual(resumen['avisos'], 0)
+        self.assertEqual(resumen['segundos'], 0)
+        self.assertEqual(resumen['reiniciados'], 0)
+        self.assertTrue(DocumentoSinCodigo.objects.filter(pk=docs[0].pk).exists())
+        self.assertFalse(self._avisos().exists())
+        self.assertEqual(len(mail.outbox), 0)

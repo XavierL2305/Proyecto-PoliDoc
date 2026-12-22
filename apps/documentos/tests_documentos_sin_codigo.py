@@ -19,7 +19,7 @@ def _archivo(nombre='doc.pdf'):
     return SimpleUploadedFile(nombre, PDF, content_type='application/pdf')
 
 
-@override_settings(MEDIA_ROOT=TEST_MEDIA)
+@override_settings(MEDIA_ROOT=TEST_MEDIA, PERSONAL_DOCS_ENABLED=True)
 class BaseSinCodigoTest(BaseDocumentosTest):
     def setUp(self):
         super().setUp()
@@ -486,3 +486,92 @@ class AprobacionSGCSinCodigoTest(BaseSinCodigoTest):
         doc_pend.refresh_from_db()
         self.assertEqual(doc_pend.titulo, 'Ext Pend Editado')
         self.assertEqual(doc_pend.departamento_id, self.depto_ti.id)
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA)
+class DocumentosPersonalesDeshabilitadosTest(BaseDocumentosTest):
+    """Con PERSONAL_DOCS_ENABLED=False (default), lo personal queda inactivo."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+
+    def _crear_personal_heredado(self, usuario=None):
+        usuario = usuario or self.user_trabajador
+        return DocumentoSinCodigo.objects.create(
+            titulo='Personal heredado',
+            ambito='personal',
+            propietario=usuario,
+            archivo=_archivo(),
+        )
+
+    def test_rutas_personales_responden_404(self):
+        self.client.force_login(self.user_trabajador)
+        resp_lista = self.client.get(reverse('documentos:documentos_personales'))
+        self.assertEqual(resp_lista.status_code, 404)
+
+        url_nuevo = reverse('documentos:documento_sin_codigo_crear', args=['personal'])
+        self.assertEqual(self.client.get(url_nuevo).status_code, 404)
+        self.assertEqual(
+            self.client.post(url_nuevo, {'titulo': 'Intento', 'archivo': _archivo()}).status_code,
+            404,
+        )
+        self.assertFalse(DocumentoSinCodigo.objects.filter(ambito='personal').exists())
+
+    def test_selector_oculta_personal_y_mantiene_sgc(self):
+        self.client.force_login(self.user_trabajador)
+        resp = self.client.get(reverse('documentos:seleccionar_tipo'))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode()
+        self.assertNotIn('Documento personal', html)
+        self.assertIn('Documento sin código (SGC)', html)
+
+    def test_menu_y_detalle_ocultan_personal_heredado_incluso_admin(self):
+        doc = self._crear_personal_heredado(self.user_trabajador)
+
+        menu_trab = svc.context_menu(self.user_trabajador)
+        self.assertFalse(menu_trab['nav_docs_personales'])
+        self.assertFalse(menu_trab['nav_puede_crear_personal'])
+
+        menu_admin = svc.context_menu(self.user_admin)
+        self.assertFalse(menu_admin['nav_docs_personales'])
+        self.assertFalse(menu_admin['nav_puede_crear_personal'])
+
+        self.assertFalse(svc.puede_ver(self.user_trabajador, doc))
+        self.assertFalse(svc.puede_ver(self.user_admin, doc))
+
+        url_detalle = reverse('documentos:documento_sin_codigo_detalle', args=[doc.uuid])
+        self.client.force_login(self.user_trabajador)
+        self.assertEqual(self.client.get(url_detalle).status_code, 404)
+        self.client.force_login(self.user_admin)
+        self.assertEqual(self.client.get(url_detalle).status_code, 404)
+
+    def test_portada_no_nombra_personales(self):
+        html = Client().get('/').content.decode()
+        self.assertNotIn('Otros documentos SGC y Personales', html)
+
+    def test_sgc_sigue_creandose_normalmente(self):
+        self.client.force_login(self.user_trabajador)
+        with patch(MONGO_PATCH_TARGET, return_value=MagicMock()):
+            resp = self.client.post(
+                reverse('documentos:documento_sin_codigo_crear', args=['sgc']),
+                {
+                    'titulo': 'Soporte SGC activo',
+                    'descripcion': '',
+                    'fecha': '',
+                    'referencia': 'FAC-001',
+                    'clasificacion': 'interno',
+                    'empresa': 'Empresas del Grupo',
+                    'responsable_texto': 'Junta Directiva',
+                    'periodo_retencion': '',
+                    'ubicacion': 'Digital/ Carpeta SGC',
+                    'archivo': _archivo(),
+                },
+                follow=False,
+            )
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(
+            DocumentoSinCodigo.objects.filter(
+                titulo='Soporte SGC activo', ambito='sgc',
+            ).exists()
+        )

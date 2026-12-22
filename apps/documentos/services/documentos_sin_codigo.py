@@ -55,17 +55,28 @@ def _pertenece_al_depto_de_jefe(usuario, documento):
     return prop_depto_id in deptos_jefe
 
 
+def personales_habilitados() -> bool:
+    """True si el ámbito ``personal`` está habilitado mediante feature flag."""
+    from django.conf import settings
+
+    return bool(getattr(settings, 'PERSONAL_DOCS_ENABLED', False))
+
+
 def puede_crear(usuario, ambito):
     """¿Puede crear un documento de ``ambito``?"""
     if usuario is None or not getattr(usuario, 'is_authenticated', False):
         return False
-    return ambito in (AMBITO_PERSONAL, AMBITO_SGC)
+    if ambito == AMBITO_PERSONAL:
+        return personales_habilitados()
+    return ambito == AMBITO_SGC
 
 
 def puede_ver(usuario, documento):
     """¿Puede ver/descargar ``documento``?"""
     if (usuario is None or not getattr(usuario, 'is_authenticated', False)
             or documento is None):
+        return False
+    if documento.ambito == AMBITO_PERSONAL and not personales_habilitados():
         return False
     if es_administrador(usuario):
         return True
@@ -102,7 +113,8 @@ def puede_eliminar(usuario, documento):
 
 def personales_de(usuario):
     """Bandeja personal: SOLO los del propio usuario (aunque sea admin)."""
-    if usuario is None or not getattr(usuario, 'is_authenticated', False):
+    if (not personales_habilitados()
+            or usuario is None or not getattr(usuario, 'is_authenticated', False)):
         return DocumentoSinCodigo.objects.none()
     return DocumentoSinCodigo.objects.filter(
         propietario=usuario, ambito=AMBITO_PERSONAL, activo=True,
@@ -265,8 +277,26 @@ def tiene_sgc(usuario):
 
 def context_menu(usuario):
     """Banderas para la barra lateral (sin exponer datos de documentos)."""
-    puede_personal = puede_crear(usuario, AMBITO_PERSONAL)
     puede_sgc = puede_crear(usuario, AMBITO_SGC)
+    if not personales_habilitados():
+        if (
+            usuario is not None
+            and getattr(usuario, 'is_authenticated', False)
+            and not es_administrador(usuario)
+            and not es_jefe(usuario)
+        ):
+            tiene_sgc_usuario = DocumentoSinCodigo.objects.filter(
+                propietario=usuario, ambito=AMBITO_SGC, activo=True,
+            ).exists()
+        else:
+            tiene_sgc_usuario = tiene_sgc(usuario)
+        return {
+            'nav_docs_personales': False,
+            'nav_docs_sgc_sin_codigo': tiene_sgc_usuario,
+            'nav_puede_crear_personal': False,
+            'nav_puede_crear_sgc': puede_sgc,
+        }
+    puede_personal = puede_crear(usuario, AMBITO_PERSONAL)
     if (
         usuario is not None
         and getattr(usuario, 'is_authenticated', False)
@@ -488,6 +518,12 @@ def procesar_purga_personal(ahora=None, dry_run=False):
     from django.utils import timezone
 
     from ..models import AvisoPurgaPersonal, DocumentoSinCodigo
+
+    if not personales_habilitados():
+        return {
+            'avisos': 0, 'segundos': 0, 'purgados': 0, 'reiniciados': 0,
+            'deshabilitado': True,
+        }
 
     ahora = ahora or timezone.now()
     aviso_dias = getattr(settings, 'PERSONAL_DOCS_AVISO_DIAS', 60)

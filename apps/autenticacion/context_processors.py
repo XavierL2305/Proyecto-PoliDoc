@@ -33,7 +33,7 @@ def _calcular_flags_menu(usuario) -> tuple[dict, bool]:
         flags.update({
             'nav_docs_personales': False,
             'nav_docs_sgc_sin_codigo': False,
-            'nav_puede_crear_personal': True,
+            'nav_puede_crear_personal': False,
             'nav_puede_crear_sgc': False,
         })
 

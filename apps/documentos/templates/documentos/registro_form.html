@@ -59,6 +59,12 @@
       </div>
       {% endif %}
 
+      {% if formato.instructivo_html %}
+      <div style="margin-bottom:1rem;">
+        {% include 'documentos/_instructivo_card.html' with formato=formato abierto=False compacto=True %}
+      </div>
+      {% endif %}
+
       {% if formato.modo_registro == 'archivo' %}
       <div class="alert alert--info" style="margin-bottom:1rem;">
         <strong>Registro mediante archivo adjunto:</strong> descarga la plantilla oficial, llénala y adjunta el archivo terminado (.xlsx o .pdf).

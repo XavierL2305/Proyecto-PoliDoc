@@ -53,7 +53,7 @@ MODULOS_SISTEMA: tuple[dict[str, str], ...] = (
     {
         'clave': 'otros_documentos',
         'campo': 'modulo_otros_documentos',
-        'titulo': 'Otros documentos SGC y Personales',
+        'titulo': 'Otros documentos SGC',
         'descripcion': 'Procedimientos, manuales, políticas, instructivos, plantillas y documentos sin código.',
         'grupo': 'complementario',
     },

@@ -457,6 +457,10 @@ for _sender, _handler in (
 def reiniciar_aviso_purga_personal(sender, request, user, **kwargs):
     """Al iniciar sesión se reinicia el contador de inactividad de personales."""
     try:
+        from .services.documentos_sin_codigo import personales_habilitados
+
+        if not personales_habilitados():
+            return
         from .models import AvisoPurgaPersonal, DocumentoSinCodigo
 
         borrados, _ = AvisoPurgaPersonal.objects.filter(usuario=user).delete()

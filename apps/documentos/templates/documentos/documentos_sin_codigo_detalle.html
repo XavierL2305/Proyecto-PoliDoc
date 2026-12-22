@@ -164,8 +164,7 @@
           onsubmit="return confirm('¿Eliminar este documento?');">
       {% csrf_token %}
       <p style="font-size:.85rem;color:var(--color-muted);margin:0 0 .75rem;">
-        Se ocultará de las bandejas. Los documentos personales pueden eliminarse
-        definitivamente por inactividad.
+        Se ocultará de las bandejas.{% if not es_sgc %} Los documentos personales pueden eliminarse definitivamente por inactividad.{% endif %}
       </p>
       <button type="submit" class="btn btn--danger btn--sm">
         <i class="fa-solid fa-trash"></i> Eliminar documento

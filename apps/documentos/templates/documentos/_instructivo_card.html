@@ -1,0 +1,28 @@
+{% if formato and formato.instructivo_html %}
+<details class="formato-instructivo{% if compacto %} formato-instructivo--compacto{% endif %}" {% if abierto %}open{% endif %}>
+  <summary class="formato-instructivo-summary">
+    <div class="formato-instructivo-head">
+      <span class="formato-instructivo-icon" aria-hidden="true">
+        <i class="fa-solid fa-book-open"></i>
+      </span>
+      <div class="formato-instructivo-title-wrap">
+        <span class="formato-instructivo-title">
+          <span>Instructivo de llenado</span>
+          {% if formato.codigo %}
+          <span class="badge badge--info badge--sm">{{ formato.codigo }}</span>
+          {% endif %}
+        </span>
+        <span class="formato-instructivo-hint">Guía oficial para completar este formato</span>
+      </div>
+    </div>
+    <span class="formato-instructivo-toggle">
+      <span class="formato-instructivo-toggle-cerrado">Ver guía</span>
+      <span class="formato-instructivo-toggle-abierto">Ocultar</span>
+      <i class="fa-solid fa-chevron-down formato-instructivo-chevron" aria-hidden="true"></i>
+    </span>
+  </summary>
+  <div class="formato-instructivo-body">
+    {{ formato.instructivo_html|safe }}
+  </div>
+</details>
+{% endif %}

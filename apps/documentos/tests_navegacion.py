@@ -500,7 +500,7 @@ class CacheNavegacionLote1Test(BaseDocumentosTest):
         tmp_media = tempfile.mkdtemp(prefix='polidoc_nav_test_')
         self.addCleanup(shutil.rmtree, tmp_media, True)
 
-        with override_settings(MEDIA_ROOT=tmp_media):
+        with override_settings(MEDIA_ROOT=tmp_media, PERSONAL_DOCS_ENABLED=True):
             req_trab = self._request(self.user_trabajador)
             req_jefe = self._request(self.user_jefe_ti)
 

@@ -4,7 +4,7 @@
 {% block title %}POLIDOC · Sistema de Gestión Documental · Policlínica Táchira{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/portada.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'css/portada.css' %}?v=4">
 {% endblock %}
 
 {% block content %}
@@ -55,7 +55,36 @@
       <div class="portada-container">
         <div class="portada-hero-copy">
           <h1 id="portada-h1">Control documental y gestión de calidad en un solo lugar</h1>
-          <p>Plataforma institucional del Sistema de Gestión de la Calidad de Policlínica Táchira bajo ISO 9001:2015, ISO 15489 e ISO 27001.</p>
+          <p class="portada-hero-subtitle">Plataforma institucional del Sistema de Gestión de la Calidad de Policlínica Táchira</p>
+          <div class="portada-iso-pills" role="list" aria-label="Normas ISO de referencia">
+            <a href="https://www.iso.org/standard/62085.html"
+               target="_blank" rel="noopener noreferrer" role="listitem"
+               class="portada-iso-pill portada-iso-pill--calidad"
+               title="ISO 9001:2015 — Sistemas de Gestión de la Calidad (sitio oficial ISO)">
+              <span class="portada-iso-pill-dot" aria-hidden="true"></span>
+              <span class="portada-iso-pill-code" translate="no">ISO 9001:2015</span>
+              <span class="portada-iso-pill-tag">Calidad</span>
+              <svg class="portada-iso-pill-arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+            </a>
+            <a href="https://www.iso.org/standard/62570.html"
+               target="_blank" rel="noopener noreferrer" role="listitem"
+               class="portada-iso-pill portada-iso-pill--documental"
+               title="ISO 15489 — Gestión de documentos y registros (sitio oficial ISO)">
+              <span class="portada-iso-pill-dot" aria-hidden="true"></span>
+              <span class="portada-iso-pill-code" translate="no">ISO 15489</span>
+              <span class="portada-iso-pill-tag">Documental</span>
+              <svg class="portada-iso-pill-arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+            </a>
+            <a href="https://www.iso.org/standard/27001"
+               target="_blank" rel="noopener noreferrer" role="listitem"
+               class="portada-iso-pill portada-iso-pill--seguridad"
+               title="ISO/IEC 27001 — Seguridad de la información (sitio oficial ISO)">
+              <span class="portada-iso-pill-dot" aria-hidden="true"></span>
+              <span class="portada-iso-pill-code" translate="no">ISO 27001</span>
+              <span class="portada-iso-pill-tag">Seguridad</span>
+              <svg class="portada-iso-pill-arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+            </a>
+          </div>
           <a href="{% url 'autenticacion:login' %}" class="portada-cta-primary">
             Ingresar con usuario institucional
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -369,14 +398,26 @@
           <div class="portada-iso-col" data-reveal data-reveal-delay="0">
             <h3 translate="no">ISO 9001:2015</h3>
             <p>Control de versiones, edición, aprobación formal previa a vigencia, distribución controlada y revisión periódica.</p>
+            <a href="https://www.iso.org/standard/62085.html" target="_blank" rel="noopener noreferrer" class="portada-iso-ext-link">
+              Ver ficha oficial ISO
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+            </a>
           </div>
           <div class="portada-iso-col" data-reveal data-reveal-delay="1">
             <h3 translate="no">ISO 15489</h3>
             <p>Captura completa de metadatos, autenticidad de registros y retención auditable durante el ciclo de vida.</p>
+            <a href="https://www.iso.org/standard/62570.html" target="_blank" rel="noopener noreferrer" class="portada-iso-ext-link">
+              Ver ficha oficial ISO
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+            </a>
           </div>
           <div class="portada-iso-col" data-reveal data-reveal-delay="2">
             <h3 translate="no">ISO 27001</h3>
             <p>Autenticación corporativa, control de acceso por rol y clasificación documental con bitácora inmutable.</p>
+            <a href="https://www.iso.org/standard/27001" target="_blank" rel="noopener noreferrer" class="portada-iso-ext-link">
+              Ver ficha oficial ISO
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+            </a>
           </div>
         </div>
 

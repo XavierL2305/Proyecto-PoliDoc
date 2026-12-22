@@ -16,6 +16,11 @@
   <form method="post" enctype="multipart/form-data">
     {% csrf_token %}
     <div class="form-card-body">
+      {% if formato.instructivo_html %}
+      <div style="margin-bottom:1rem;">
+        {% include 'documentos/_instructivo_card.html' with formato=formato abierto=False compacto=True %}
+      </div>
+      {% endif %}
       <div class="form-group" style="max-width:260px;">
         <label class="form-label">Fecha de la reunión <span style="color:var(--color-danger);">*</span></label>
         {{ form.fecha }}

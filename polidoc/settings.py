@@ -526,6 +526,7 @@ AUDITORIA_REPORTES_RETENCION_ANIOS = int(
 # correo); a los PERSONAL_DOCS_SEGUNDO_AVISO_DIAS se reitera; a los
 # PERSONAL_DOCS_PURGE_DIAS se eliminan SOLO los personales. Nunca toca los
 # documentos institucionales (ambito='sgc') ni los documentos ISO.
+PERSONAL_DOCS_ENABLED = os.getenv('PERSONAL_DOCS_ENABLED', 'False').lower() == 'true'
 PERSONAL_DOCS_AVISO_DIAS = int(os.getenv('PERSONAL_DOCS_AVISO_DIAS', '60'))
 PERSONAL_DOCS_SEGUNDO_AVISO_DIAS = int(
     os.getenv('PERSONAL_DOCS_SEGUNDO_AVISO_DIAS', '80')

@@ -7977,6 +7977,8 @@ def _lista_sin_codigo(request, ambito):
 
     if ambito not in (svc.AMBITO_PERSONAL, svc.AMBITO_SGC):
         raise Http404
+    if ambito == svc.AMBITO_PERSONAL and not svc.personales_habilitados():
+        raise Http404
     if not svc.puede_crear(request.user, ambito):
         messages.error(request, 'No tienes permisos para ver esta sección.')
         return redirect('documentos:mis_documentos')
@@ -8026,6 +8028,8 @@ def _form_sin_codigo(request, ambito, documento=None):
     from .services import documentos_sin_codigo as svc
 
     if ambito not in (svc.AMBITO_PERSONAL, svc.AMBITO_SGC):
+        raise Http404
+    if ambito == svc.AMBITO_PERSONAL and not svc.personales_habilitados():
         raise Http404
     if not svc.puede_crear(request.user, ambito):
         messages.error(request, 'No tienes permisos para crear ese documento.')

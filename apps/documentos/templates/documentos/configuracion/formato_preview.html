@@ -36,8 +36,6 @@
   .preview-pdf { text-align: center; padding: 2rem; }
   .preview-pdf iframe { width: 100%; height: 70vh; border: 1px solid var(--color-border); border-radius: var(--radius); }
   .preview-pdf a { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 1rem; }
-  .instructivo { margin-top: 2rem; padding: 1.5rem; background: var(--color-bg-alt); border-radius: var(--radius-lg); border: 1px solid var(--color-border); }
-  .instructivo h4 { font-size: 0.9375rem; font-weight: 600; margin-bottom: 1rem; }
   .formato-tabla { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
   .formato-tabla th { background: var(--color-bg-alt); font-size: 0.8125rem; font-weight: 600; color: var(--color-text); padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); text-align: left; }
   .formato-tabla td { font-size: 0.8125rem; padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); color: var(--color-muted); }
@@ -137,9 +135,8 @@
 </div>
 
 {% if formato.instructivo_html %}
-<div class="instructivo">
-  <h4><i class="fa-solid fa-circle-info" style="margin-right:0.5rem;"></i> Instructivo</h4>
-  {{ formato.instructivo_html|safe }}
+<div style="margin-top: 1.5rem;">
+  {% include 'documentos/_instructivo_card.html' with formato=formato abierto=True %}
 </div>
 {% endif %}
 {% endblock %}

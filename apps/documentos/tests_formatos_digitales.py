@@ -2957,9 +2957,10 @@ class ValidadoresCamposYMatrizNumericaTest(_BaseFase4Test):
         self.assertContains(resp_arch, 'Obligatorio.')
 
         # 3) Repositorio personal (sin código)
-        resp_pers = self.client.get(
-            reverse('documentos:documento_sin_codigo_crear', kwargs={'ambito': 'personal'}),
-        )
+        with override_settings(PERSONAL_DOCS_ENABLED=True):
+            resp_pers = self.client.get(
+                reverse('documentos:documento_sin_codigo_crear', kwargs={'ambito': 'personal'}),
+            )
         self.assertEqual(resp_pers.status_code, 200)
         self.assertContains(resp_pers, 'repositorio personal privado')
 
