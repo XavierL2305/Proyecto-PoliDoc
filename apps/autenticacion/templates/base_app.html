@@ -22,6 +22,30 @@
   .app-delegacion i { color: var(--color-primary, #005A9C); }
   .app-delegacion .app-delegacion-link { margin-left: auto; font-weight: 600; color: var(--color-primary, #005A9C);
     text-decoration: underline; text-underline-offset: 2px; }
+  /* Aviso global de mantenimiento (actualizado en vivo vía notifications.js). */
+  #app-maintenance-banner[hidden] { display: none !important; }
+  .app-maintenance { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem;
+    padding: 0.65rem 1.5rem; font-size: 0.85rem; font-weight: 500;
+    border-bottom: 1px solid transparent; }
+  .app-maintenance--warning { background: #FEF3C7; color: #92400E; border-bottom-color: #FCD34D; }
+  .app-maintenance--danger { background: #FEE2E2; color: #991B1B; border-bottom-color: #FCA5A5; }
+  .app-maintenance--info { background: #DBEAFE; color: #1E40AF; border-bottom-color: #93C5FD; }
+  [data-theme="dark"] .app-maintenance--warning { background: rgba(120, 53, 15, 0.92); color: #FDE68A; border-bottom-color: #B45309; }
+  [data-theme="dark"] .app-maintenance--danger { background: rgba(127, 29, 29, 0.92); color: #FECACA; border-bottom-color: #B91C1C; }
+  [data-theme="dark"] .app-maintenance--info { background: rgba(30, 58, 95, 0.92); color: #BFDBFE; border-bottom-color: #2563EB; }
+  .app-maintenance-countdown {
+    margin-left: auto;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    font-size: 0.8rem;
+    letter-spacing: 0.02em;
+    background: rgba(0, 0, 0, 0.08);
+    white-space: nowrap;
+  }
+  [data-theme="dark"] .app-maintenance-countdown { background: rgba(255, 255, 255, 0.14); }
+  .app-maintenance-countdown[hidden] { display: none !important; }
   .fa-chart-pie span{
     white-space: nowrap;
   }
@@ -120,6 +144,15 @@
         </div>
       </div>
     </nav>
+    <div id="app-maintenance-banner"
+         class="app-maintenance app-maintenance--{{ aviso_mantenimiento.nivel|default:'warning' }}"
+         role="alert"
+         data-restantes="{% if aviso_mantenimiento and aviso_mantenimiento.segundos_restantes is not None %}{{ aviso_mantenimiento.segundos_restantes }}{% endif %}"
+         {% if not aviso_mantenimiento %}hidden{% endif %}>
+      <i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i>
+      <span id="app-maintenance-text">{% if aviso_mantenimiento %}{{ aviso_mantenimiento.mensaje }}{% endif %}</span>
+      <span id="app-maintenance-countdown" class="app-maintenance-countdown" {% if not aviso_mantenimiento or not aviso_mantenimiento.segundos_restantes %}hidden{% endif %}></span>
+    </div>
     {% include 'partials/_messages.html' %}
 
     {% if user.perfil.ejerce_jefatura and not user.perfil.es_jefe %}

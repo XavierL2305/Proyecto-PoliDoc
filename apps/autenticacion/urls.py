@@ -21,6 +21,8 @@ urlpatterns = [
     path('api/desvincular-rrhh/', views.desvincular_rrhh_usuario, name='desvincular_rrhh_usuario'),
     path('api/vincular-rrhh/', views.vincular_rrhh_usuario, name='vincular_rrhh_usuario'),
     path('api/toggle-activo/', views.toggle_activo_usuario, name='toggle_activo_usuario'),
+    path('api/mantenimiento/', views.api_mantenimiento_aviso, name='api_mantenimiento_aviso'),
+    path('api/usuarios/presencia/', views.api_presencia_usuarios, name='api_presencia_usuarios'),
 
     # API Notificaciones
     path('api/notificaciones/', api.api_notificaciones, name='api_notificaciones'),

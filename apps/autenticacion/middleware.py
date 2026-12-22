@@ -27,6 +27,33 @@ EXENTOS_ACCESO = (
     '/media/',
 )
 
+EXENTOS_PRESENCIA = (
+    '/static/',
+    '/media/',
+    '/health/',
+    '/login/',
+    '/logout/',
+)
+
+
+class PresenciaUsuarioMiddleware:
+    """Registra presencia ligera en caché Redis para usuarios autenticados."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if (
+            request.user.is_authenticated
+            and request.method != 'OPTIONS'
+            and '/api/' not in request.path_info
+            and not request.path_info.startswith(EXENTOS_PRESENCIA)
+        ):
+            from .services.presencia import registrar_presencia
+
+            registrar_presencia(request.user.id, path=request.path_info)
+        return self.get_response(request)
+
 
 class ControlAccesoModulosMiddleware:
     """Aplica la política de ``ConfiguracionAcceso`` (roles y módulos habilitados)."""

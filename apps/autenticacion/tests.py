@@ -1162,14 +1162,14 @@ class NotificacionesOptimizacionLote3Test(BaseDocumentosTest):
         resp1 = self.client.get('/api/notificaciones/?solo_conteo=1')
         self.assertEqual(resp1.status_code, 200)
         data1 = resp1.json()
-        self.assertEqual(data1, {'no_leidas': 1})
+        self.assertEqual(data1, {'no_leidas': 1, 'mantenimiento': None})
         self.assertNotIn('notificaciones', data1)
 
         # Segunda llamada: no debe consultar autenticacion_notificacion.
         with CaptureQueriesContext(connection) as ctx:
             resp2 = self.client.get('/api/notificaciones/?solo_conteo=1')
         self.assertEqual(resp2.status_code, 200)
-        self.assertEqual(resp2.json(), {'no_leidas': 1})
+        self.assertEqual(resp2.json(), {'no_leidas': 1, 'mantenimiento': None})
         queries_notif = [
             q['sql'] for q in ctx if 'autenticacion_notificacion' in q['sql'].lower()
         ]

@@ -66,6 +66,119 @@ document.addEventListener('DOMContentLoaded', function () {
 
     var lastKnownUnread = null;
     var notifInterval = null;
+    var maintCountdownTimer = null;
+    var maintRecheckTimer = null;
+    var maintCountdownEndMs = null;
+    var lastInteractionTs = Date.now();
+    var lastInteractionRecordedTs = lastInteractionTs;
+    var VALID_MAINT_LEVELS = { warning: true, danger: true, info: true };
+
+    function recordInteraction() {
+        var now = Date.now();
+        if (now - lastInteractionRecordedTs < 5000) return;
+        lastInteractionRecordedTs = now;
+        lastInteractionTs = now;
+    }
+
+    ['pointerdown', 'keydown', 'scroll'].forEach(function (ev) {
+        document.addEventListener(ev, recordInteraction, { passive: true, capture: true });
+    });
+
+    function formatCountdown(totalSec) {
+        var s = Math.max(0, Math.floor(totalSec));
+        var h = Math.floor(s / 3600);
+        var m = Math.floor((s % 3600) / 60);
+        var sec = s % 60;
+        var mm = String(m).padStart(2, '0');
+        var ss = String(sec).padStart(2, '0');
+        return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+    }
+
+    function stopMaintenanceCountdown() {
+        if (maintCountdownTimer !== null) {
+            clearInterval(maintCountdownTimer);
+            maintCountdownTimer = null;
+        }
+        if (maintRecheckTimer !== null) {
+            clearTimeout(maintRecheckTimer);
+            maintRecheckTimer = null;
+        }
+        maintCountdownEndMs = null;
+        var el = document.getElementById('app-maintenance-countdown');
+        if (el) {
+            el.hidden = true;
+            el.textContent = '';
+        }
+    }
+
+    function startMaintenanceCountdown(segundosRestantes) {
+        var el = document.getElementById('app-maintenance-countdown');
+        var seg = Number(segundosRestantes);
+        if (!el || !isFinite(seg) || seg <= 0) {
+            stopMaintenanceCountdown();
+            return;
+        }
+        if (maintCountdownTimer !== null) {
+            clearInterval(maintCountdownTimer);
+            maintCountdownTimer = null;
+        }
+        if (maintRecheckTimer !== null) {
+            clearTimeout(maintRecheckTimer);
+            maintRecheckTimer = null;
+        }
+        maintCountdownEndMs = Date.now() + seg * 1000;
+
+        function tick() {
+            var rem = Math.max(0, Math.ceil((maintCountdownEndMs - Date.now()) / 1000));
+            el.textContent = rem > 0 ? ('Faltan ' + formatCountdown(rem)) : '00:00';
+            el.hidden = false;
+            if (rem <= 0) {
+                if (maintCountdownTimer !== null) {
+                    clearInterval(maintCountdownTimer);
+                    maintCountdownTimer = null;
+                }
+                if (maintRecheckTimer === null) {
+                    maintRecheckTimer = setTimeout(function () {
+                        maintRecheckTimer = null;
+                        loadNotificationCount();
+                    }, 1200);
+                }
+            }
+        }
+        tick();
+        maintCountdownTimer = setInterval(tick, 1000);
+    }
+
+    function syncMaintenanceBanner(aviso) {
+        var banner = document.getElementById('app-maintenance-banner');
+        var textEl = document.getElementById('app-maintenance-text');
+        if (!banner || !textEl) return;
+
+        var activo = Boolean(aviso && aviso.activo && aviso.mensaje);
+        if (activo) {
+            var nivel = VALID_MAINT_LEVELS[aviso.nivel] ? aviso.nivel : 'warning';
+            banner.className = 'app-maintenance app-maintenance--' + nivel;
+            textEl.textContent = String(aviso.mensaje);
+            banner.hidden = false;
+            startMaintenanceCountdown(aviso.segundos_restantes);
+        } else {
+            banner.hidden = true;
+            textEl.textContent = '';
+            stopMaintenanceCountdown();
+        }
+        document.dispatchEvent(new CustomEvent('polidoc:mantenimiento-change', {
+            detail: activo ? aviso : null,
+        }));
+    }
+
+    window.polidocSyncMaintenanceBanner = syncMaintenanceBanner;
+
+    (function initMaintenanceCountdown() {
+        var banner = document.getElementById('app-maintenance-banner');
+        if (banner && !banner.hidden && banner.dataset.restantes) {
+            startMaintenanceCountdown(Number(banner.dataset.restantes));
+        }
+    })();
 
     function updateBadge(count) {
         var total = Number(count) || 0;
@@ -103,12 +216,15 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     function loadNotificationCount() {
-        fetch('/api/notificaciones/?solo_conteo=1')
+        var idleSeg = Math.max(0, Math.floor((Date.now() - lastInteractionTs) / 1000));
+        var ruta = encodeURIComponent(window.location.pathname || '/');
+        fetch('/api/notificaciones/?solo_conteo=1&idle_s=' + idleSeg + '&ruta=' + ruta)
             .then(function (r) {
                 if (!r.ok) throw new Error(r.status);
                 return r.json();
             })
             .then(function (data) {
+                syncMaintenanceBanner(data.mantenimiento);
                 var nuevoConteo = Number(data.no_leidas) || 0;
                 updateBadge(nuevoConteo);
                 if (
@@ -131,6 +247,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 return r.json();
             })
             .then(function (data) {
+                syncMaintenanceBanner(data.mantenimiento);
                 updateBadge(data.no_leidas);
                 lastKnownUnread = Number(data.no_leidas) || 0;
 

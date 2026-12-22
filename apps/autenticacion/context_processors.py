@@ -140,8 +140,15 @@ def navegacion(request):
             contexto['asesor_iso_nav'] = construir_contexto_navbar_asesor(usuario)
         except Exception:  # noqa: BLE001 - el navbar nunca debe romper la página
             contexto['asesor_iso_nav'] = {'visible': False}
+        try:
+            from .services.presencia import obtener_aviso_mantenimiento
+
+            contexto['aviso_mantenimiento'] = obtener_aviso_mantenimiento()
+        except Exception:  # noqa: BLE001
+            contexto['aviso_mantenimiento'] = None
     else:
         contexto['asesor_iso_nav'] = {'visible': False}
+        contexto['aviso_mantenimiento'] = None
         contexto['sidebar_nav'] = {
             'estilo': estilo,
             'acordeon': acordeon,

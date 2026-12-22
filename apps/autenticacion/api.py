@@ -9,6 +9,7 @@ from documentos.cache_utils import (
 )
 
 from .models import Notificacion
+from .services.presencia import obtener_aviso_mantenimiento, registrar_presencia
 
 
 def conteo_no_leidas(usuario) -> int:
@@ -26,9 +27,24 @@ def conteo_no_leidas(usuario) -> int:
 @login_required
 def api_notificaciones(request):
     """API para obtener el conteo ligero o la lista de notificaciones del usuario."""
+    raw_idle = (request.GET.get('idle_s') or '').strip()
+    idle_s = None
+    if raw_idle:
+        try:
+            idle_val = int(raw_idle)
+            if idle_val >= 0:
+                idle_s = idle_val
+        except (TypeError, ValueError):
+            idle_s = None
+
+    raw_ruta = (request.GET.get('ruta') or '').strip()[:200]
+    ruta = raw_ruta if raw_ruta.startswith('/') else ''
+    registrar_presencia(request.user.id, path=ruta, idle_segundos=idle_s, forzar=True)
+    mantenimiento = obtener_aviso_mantenimiento()
+
     no_leidas = conteo_no_leidas(request.user)
     if (request.GET.get('solo_conteo') or '').strip().lower() in ('1', 'true'):
-        return JsonResponse({'no_leidas': no_leidas})
+        return JsonResponse({'no_leidas': no_leidas, 'mantenimiento': mantenimiento})
 
     notificaciones = (
         Notificacion.objects
@@ -57,6 +73,7 @@ def api_notificaciones(request):
             for n in notificaciones
         ],
         'no_leidas': no_leidas,
+        'mantenimiento': mantenimiento,
     }
 
     return JsonResponse(data)

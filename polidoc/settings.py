@@ -92,6 +92,7 @@ MIDDLEWARE = [
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'autenticacion.middleware.PresenciaUsuarioMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     # Control de acceso por rol y módulos activos (Admin: Control de Acceso).
     'autenticacion.middleware.ControlAccesoModulosMiddleware',

@@ -345,7 +345,11 @@ def logout_view(request):
     Solo acepta POST: un logout por GET permitiría logout-CSRF (cerrar la
     sesión de un usuario con solo cargar una imagen/enlace).
     """
+    from .services.presencia import limpiar_presencia
+
     username = request.user.username if request.user.is_authenticated else 'desconocido'
+    if request.user.is_authenticated:
+        limpiar_presencia(request.user.id)
     logout(request)
     logger.info(f"Logout: {username}")
     return redirect('autenticacion:login')
@@ -821,6 +825,17 @@ def gestionar_usuarios(request):
     filtro_estado = request.GET.get('estado', '')
     filtro_depto = request.GET.get('departamento', '')
 
+    from .services.presencia import (
+        obtener_aviso_mantenimiento,
+        obtener_presencia_lote,
+        resumen_presencia,
+    )
+
+    ids_activos = list(
+        User.objects.filter(is_active=True).values_list('id', flat=True)
+    )
+    presencia_resumen = resumen_presencia(ids_activos)
+
     usuarios = (
         User.objects
         .select_related('perfil', 'perfil__departamento')
@@ -845,6 +860,10 @@ def gestionar_usuarios(request):
         usuarios = usuarios.filter(perfil__cedula_identidad='')
     elif filtro_estado == 'verificada_rrhh':
         usuarios = usuarios.filter(perfil__cedula_verificada_rrhh=True)
+    elif filtro_estado == 'conectado':
+        usuarios = usuarios.filter(id__in=presencia_resumen['por_estado']['conectado'])
+    elif filtro_estado == 'ausente':
+        usuarios = usuarios.filter(id__in=presencia_resumen['por_estado']['ausente'])
 
     if filtro_depto:
         usuarios = usuarios.filter(perfil__departamento__id=filtro_depto)
@@ -852,6 +871,17 @@ def gestionar_usuarios(request):
     paginator = Paginator(usuarios, 20)
     page = request.GET.get('page', 1)
     usuarios_page = paginator.get_page(page)
+
+    presencia_pagina = obtener_presencia_lote([u.id for u in usuarios_page])
+    estado_vacio = {
+        'estado': 'desconectado',
+        'etiqueta': 'Desconectado',
+        'seccion': '',
+        'hace_minutos': None,
+        'en_edicion': False,
+    }
+    for u in usuarios_page:
+        u.presencia = presencia_pagina.get(u.id, estado_vacio)
 
     from documentos.cache_utils import departamentos_activos
 
@@ -880,6 +910,124 @@ def gestionar_usuarios(request):
         'total_usuarios': total_usuarios,
         'sin_departamento': sin_departamento,
         'sin_cedula_count': sin_cedula_count,
+        'presencia_resumen': presencia_resumen,
+        'aviso_mantenimiento': obtener_aviso_mantenimiento(),
+    })
+
+
+@login_required(login_url='/login/')
+@require_POST
+def api_mantenimiento_aviso(request):
+    """Activa o desactiva el banner global de mantenimiento (solo Admin)."""
+    if not _es_admin_usuarios(request.user):
+        return JsonResponse({'ok': False, 'error': 'Sin permisos'}, status=403)
+
+    try:
+        data = json.loads(request.body or b'{}')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'ok': False, 'error': 'JSON inválido'}, status=400)
+    if not isinstance(data, dict):
+        return JsonResponse({'ok': False, 'error': 'JSON inválido'}, status=400)
+
+    from .services.presencia import (
+        activar_aviso_mantenimiento,
+        desactivar_aviso_mantenimiento,
+    )
+
+    accion_raw = data.get('accion')
+    if not isinstance(accion_raw, str):
+        return JsonResponse({'ok': False, 'error': 'Acción inválida'}, status=400)
+    accion = accion_raw.strip().lower()
+    if accion == 'desactivar':
+        if not desactivar_aviso_mantenimiento():
+            return JsonResponse(
+                {'ok': False, 'error': 'No se pudo desactivar el aviso en caché.'},
+                status=503,
+            )
+        return JsonResponse({'ok': True, 'mantenimiento': None})
+    if accion == 'activar':
+        raw_mensaje = data.get('mensaje')
+        if raw_mensaje is not None and not isinstance(raw_mensaje, str):
+            return JsonResponse({'ok': False, 'error': 'Mensaje inválido'}, status=400)
+        if isinstance(raw_mensaje, str):
+            try:
+                raw_mensaje.encode('utf-8')
+            except UnicodeEncodeError:
+                return JsonResponse({'ok': False, 'error': 'Mensaje inválido'}, status=400)
+        raw_nivel = data.get('nivel')
+        if raw_nivel is not None and not isinstance(raw_nivel, str):
+            return JsonResponse({'ok': False, 'error': 'Nivel inválido'}, status=400)
+        activado_por = request.user.get_full_name() or request.user.username
+        aviso = activar_aviso_mantenimiento(
+            raw_mensaje or '',
+            minutos_duracion=data.get('minutos', 30),
+            nivel=raw_nivel or 'warning',
+            activado_por=activado_por,
+        )
+        if aviso is None:
+            return JsonResponse(
+                {'ok': False, 'error': 'No se pudo guardar el aviso en caché.'},
+                status=503,
+            )
+        return JsonResponse({'ok': True, 'mantenimiento': aviso})
+
+    return JsonResponse({'ok': False, 'error': 'Acción inválida'}, status=400)
+
+
+@login_required(login_url='/login/')
+def api_presencia_usuarios(request):
+    """Devuelve en JSON el estado de presencia en vivo para /usuarios/ (solo Admin)."""
+    if request.method != 'GET':
+        return JsonResponse({'ok': False, 'error': 'Método no permitido'}, status=405)
+    if not _es_admin_usuarios(request.user):
+        return JsonResponse({'ok': False, 'error': 'Sin permisos'}, status=403)
+
+    from .services.presencia import obtener_presencia_lote
+
+    ids_activos = list(
+        User.objects.filter(is_active=True).values_list('id', flat=True)
+    )
+    raw_ids = (request.GET.get('ids') or '').strip()
+    ids_solicitados = []
+    if raw_ids:
+        for parte in raw_ids.split(','):
+            if len(ids_solicitados) >= 50:
+                break
+            try:
+                uid = int(parte.strip())
+            except (TypeError, ValueError):
+                continue
+            if uid > 0:
+                ids_solicitados.append(uid)
+
+    lote = obtener_presencia_lote(set(ids_activos) | set(ids_solicitados))
+    conectados = 0
+    ausentes = 0
+    desconectados = 0
+    editando = 0
+    for uid in ids_activos:
+        info = lote.get(uid)
+        if not info or info['estado'] == 'desconectado':
+            desconectados += 1
+        elif info['estado'] == 'conectado':
+            conectados += 1
+            if info['en_edicion']:
+                editando += 1
+        else:
+            ausentes += 1
+            if info['en_edicion']:
+                editando += 1
+
+    usuarios = {str(uid): lote[uid] for uid in ids_solicitados if uid in lote}
+    return JsonResponse({
+        'ok': True,
+        'resumen': {
+            'conectados': conectados,
+            'ausentes': ausentes,
+            'desconectados': desconectados,
+            'editando': editando,
+        },
+        'usuarios': usuarios,
     })
 
 
