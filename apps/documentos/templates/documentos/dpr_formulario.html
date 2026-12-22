@@ -435,7 +435,30 @@
           <input id="m_ind_unidad" type="text" class="form-input" value="%">
         </div>
       </div>
-      <div class="dpr-grid-2">
+      <div class="form-group" style="margin:0; padding:.65rem .75rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.45rem;">
+          <label class="form-label" for="m_ind_preset" style="margin:0; font-size:.82rem;">Estructura de fórmula</label>
+          <select id="m_ind_preset" class="form-input form-select" style="width:auto; min-width:215px; padding:.28rem .5rem; font-size:.8rem;">
+            <option value="estandar">Estándar (A / B o valor directo)</option>
+            <option value="resta_sobre_a_pct">((A − B) / A) × 100</option>
+            <option value="resta_sobre_c_pct">((A − B) / C) × 100</option>
+            <option value="suma_sobre_c_pct">((A + B) / C) × 100</option>
+            <option value="a_sobre_b_div_c_pct">(A / (B / C)) × 100</option>
+            <option value="personalizada">Personalizada (A..F)</option>
+          </select>
+        </div>
+        <div id="m-ind-multivar-panel" hidden style="display:grid; gap:.5rem; margin-top:.55rem;">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="m_ind_mv_expr" style="font-size:.78rem;">Expresión (+, −, *, / y paréntesis)</label>
+            <input id="m_ind_mv_expr" type="text" class="form-input" placeholder="Ej. ((A - B) / C) * 100">
+          </div>
+          <div id="m-ind-mv-vars-list" style="display:grid; gap:.35rem;"></div>
+          <div>
+            <button type="button" id="m-ind-mv-add-var" class="btn btn--ghost btn--xs"><i class="fa-solid fa-plus"></i> Variable</button>
+          </div>
+        </div>
+      </div>
+      <div class="dpr-grid-2" id="m-ind-std-vars-wrap">
         <div class="form-group" style="margin:0;">
           <label class="form-label" for="m_ind_num">Numerador (A)</label>
           <input id="m_ind_num" type="text" class="form-input" placeholder="Ej. Planes de acción ejecutados">
@@ -503,5 +526,5 @@
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/editor.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=9"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=10"></script>
 {% endblock %}

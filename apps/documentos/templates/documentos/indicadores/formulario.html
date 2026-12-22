@@ -26,7 +26,7 @@
       <label class="form-label" for="ind_nombre">Nombre del indicador *</label>
       <input id="ind_nombre" type="text" name="nombre" class="form-input" value="{{ valores.nombre|default:'' }}" required>
       <small style="color:var(--color-muted); display:block; margin-top:.3rem;">
-        Identificador único conforme a SGC-FOR-017 y SGC-PRG-001 (sin código documental propio; el código oficial lo aporta el DPR que lo respalda).
+        El nombre agrupa el indicador conforme a SGC-FOR-017; puedes crear varias fórmulas distintas bajo el mismo nombre y cada una llevará su propia ficha SGC-FOR-018.
       </small>
     </div>
 
@@ -58,6 +58,32 @@
       <div class="form-group" style="margin:0;">
         <label class="form-label" for="ind_den">Denominador (B)</label>
         <input id="ind_den" type="text" name="etiqueta_denominador" class="form-input" value="{{ valores.etiqueta_denominador|default:'' }}" placeholder="Ej. Total de planes de acción">
+      </div>
+    </div>
+
+    <div class="form-group" style="margin:0; padding:.85rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg);">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem; margin-bottom:.5rem;">
+        <label class="form-label" for="ind_formula_preset" style="margin:0;"><i class="fa-solid fa-square-root-variable"></i> Estructura de la fórmula (opcional multivariable)</label>
+        <select id="ind_formula_preset" class="form-input form-select" style="width:auto; min-width:240px; padding:.32rem .55rem; font-size:.83rem;">
+          <option value="estandar">Estándar (A / B o valor directo)</option>
+          <option value="resta_sobre_a_pct">((A − B) / A) × 100 · Ej. Contracción inventario</option>
+          <option value="resta_sobre_c_pct">((A − B) / C) × 100 · Diferencia sobre total</option>
+          <option value="suma_sobre_c_pct">((A + B) / C) × 100 · Suma sobre total</option>
+          <option value="a_sobre_b_div_c_pct">(A / (B / C)) × 100 · Razón base</option>
+          <option value="personalizada">Personalizada (variables A..F)</option>
+        </select>
+      </div>
+      <input type="hidden" name="config_formula" id="ind_config_formula_json" value="{{ config_formula_json|default:'{}' }}">
+      <div id="ind-multivar-panel" hidden style="display:grid; gap:.65rem; margin-top:.45rem;">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label" for="ind_mv_expr" style="font-size:.8rem;">Expresión matemática (usa +, −, *, / y paréntesis)</label>
+          <input id="ind_mv_expr" type="text" class="form-input" placeholder="Ej. ((A - B) / C) * 100">
+        </div>
+        <div id="ind-mv-vars-list" style="display:grid; gap:.4rem;"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
+          <button type="button" id="ind-mv-add-var" class="btn btn--ghost btn--sm"><i class="fa-solid fa-plus"></i> Variable</button>
+          <span style="font-size:.78rem; color:var(--color-muted);">Vista previa: <strong id="ind-mv-preview">—</strong></span>
+        </div>
       </div>
     </div>
 
@@ -135,4 +161,135 @@
     </div>
   </div>
 </form>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var PRESETS = {
+    resta_sobre_a_pct: { expr: '((A - B) / A) * 100', vars: ['A', 'B'] },
+    resta_sobre_c_pct: { expr: '((A - B) / C) * 100', vars: ['A', 'B', 'C'] },
+    suma_sobre_c_pct: { expr: '((A + B) / C) * 100', vars: ['A', 'B', 'C'] },
+    a_sobre_b_div_c_pct: { expr: '(A / (B / C)) * 100', vars: ['A', 'B', 'C'] }
+  };
+  var CLAVES = ['A', 'B', 'C', 'D', 'E', 'F'];
+  var presetSel = document.getElementById('ind_formula_preset');
+  var hiddenEl = document.getElementById('ind_config_formula_json');
+  var panel = document.getElementById('ind-multivar-panel');
+  var exprEl = document.getElementById('ind_mv_expr');
+  var varsList = document.getElementById('ind-mv-vars-list');
+  var addBtn = document.getElementById('ind-mv-add-var');
+  var previewEl = document.getElementById('ind-mv-preview');
+  var grupoFrac = document.getElementById('grupo-fraccion');
+  if (!presetSel || !hiddenEl || !panel || !exprEl || !varsList) return;
+
+  var vars = [];
+
+  function syncHidden() {
+    if (presetSel.value === 'estandar') {
+      hiddenEl.value = '';
+      panel.hidden = true;
+      if (grupoFrac) grupoFrac.style.display = 'grid';
+      return;
+    }
+    panel.hidden = false;
+    if (grupoFrac) grupoFrac.style.display = 'none';
+    var expr = (exprEl.value || '').trim();
+    hiddenEl.value = JSON.stringify({ variables: vars, expresion: expr });
+    if (previewEl) {
+      var map = {};
+      vars.forEach(function (v) { map[v.clave] = v.etiqueta || v.clave; });
+      previewEl.textContent = expr
+        ? expr.replace(/\b([A-F])\b/g, function (_, k) { return map[k] || k; })
+        : '—';
+    }
+  }
+
+  function renderVars() {
+    varsList.textContent = '';
+    vars.forEach(function (v, idx) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex; gap:.45rem; align-items:center;';
+      var badge = document.createElement('span');
+      badge.className = 'badge badge--secondary';
+      badge.style.cssText = 'min-width:28px; text-align:center;';
+      badge.textContent = v.clave;
+      var inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'form-input';
+      inp.placeholder = 'Descripción de ' + v.clave;
+      inp.value = v.etiqueta || '';
+      inp.addEventListener('input', function () {
+        vars[idx].etiqueta = inp.value;
+        syncHidden();
+      });
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn--ghost btn--sm';
+      del.textContent = '×';
+      del.title = 'Quitar variable';
+      del.disabled = vars.length <= 1;
+      del.addEventListener('click', function () {
+        vars.splice(idx, 1);
+        renderVars();
+        syncHidden();
+      });
+      row.appendChild(badge);
+      row.appendChild(inp);
+      row.appendChild(del);
+      varsList.appendChild(row);
+    });
+    if (addBtn) addBtn.disabled = vars.length >= CLAVES.length;
+  }
+
+  presetSel.addEventListener('change', function () {
+    var k = presetSel.value;
+    if (k === 'estandar') {
+      vars = [];
+      syncHidden();
+      return;
+    }
+    if (PRESETS[k]) {
+      var p = PRESETS[k];
+      exprEl.value = p.expr;
+      var prevMap = {};
+      vars.forEach(function (v) { prevMap[v.clave] = v.etiqueta; });
+      vars = p.vars.map(function (c) { return { clave: c, etiqueta: prevMap[c] || '' }; });
+    } else if (!vars.length) {
+      vars = [{ clave: 'A', etiqueta: '' }, { clave: 'B', etiqueta: '' }];
+    }
+    renderVars();
+    syncHidden();
+  });
+
+  exprEl.addEventListener('input', syncHidden);
+  if (addBtn) {
+    addBtn.addEventListener('click', function () {
+      var usadas = vars.map(function (v) { return v.clave; });
+      var next = CLAVES.find(function (c) { return usadas.indexOf(c) === -1; });
+      if (!next) return;
+      vars.push({ clave: next, etiqueta: '' });
+      renderVars();
+      syncHidden();
+    });
+  }
+
+  // Inicializar desde config_formula_json si existe
+  try {
+    var initCfg = JSON.parse(hiddenEl.value || '{}');
+    if (initCfg && initCfg.expresion && Array.isArray(initCfg.variables) && initCfg.variables.length) {
+      vars = initCfg.variables.map(function (v) {
+        return { clave: String(v.clave || '').toUpperCase(), etiqueta: String(v.etiqueta || '') };
+      });
+      exprEl.value = initCfg.expresion;
+      var matched = Object.keys(PRESETS).find(function (pk) {
+        return PRESETS[pk].expr === initCfg.expresion;
+      });
+      presetSel.value = matched || 'personalizada';
+      renderVars();
+    }
+  } catch (e) {}
+  syncHidden();
+})();
+</script>
 {% endblock %}

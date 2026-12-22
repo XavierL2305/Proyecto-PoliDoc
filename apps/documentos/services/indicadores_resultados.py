@@ -234,6 +234,7 @@ def registrar_medicion_periodo(
     valor_numerador=None,
     valor_denominador=None,
     valor_directo=None,
+    valores_variables=None,
     empresa: str = '',
     documento_dpr=None,
     observaciones: str = '',
@@ -261,7 +262,26 @@ def registrar_medicion_periodo(
             f'"{indicador.get_frecuencia_display()}".'
         )
 
-    if indicador.tipo_calculo in ('porcentaje', 'ratio'):
+    vars_norm: dict[str, str] = {}
+    if getattr(indicador, 'tiene_formula_compuesta', False):
+        from .indicadores_formulas import evaluar_expresion_decimal
+
+        if not isinstance(valores_variables, dict):
+            raise ValueError('Debes indicar los valores de todas las variables de la fórmula.')
+        dec_vars: dict[str, Decimal] = {}
+        for var in indicador.config_formula.get('variables') or []:
+            clave = str(var.get('clave') or '').strip().upper()
+            etiqueta = str(var.get('etiqueta') or clave).strip()
+            val_dec = _parsear_decimal_finito(valores_variables.get(clave), f'{clave} ({etiqueta})')
+            if val_dec is None:
+                raise ValueError(f'Debes indicar el valor de la variable {clave} ({etiqueta}).')
+            dec_vars[clave] = val_dec
+            vars_norm[clave] = str(val_dec)
+        # Pre-evaluación para devolver ValueError claro en división entre 0 u overflow
+        evaluar_expresion_decimal(indicador.config_formula.get('expresion') or '', dec_vars)
+        num = None
+        den = None
+    elif indicador.tipo_calculo in ('porcentaje', 'ratio'):
         num = _parsear_decimal_finito(valor_numerador, 'Numerador (A)')
         den = _parsear_decimal_finito(valor_denominador, 'Denominador (B)')
         if num is None or den is None:
@@ -300,6 +320,7 @@ def registrar_medicion_periodo(
                     'periodo_fin': periodo_info['periodo_fin'],
                     'valor_numerador': num,
                     'valor_denominador': den,
+                    'valores_variables': vars_norm,
                     'observaciones': obs_limpia,
                     'documento_dpr': documento_dpr,
                     'registrado_por': usuario,
@@ -774,6 +795,12 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
     candidatos: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
     es_global = bool(perfil and perfil.es_administrador)
 
+    conteo_nombres: dict[str, int] = {}
+    for ind in indicadores:
+        clave_nombre = ind.nombre.strip().lower()
+        conteo_nombres[clave_nombre] = conteo_nombres.get(clave_nombre, 0) + 1
+    nombres_repetidos = {k for k, v in conteo_nombres.items() if v > 1}
+
     for ind in indicadores:
         meds_ind = meds_por_ind.get(ind.id, [])
         depto = getattr(ind, 'departamento', None)
@@ -864,6 +891,13 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
                 ultimo_txt = f'{Indicador_fmt_num(ultima.valor_calculado)}{(" " + ind.unidad) if ind.unidad else ""}'
             meta_txt = ind.meta_display()
             detalle_txt = f'{ultimo_txt} · Meta {meta_txt}' if meta_txt else ultimo_txt
+            if ind.nombre.strip().lower() in nombres_repetidos:
+                formula_raw = (ind.formula_legible() or '').strip()
+                formula_corta = (
+                    f'{formula_raw[:47]}…' if len(formula_raw) > 48 else formula_raw
+                )
+                if formula_corta:
+                    detalle_txt = f'{formula_corta} · {detalle_txt}'
             candidatos.append((prioridad, {
                 'uuid': str(ind.uuid),
                 'nombre': ind.nombre,

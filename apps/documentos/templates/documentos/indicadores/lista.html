@@ -210,12 +210,12 @@
               <table class="table table--hover ind-table">
                 <colgroup>
                   <col style="width:28%;">
-                  <col style="width:25%;">
+                  <col style="width:21%;">
                   <col style="width:9%;">
-                  <col style="width:14%;">
+                  <col style="width:13%;">
                   <col style="width:7%;">
                   <col style="width:10%;">
-                  <col style="width:7%;">
+                  <col style="width:12%;">
                 </colgroup>
                 <thead>
                   <tr>
@@ -233,6 +233,7 @@
                   <tr>
                     <td>
                       <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+                      {% if ind.grupo_total_formulas > 1 %}<span class="badge badge--info" style="margin-top:.2rem;">Fórmula {{ ind.grupo_indice_formula }} de {{ ind.grupo_total_formulas }}</span>{% endif %}
                       {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
                       {% if ind.en_alerta_3_rojos %}<span class="badge badge--danger" style="margin-top:.2rem;"><i class="fa-solid fa-triangle-exclamation"></i> {{ ind.racha_rojos }} rojos · NC</span>
                       {% elif ind.ultimo_semaforo == 'verde' %}<span class="badge badge--success" style="margin-top:.2rem;">Verde</span>
@@ -263,10 +264,12 @@
                       {% endwith %}
                     </td>
                     <td class="ind-nowrap" style="text-align:right;">
-                      <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
-                      {% if ind.puede_editar_usuario %}
-                      <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
-                      {% endif %}
+                      <div style="display:inline-flex; gap:.3rem; justify-content:flex-end; flex-wrap:nowrap;">
+                        <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm" title="Ver detalle y fórmulas del indicador">Ver</a>
+                        {% if ind.puede_editar_usuario %}
+                        <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
+                        {% endif %}
+                      </div>
                     </td>
                   </tr>
                   {% endfor %}
@@ -292,12 +295,12 @@
       <table class="table table--hover ind-table">
         <colgroup>
           <col style="width:28%;">
-          <col style="width:25%;">
+          <col style="width:21%;">
           <col style="width:9%;">
-          <col style="width:14%;">
+          <col style="width:13%;">
           <col style="width:7%;">
           <col style="width:10%;">
-          <col style="width:7%;">
+          <col style="width:12%;">
         </colgroup>
         <thead>
           <tr>
@@ -315,6 +318,7 @@
           <tr>
             <td>
               <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+              {% if ind.grupo_total_formulas > 1 %}<span class="badge badge--info" style="margin-top:.2rem;">Fórmula {{ ind.grupo_indice_formula }} de {{ ind.grupo_total_formulas }}</span>{% endif %}
               {% if ind.departamento %}
               <div style="font-size:.75rem; color:var(--color-muted); margin-top:.15rem;">
                 {% if ind.departamento.empresa %}{{ ind.departamento.empresa.codigo }} · {% endif %}{{ ind.departamento.codigo }}
@@ -350,10 +354,12 @@
               {% endwith %}
             </td>
             <td class="ind-nowrap" style="text-align:right;">
-              <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Ver</a>
-              {% if ind.puede_editar_usuario %}
-              <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
-              {% endif %}
+              <div style="display:inline-flex; gap:.3rem; justify-content:flex-end; flex-wrap:nowrap;">
+                <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm" title="Ver detalle y fórmulas del indicador">Ver</a>
+                {% if ind.puede_editar_usuario %}
+                <a href="{% url 'documentos:indicador_editar' indicador_uuid=ind.uuid %}" class="btn btn--ghost btn--sm">Editar</a>
+                {% endif %}
+              </div>
             </td>
           </tr>
           {% endfor %}

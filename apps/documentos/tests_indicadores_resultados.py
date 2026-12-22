@@ -574,3 +574,299 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
         self.assertEqual(p2[3], 0)
 
         self.assertEqual(_porcentajes_enteros_exactos((0, 0, 0, 0)), (0, 0, 0, 0))
+
+    def test_mismo_nombre_multi_formula_detalle_y_dashboard(self):
+        from documentos.services.indicadores_resultados import (
+            construir_seguimiento_indicadores_dashboard,
+        )
+
+        nombre_grupo = 'Eficiencia Operativa TI'
+        ind_f1 = Indicador.objects.create(
+            nombre=nombre_grupo,
+            objetivo='Fórmula 1 por porcentaje',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Casos resueltos',
+            etiqueta_denominador='Casos recibidos',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('90.00'),
+            frecuencia='mensual',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        ind_f2 = Indicador.objects.create(
+            nombre=nombre_grupo,
+            objetivo='Fórmula 2 por ratio',
+            tipo_calculo='ratio',
+            etiqueta_numerador='Incidentes críticos',
+            etiqueta_denominador='Equipos activos',
+            unidad='inc/eq',
+            meta_operador='lte',
+            meta_valor=Decimal('2.00'),
+            frecuencia='mensual',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+
+        # Detalle enlaza a fórmula hermana
+        self.client.force_login(self.user_jefe_ti)
+        r_det = self.client.get(reverse('documentos:indicador_detalle', args=[ind_f1.uuid]))
+        self.assertEqual(r_det.status_code, 200)
+        hermanos = r_det.context['hermanos_mismo_nombre']
+        self.assertEqual([h.id for h in hermanos], [ind_f2.id])
+        self.assertContains(r_det, 'ind-tabs-bar')
+        self.assertContains(r_det, 'Fórmula 2')
+
+        # Dashboard desambigua con la fórmula en detalle_txt
+        seg = construir_seguimiento_indicadores_dashboard(self.user_jefe_ti, self.user_jefe_ti.perfil)
+        detalles_grupo = [
+            it['detalle_txt'] for it in seg['prioritarios'] if it['nombre'] == nombre_grupo
+        ]
+        self.assertTrue(detalles_grupo)
+        self.assertTrue(
+            any('Casos resueltos' in d or 'Incidentes críticos' in d for d in detalles_grupo)
+        )
+
+        # Fichas SGC-FOR-018 independientes y 2 filas en Matriz 6.2
+        xlsx_1 = generar_sgc_for_018_xlsx(ind_f1, 2026, empresa='PTH')
+        xlsx_2 = generar_sgc_for_018_xlsx(ind_f2, 2026, empresa='PTH')
+        ws_1 = load_workbook(io.BytesIO(xlsx_1))['SGC-FOR-018']
+        ws_2 = load_workbook(io.BytesIO(xlsx_2))['SGC-FOR-018']
+        self.assertNotEqual(ws_1['A17'].value, ws_2['A17'].value)
+
+        datos_mx = obtener_datos_matriz_objetivos(2026, 'PTH', departamento=self.depto_ti)
+        filas_grupo = [f for f in datos_mx['filas'] if f['nombre_indicador'] == nombre_grupo]
+        self.assertEqual(len(filas_grupo), 2)
+
+    def test_fase1_tabs_grupo_y_fase2_formulas_multivariables_ast(self):
+        from documentos.services.indicadores_formulas import validar_config_formula
+
+        # 1. Fase 1: Pestañas compactas en detalle (sin botón + Añadir fórmula) + Fórmula X de N en lista
+        nombre_grp = 'Grupo Multi Pestaña'
+        ind_1 = Indicador.objects.create(
+            nombre=nombre_grp,
+            objetivo='F1',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='A1',
+            etiqueta_denominador='B1',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        ind_2 = Indicador.objects.create(
+            nombre=nombre_grp,
+            objetivo='F2',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='A2',
+            etiqueta_denominador='B2',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.client.force_login(self.user_jefe_ti)
+        r_det = self.client.get(reverse('documentos:indicador_detalle', args=[ind_1.uuid]) + '?anio=2025')
+        self.assertEqual(r_det.status_code, 200)
+        self.assertContains(r_det, 'ind-tabs-bar')
+        self.assertContains(r_det, 'Fórmula 1')
+        self.assertContains(r_det, 'Fórmula 2')
+        self.assertContains(r_det, '?anio=2025')
+        self.assertNotContains(r_det, 'Añadir fórmula')
+        self.assertNotContains(r_det, 'Añadir otra fórmula')
+
+        r_lista = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertContains(r_lista, 'Fórmula 1 de 2')
+        self.assertContains(r_lista, 'Fórmula 2 de 2')
+
+        # 2. Fase 2: Seguridad AST en validar_config_formula
+        for expr_mala in (
+            "__import__('os').system('ls')",
+            "open('/etc/passwd')",
+            'A ** 2',
+            'A + True',
+            'A + Z',
+            ' + '.join(['A'] * 40),
+        ):
+            _, errs = validar_config_formula({
+                'variables': [{'clave': 'A', 'etiqueta': 'Var A'}],
+                'expresion': expr_mala,
+            })
+            self.assertTrue(errs, f'Debió rechazar expresión insegura: {expr_mala}')
+
+        # 3. Creación vía API con ((A - B) / A) * 100 (Contracción de inventario)
+        cfg_contraccion = {
+            'variables': [
+                {'clave': 'A', 'etiqueta': 'Kilos factura'},
+                {'clave': 'B', 'etiqueta': 'Kilos limpieza'},
+            ],
+            'expresion': '((A - B) / A) * 100',
+        }
+        r_api_cr = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': 'Contracción Test MV',
+                'objetivo': 'Merma',
+                'tipo_calculo': 'porcentaje',
+                'config_formula': cfg_contraccion,
+                'unidad': '%',
+                'meta_operador': 'lte',
+                'meta_valor': '12',
+                'frecuencia': 'mensual',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_api_cr.status_code, 201)
+        ind_mv = Indicador.objects.get(uuid=r_api_cr.json()['indicador']['uuid'])
+        self.assertTrue(ind_mv.tiene_formula_compuesta)
+
+        # Medición válida: (200 - 180) / 200 * 100 = 10% (verde <= 12)
+        url_med = reverse('documentos:api_indicador_medicion_guardar', args=[ind_mv.uuid])
+        r_m_ok = self.client.post(
+            url_med,
+            data=json.dumps({
+                'anio': 2026,
+                'numero_periodo': 1,
+                'empresa': 'PTH',
+                'valores_variables': {'A': '200', 'B': '180'},
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_m_ok.status_code, 200)
+        self.assertAlmostEqual(r_m_ok.json()['medicion']['valor_calculado'], 10.0, places=2)
+        self.assertEqual(r_m_ok.json()['medicion']['semaforo'], 'verde')
+
+        # División entre cero: A=0 -> 400
+        r_m_zero = self.client.post(
+            url_med,
+            data=json.dumps({
+                'anio': 2026,
+                'numero_periodo': 2,
+                'empresa': 'PTH',
+                'valores_variables': {'A': '0', 'B': '10'},
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_m_zero.status_code, 400)
+
+        # Detalle renderiza etiquetas reales de variables y SGC-FOR-018 muestra fórmula legible
+        r_det_mv = self.client.get(reverse('documentos:indicador_detalle', args=[ind_mv.uuid]))
+        self.assertEqual(r_det_mv.status_code, 200)
+        self.assertContains(r_det_mv, 'Kilos factura')
+        self.assertContains(r_det_mv, 'Kilos limpieza')
+        wb_mv = load_workbook(io.BytesIO(generar_sgc_for_018_xlsx(ind_mv, 2026, empresa='PTH')))
+        self.assertIn('Kilos factura', str(wb_mv['SGC-FOR-018']['A17'].value))
+
+        # 4. Fórmula de 3 variables: ((A + B) / C) * 100
+        ind_3v = Indicador.objects.create(
+            nombre='Satisfacción 3 Variables',
+            objetivo='3 vars',
+            tipo_calculo='porcentaje',
+            config_formula={
+                'variables': [
+                    {'clave': 'A', 'etiqueta': 'Satisfechos'},
+                    {'clave': 'B', 'etiqueta': 'Muy satisfechos'},
+                    {'clave': 'C', 'etiqueta': 'Encuestados'},
+                ],
+                'expresion': '((A + B) / C) * 100',
+            },
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('85'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        med_3v, _ = registrar_medicion_periodo(
+            ind_3v,
+            usuario=self.user_jefe_ti,
+            anio=2026,
+            numero_periodo=1,
+            empresa='PTH',
+            valores_variables={'A': '40', 'B': '50', 'C': '100'},
+        )
+        self.assertEqual(med_3v.valor_calculado, Decimal('90.0000'))
+        self.assertEqual(med_3v.semaforo, 'verde')
+        r_det_3v = self.client.get(reverse('documentos:indicador_detalle', args=[ind_3v.uuid]))
+        self.assertContains(r_det_3v, 'Satisfechos')
+        self.assertContains(r_det_3v, 'Muy satisfechos')
+        self.assertContains(r_det_3v, 'Encuestados')
+
+    def test_bordes_deepseek_overflow_hash_unicode_import_y_formula_flowable(self):
+        from documentos.services.dpr_pdf import FormulaFlowable
+        from documentos.services.indicadores_formulas import evaluar_expresion_decimal
+        from documentos.services.migracion_paquete import _resolver_indicador_para_import
+
+        # 1. Overflow Decimal y redondeo al borde 1e10
+        with self.assertRaises(ValueError):
+            evaluar_expresion_decimal('A * A', {'A': Decimal('1e1000000')})
+        with self.assertRaises(ValueError):
+            evaluar_expresion_decimal('A', {'A': Decimal('9999999999.99999')})
+
+        ind_ovf = Indicador.objects.create(
+            nombre='Overflow Guard MV',
+            objetivo='Prueba overflow',
+            tipo_calculo='porcentaje',
+            config_formula={
+                'variables': [{'clave': 'A', 'etiqueta': 'Val A'}],
+                'expresion': 'A * A',
+            },
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(ind_ovf.evaluar(valores_variables={'A': '1e1000000'}), (None, None))
+
+        # 2. Normalización Unicode en calcular_formula_hash
+        cfg_uni = {
+            'variables': [{'clave': 'A', 'etiqueta': 'X'}, {'clave': 'B', 'etiqueta': 'Y'}],
+            'expresion': '((A − B) ÷ A) × 100',
+        }
+        cfg_asc = {
+            'variables': [{'clave': 'A', 'etiqueta': 'X'}, {'clave': 'B', 'etiqueta': 'Y'}],
+            'expresion': '((A - B) / A) * 100',
+        }
+        self.assertEqual(
+            Indicador.calcular_formula_hash('porcentaje', config_formula=cfg_uni),
+            Indicador.calcular_formula_hash('porcentaje', config_formula=cfg_asc),
+        )
+
+        # 3. _resolver_indicador_para_import distingue estándar vs multivariable con mismo nombre
+        nombre_mix = 'Indicador Mix Import'
+        ind_std = Indicador.objects.create(
+            nombre=nombre_mix,
+            objetivo='Std',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='N',
+            etiqueta_denominador='D',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        ind_mv = Indicador.objects.create(
+            nombre=nombre_mix,
+            objetivo='MV',
+            tipo_calculo='porcentaje',
+            config_formula=cfg_asc,
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(
+            _resolver_indicador_para_import(
+                {'nombre': nombre_mix, 'tipo_calculo': 'porcentaje', 'etiqueta_numerador': 'N', 'etiqueta_denominador': 'D'},
+                self.depto_ti,
+            ),
+            ind_std,
+        )
+        self.assertEqual(
+            _resolver_indicador_para_import(
+                {'nombre': nombre_mix, 'tipo_calculo': 'porcentaje', 'config_formula': cfg_uni},
+                self.depto_ti,
+            ),
+            ind_mv,
+        )
+
+        # 4. FormulaFlowable prioriza formula_legible compuesta sobre fracción heredada
+        ff = FormulaFlowable({
+            'tipo_calculo': 'porcentaje',
+            'etiqueta_numerador': 'Viejo A',
+            'etiqueta_denominador': 'Viejo B',
+            'tiene_formula_compuesta': True,
+            'formula_legible': '((Kilos factura − Kilos limpieza) / Kilos factura) × 100',
+        })
+        self.assertFalse(ff.es_fraccion)
+        self.assertIn('Kilos factura', ff.libre)

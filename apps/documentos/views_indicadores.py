@@ -264,16 +264,32 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
             except (TypeError, ValueError):
                 departamento = None
 
+    raw_cfg = data.get('config_formula')
+    if isinstance(raw_cfg, str):
+        raw_cfg_strip = raw_cfg.strip()
+        if raw_cfg_strip:
+            try:
+                raw_cfg = json.loads(raw_cfg_strip)
+            except (TypeError, ValueError):
+                raw_cfg = None
+                errores.append('La configuración de fórmula multivariable no es un JSON válido.')
+        else:
+            raw_cfg = {}
+    from .services.indicadores_formulas import validar_config_formula
+    config_limpia, err_cfg = validar_config_formula(raw_cfg)
+    errores.extend(err_cfg)
+
     if not nombre:
         errores.append('El nombre del indicador es obligatorio.')
     if not objetivo:
         errores.append('El objetivo del indicador es obligatorio.')
-    if tipo_calc in ('porcentaje', 'ratio') and not (num and den) and not formula_txt:
-        errores.append(
-            'Indica el Numerador y Denominador (o la fórmula libre) para este indicador.'
-        )
-    if tipo_calc == 'formula_libre' and not formula_txt:
-        errores.append('Debes escribir la fórmula del indicador.')
+    if not config_limpia:
+        if tipo_calc in ('porcentaje', 'ratio') and not (num and den) and not formula_txt:
+            errores.append(
+                'Indica el Numerador y Denominador (o la fórmula libre) para este indicador.'
+            )
+        if tipo_calc == 'formula_libre' and not formula_txt:
+            errores.append('Debes escribir la fórmula del indicador.')
 
     if nombre:
         qs_dup = Indicador.objects.filter(nombre__iexact=nombre)
@@ -283,9 +299,12 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
             qs_dup = qs_dup.filter(departamento__isnull=True)
         if instancia is not None:
             qs_dup = qs_dup.exclude(pk=instancia.pk)
-        if qs_dup.exists():
+        formula_hash = Indicador.calcular_formula_hash(
+            tipo_calc, num, den, formula_txt, config_formula=config_limpia,
+        )
+        if qs_dup.filter(formula_hash=formula_hash).exists():
             errores.append(
-                f'Ya existe otro indicador con el nombre "{nombre}". Reutilízalo desde el catálogo.'
+                f'Ya existe otro indicador con el nombre "{nombre}" y la misma fórmula. Reutilízalo desde el catálogo.'
             )
 
     limpios = {
@@ -295,6 +314,7 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
         'etiqueta_numerador': num,
         'etiqueta_denominador': den,
         'formula_texto': formula_txt,
+        'config_formula': config_limpia,
         'unidad': unidad,
         'meta_operador': meta_op,
         'meta_valor': meta_val if meta_op != 'none' else None,
@@ -309,7 +329,11 @@ def _recalcular_mediciones_indicador(ind):
     """Recalcula resultado, cumplimiento y semáforo de mediciones existentes."""
     meds_upd = []
     for m in MedicionIndicador.objects.filter(indicador=ind):
-        calc, cumple = ind.evaluar(m.valor_numerador, m.valor_denominador)
+        calc, cumple = ind.evaluar(
+            m.valor_numerador,
+            m.valor_denominador,
+            valores_variables=m.valores_variables,
+        )
         nuevo_sem = ind.evaluar_semaforo(calc)
         if m.valor_calculado != calc or m.cumple_meta != cumple or m.semaforo != nuevo_sem:
             m.valor_calculado = calc
@@ -336,10 +360,35 @@ def _marcar_permisos_edicion(indicadores, editables):
         ):
             ultimas_por_ind.setdefault(med.indicador_id, med)
 
+    deptos_ids = {ind.departamento_id for ind in indicadores if ind.departamento_id is not None}
+    tiene_global = any(ind.departamento_id is None for ind in indicadores)
+    grupos_miembros = {}
+    if deptos_ids or tiene_global:
+        q_grp = Q()
+        if deptos_ids:
+            q_grp |= Q(departamento_id__in=deptos_ids)
+        if tiene_global:
+            q_grp |= Q(departamento__isnull=True)
+        for gid, g_depto_id, g_nombre in (
+            Indicador.objects.filter(activo=True).filter(q_grp)
+            .values_list('id', 'departamento_id', 'nombre')
+            .order_by('id')
+        ):
+            clave = (g_depto_id, (g_nombre or '').strip().lower())
+            grupos_miembros.setdefault(clave, []).append(gid)
+
     for ind in indicadores:
         ind.puede_editar_usuario = (
             editables is None or ind.departamento_id in editables
         )
+        clave_grp = (ind.departamento_id, (ind.nombre or '').strip().lower())
+        miembros = grupos_miembros.get(clave_grp, [])
+        if ind.id in miembros:
+            ind.grupo_total_formulas = len(miembros)
+            ind.grupo_indice_formula = miembros.index(ind.id) + 1
+        else:
+            ind.grupo_total_formulas = max(1, len(miembros))
+            ind.grupo_indice_formula = 1
         ind.ficha_018_info = evaluar_completitud_ficha_018(ind)
         ult = ultimas_por_ind.get(ind.id)
         ind.ultima_medicion = ult
@@ -411,6 +460,9 @@ def indicadores_lista(request):
             Q(nombre__icontains=q)
             | Q(objetivo__icontains=q)
             | Q(responsable_cargo__icontains=q)
+            | Q(etiqueta_numerador__icontains=q)
+            | Q(etiqueta_denominador__icontains=q)
+            | Q(formula_texto__icontains=q)
             | Q(usos_dpr__documento__codigo__icontains=q)
             | Q(departamento__codigo__icontains=q)
             | Q(departamento__nombre__icontains=q)
@@ -542,7 +594,7 @@ def indicador_crear(request):
             except IntegrityError:
                 messages.error(
                     request,
-                    f'Ya existe un indicador con el nombre "{limpios["nombre"]}".',
+                    f'Ya existe un indicador con el nombre "{limpios["nombre"]}" y la misma fórmula.',
                 )
             else:
                 _auditar_indicador(request, ind, 'indicador_creado')
@@ -552,6 +604,7 @@ def indicador_crear(request):
     return render(request, 'documentos/indicadores/formulario.html', {
         'modo': 'crear',
         'valores': valores,
+        'config_formula_json': valores.get('config_formula') or '{}',
         'es_admin': es_admin,
         'departamentos': deptos_sel,
         'tipos_calculo': Indicador.TIPO_CALCULO_CHOICES,
@@ -591,7 +644,7 @@ def indicador_editar(request, indicador_uuid):
             except IntegrityError:
                 messages.error(
                     request,
-                    f'Ya existe otro indicador con el nombre "{limpios["nombre"]}".',
+                    f'Ya existe otro indicador con el nombre "{limpios["nombre"]}" y la misma fórmula.',
                 )
             else:
                 _recalcular_mediciones_indicador(ind)
@@ -613,12 +666,14 @@ def indicador_editar(request, indicador_uuid):
             'responsable_cargo': ind.responsable_cargo,
             'departamento': str(ind.departamento_id or ''),
             'activo': ind.activo,
+            'config_formula': json.dumps(ind.config_formula or {}, ensure_ascii=False),
         }
 
     return render(request, 'documentos/indicadores/formulario.html', {
         'modo': 'editar',
         'indicador': ind,
         'valores': valores,
+        'config_formula_json': valores.get('config_formula') or json.dumps(ind.config_formula or {}, ensure_ascii=False),
         'es_admin': es_admin,
         'departamentos': deptos_sel,
         'tipos_calculo': Indicador.TIPO_CALCULO_CHOICES,
@@ -700,13 +755,36 @@ def indicador_detalle(request, indicador_uuid):
         else:
             med_por_periodo[m.periodo_fin.month] = m
 
+    from django.urls import reverse
+    from .services.indicadores_formulas import variables_efectivas_indicador
+
+    variables_medicion = variables_efectivas_indicador(ind)
+    es_formula_compuesta = ind.tiene_formula_compuesta
+
     periodos_grid = []
     serie_grafico = []
     for p in periodos_frecuencia(ind.frecuencia, anio_sel):
         med = med_por_periodo.get(p['numero'])
+        celdas_vars = []
+        for v in variables_medicion:
+            c_key = v['clave']
+            if med is None:
+                val_celda = ''
+            elif es_formula_compuesta:
+                raw_v = (med.valores_variables or {}).get(c_key)
+                val_celda = '' if raw_v is None else str(raw_v)
+            else:
+                if c_key == 'A':
+                    val_celda = '' if med.valor_numerador is None else str(med.valor_numerador)
+                elif c_key == 'B':
+                    val_celda = '' if med.valor_denominador is None else str(med.valor_denominador)
+                else:
+                    val_celda = ''
+            celdas_vars.append({'clave': c_key, 'etiqueta': v['etiqueta'], 'valor': val_celda})
         periodos_grid.append({
             **p,
             'medicion': med,
+            'celdas_vars': celdas_vars,
             'valor_fmt': Indicador_fmt_num(med.valor_calculado) if med else '',
         })
         serie_grafico.append({
@@ -729,9 +807,55 @@ def indicador_detalle(request, indicador_uuid):
         if racha_info['nc_activa'] and racha_info['nc_activa'].id not in visibles_ids:
             racha_info['nc_activa'] = None
     ultima_med = mediciones_qs.first()
+    grupo_inds = list(
+        _qs_indicadores_visibles(request.user)
+        .filter(
+            nombre__iexact=ind.nombre,
+            departamento_id=ind.departamento_id,
+        )
+        .filter(Q(activo=True) | Q(pk=ind.pk))
+        .order_by('id')
+    )
+    ultimas_grupo = {}
+    for gm in (
+        MedicionIndicador.objects
+        .filter(indicador_id__in=[g.id for g in grupo_inds])
+        .order_by('indicador_id', '-periodo_fin', '-id')
+    ):
+        ultimas_grupo.setdefault(gm.indicador_id, gm)
+
+    formulas_grupo = []
+    for idx_g, g in enumerate(grupo_inds, start=1):
+        u_g = ultimas_grupo.get(g.id)
+        if u_g:
+            sem_g = u_g.semaforo or (
+                'verde' if u_g.cumple_meta is True else ('rojo' if u_g.cumple_meta is False else '')
+            )
+            val_g = (
+                f'{Indicador_fmt_num(u_g.valor_calculado)}{(" " + g.unidad) if g.unidad else ""}'
+                if u_g.valor_calculado is not None else 'Sin medición'
+            )
+        else:
+            sem_g = ''
+            val_g = 'Sin medición'
+        formulas_grupo.append({
+            'numero': idx_g,
+            'indicador': g,
+            'es_actual': g.id == ind.id,
+            'formula_legible': g.formula_legible(),
+            'meta_display': g.meta_display(),
+            'semaforo': sem_g,
+            'ultimo_valor_fmt': val_g,
+            'url': f"{reverse('documentos:indicador_detalle', args=[g.uuid])}?anio={anio_sel}",
+        })
+    hermanos_mismo_nombre = [f['indicador'] for f in formulas_grupo if not f['es_actual']]
 
     return render(request, 'documentos/indicadores/detalle.html', {
         'indicador': ind,
+        'formulas_grupo': formulas_grupo,
+        'hermanos_mismo_nombre': hermanos_mismo_nombre,
+        'variables_medicion': variables_medicion,
+        'es_formula_compuesta': es_formula_compuesta,
         'usos': usos_qs.order_by('documento__codigo'),
         'mediciones': mediciones_qs[:25],
         'anio_sel': anio_sel,
@@ -785,6 +909,9 @@ def api_indicadores_buscar(request):
             Q(nombre__icontains=q)
             | Q(objetivo__icontains=q)
             | Q(responsable_cargo__icontains=q)
+            | Q(etiqueta_numerador__icontains=q)
+            | Q(etiqueta_denominador__icontains=q)
+            | Q(formula_texto__icontains=q)
             | Q(usos_dpr__documento__codigo__icontains=q)
             | Q(departamento__codigo__icontains=q)
             | Q(departamento__nombre__icontains=q)
@@ -825,7 +952,7 @@ def api_indicador_crear(request):
         ind = Indicador.objects.create(**limpios, activo=True, creado_por=request.user)
     except IntegrityError:
         return JsonResponse(
-            {'error': 'Ya existe un indicador con ese nombre. Búscalo para reutilizarlo.'},
+            {'error': 'Ya existe un indicador con ese nombre y la misma fórmula. Búscalo para reutilizarlo.'},
             status=409,
         )
 
@@ -881,7 +1008,7 @@ def api_indicador_editar(request, indicador_uuid):
         ind.save()
     except IntegrityError:
         return JsonResponse(
-            {'error': f'Ya existe otro indicador con el nombre "{limpios["nombre"]}".'},
+            {'error': f'Ya existe otro indicador con el nombre "{limpios["nombre"]}" y la misma fórmula.'},
             status=409,
         )
 
@@ -930,6 +1057,7 @@ def api_indicador_medicion_guardar(request, indicador_uuid):
             valor_numerador=payload.get('valor_numerador'),
             valor_denominador=payload.get('valor_denominador'),
             valor_directo=payload.get('valor_directo'),
+            valores_variables=payload.get('valores_variables'),
             empresa=payload.get('empresa') or '',
             observaciones=payload.get('observaciones') or '',
         )
@@ -954,6 +1082,7 @@ def api_indicador_medicion_guardar(request, indicador_uuid):
             'numero_periodo': med.numero_periodo,
             'valor_numerador': str(med.valor_numerador) if med.valor_numerador is not None else '',
             'valor_denominador': str(med.valor_denominador) if med.valor_denominador is not None else '',
+            'valores_variables': med.valores_variables or {},
             'valor_calculado': float(med.valor_calculado) if med.valor_calculado is not None else None,
             'valor_fmt': Indicador_fmt_num(med.valor_calculado),
             'cumple_meta': med.cumple_meta,

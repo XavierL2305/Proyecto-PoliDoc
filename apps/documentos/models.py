@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import os
 import random
@@ -6,7 +8,7 @@ import time
 import unicodedata
 import uuid
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, models, transaction
 from django.db.models import Max
@@ -4093,6 +4095,13 @@ class Indicador(models.Model):
     formula_texto = models.TextField(
         blank=True, default='', verbose_name='Fórmula libre / texto',
     )
+    config_formula = models.JSONField(
+        default=dict, blank=True, verbose_name='Configuración de fórmula multivariable',
+    )
+    formula_hash = models.CharField(
+        max_length=64, blank=True, default='', editable=False, db_index=True,
+        verbose_name='Hash de fórmula',
+    )
     unidad = models.CharField(max_length=30, default='%', verbose_name='Unidad')
     meta_operador = models.CharField(
         max_length=10, choices=META_OPERADOR_CHOICES, default='none',
@@ -4164,18 +4173,60 @@ class Indicador(models.Model):
             models.UniqueConstraint(
                 Lower('nombre'),
                 'departamento',
+                'formula_hash',
                 condition=models.Q(departamento__isnull=False),
-                name='uniq_indicador_nombre_depto_ci',
+                name='uniq_indicador_nombre_depto_formula_ci',
             ),
             models.UniqueConstraint(
                 Lower('nombre'),
+                'formula_hash',
                 condition=models.Q(departamento__isnull=True),
-                name='uniq_indicador_nombre_global_ci',
+                name='uniq_indicador_nombre_global_formula_ci',
             ),
         ]
 
     def __str__(self):
         return self.nombre
+
+    @property
+    def tiene_formula_compuesta(self):
+        cfg = self.config_formula
+        return bool(isinstance(cfg, dict) and cfg.get('expresion') and cfg.get('variables'))
+
+    @staticmethod
+    def calcular_formula_hash(
+        tipo_calculo,
+        etiqueta_numerador='',
+        etiqueta_denominador='',
+        formula_texto='',
+        config_formula=None,
+    ):
+        if isinstance(config_formula, dict) and config_formula.get('expresion') and config_formula.get('variables'):
+            from .services.indicadores_formulas import normalizar_expresion_formula
+
+            vars_norm = sorted(
+                (
+                    str(v.get('clave') or '').strip().upper(),
+                    ' '.join(str(v.get('etiqueta') or '').strip().lower().split()),
+                )
+                for v in config_formula.get('variables', [])
+                if isinstance(v, dict)
+            )
+            firma = (
+                'compuesta',
+                normalizar_expresion_formula(config_formula.get('expresion') or '').lower(),
+                vars_norm,
+            )
+        else:
+            firma = (
+                (tipo_calculo or '').strip().lower(),
+                ' '.join((etiqueta_numerador or '').strip().lower().split()),
+                ' '.join((etiqueta_denominador or '').strip().lower().split()),
+                ' '.join((formula_texto or '').strip().lower().split()),
+            )
+        return hashlib.sha256(
+            json.dumps(firma, ensure_ascii=False).encode('utf-8'),
+        ).hexdigest()
 
     def save(self, *args, **kwargs):
         for campo in (
@@ -4192,9 +4243,27 @@ class Indicador(models.Model):
                 norm = normalizar_texto_unicode_sgc(val)
                 if norm != val:
                     setattr(self, campo, norm)
+        self.formula_hash = self.calcular_formula_hash(
+            self.tipo_calculo,
+            self.etiqueta_numerador,
+            self.etiqueta_denominador,
+            self.formula_texto,
+            config_formula=self.config_formula,
+        )
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            uf = set(update_fields)
+            if uf & {'tipo_calculo', 'etiqueta_numerador', 'etiqueta_denominador', 'formula_texto', 'config_formula'}:
+                uf.add('formula_hash')
+                kwargs['update_fields'] = list(uf)
         super().save(*args, **kwargs)
 
     def formula_legible(self):
+        if self.tiene_formula_compuesta:
+            from .services.indicadores_formulas import formula_legible_desde_config
+            legible = formula_legible_desde_config(self.config_formula)
+            if legible:
+                return legible
         libre = (self.formula_texto or '').strip()
         num = (self.etiqueta_numerador or '').strip()
         den = (self.etiqueta_denominador or '').strip()
@@ -4217,8 +4286,40 @@ class Indicador(models.Model):
         unidad = (self.unidad or '').strip()
         return f'{simbolo} {valor_fmt}{(" " + unidad) if unidad else ""}'.strip()
 
-    def evaluar(self, numerador, denominador=None):
+    def evaluar(self, numerador=None, denominador=None, *, valores_variables=None):
         """Calcula ``(valor_calculado, cumple_meta)`` protegiendo división entre 0."""
+        if self.tiene_formula_compuesta:
+            if not isinstance(valores_variables, dict) or not valores_variables:
+                return None, None
+            from .services.indicadores_formulas import evaluar_expresion_decimal
+            dec_vars = {}
+            for var in self.config_formula.get('variables') or []:
+                clave = str(var.get('clave') or '').strip().upper()
+                raw_v = valores_variables.get(clave)
+                if raw_v in (None, ''):
+                    return None, None
+                try:
+                    d_val = Decimal(str(raw_v).strip().replace(',', '.'))
+                except (InvalidOperation, ValueError, TypeError):
+                    return None, None
+                if not d_val.is_finite():
+                    return None, None
+                dec_vars[clave] = d_val
+            try:
+                val = evaluar_expresion_decimal(self.config_formula.get('expresion') or '', dec_vars)
+            except (ValueError, DecimalException, ArithmeticError, OverflowError, TypeError):
+                return None, None
+            cumple = None
+            if self.meta_valor is not None and self.meta_operador != 'none':
+                meta = Decimal(self.meta_valor)
+                if self.meta_operador == 'gte':
+                    cumple = val >= meta
+                elif self.meta_operador == 'lte':
+                    cumple = val <= meta
+                elif self.meta_operador == 'eq':
+                    cumple = val == meta
+            return val, cumple
+
         if numerador is None or numerador == '':
             return None, None
         try:
@@ -4450,6 +4551,9 @@ class MedicionIndicador(models.Model):
         max_digits=14, decimal_places=4, null=True, blank=True,
         verbose_name='Denominador / Valor B',
     )
+    valores_variables = models.JSONField(
+        default=dict, blank=True, verbose_name='Valores de variables',
+    )
     valor_calculado = models.DecimalField(
         max_digits=14, decimal_places=4, null=True, blank=True,
         verbose_name='Valor calculado',
@@ -4483,7 +4587,12 @@ class MedicionIndicador(models.Model):
     def save(self, *args, **kwargs):
         if self.anio is None and self.periodo_fin:
             self.anio = self.periodo_fin.year
-        if self.valor_numerador is not None and self.indicador_id:
+        if self.indicador_id and self.indicador.tiene_formula_compuesta and self.valores_variables:
+            calc, cumple = self.indicador.evaluar(valores_variables=self.valores_variables)
+            if calc is not None:
+                self.valor_calculado = calc
+                self.cumple_meta = cumple
+        elif self.valor_numerador is not None and self.indicador_id:
             calc, cumple = self.indicador.evaluar(
                 self.valor_numerador, self.valor_denominador,
             )

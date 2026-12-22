@@ -684,10 +684,17 @@ class FormulaFlowable(Flowable):
         self.tipo = ind.get('tipo_calculo', 'porcentaje')
         self.num = normalizar_texto_unicode_sgc(ind.get('etiqueta_numerador') or '').strip()
         self.den = normalizar_texto_unicode_sgc(ind.get('etiqueta_denominador') or '').strip()
+        self.es_compuesta = bool(ind.get('tiene_formula_compuesta'))
         self.libre = normalizar_texto_unicode_sgc(
-            ind.get('formula_texto') or ind.get('formula_legible') or '',
+            (ind.get('formula_legible') or ind.get('formula_texto') or '')
+            if self.es_compuesta
+            else (ind.get('formula_texto') or ind.get('formula_legible') or ''),
         ).strip()
-        self.es_fraccion = self.tipo in ('porcentaje', 'ratio') and bool(self.num and self.den)
+        self.es_fraccion = (
+            not self.es_compuesta
+            and self.tipo in ('porcentaje', 'ratio')
+            and bool(self.num and self.den)
+        )
         self.font_reg = self.font_map.get((False, False), 'Helvetica')
         self.font_bold = self.font_map.get((True, False), 'Helvetica-Bold')
         self._prep = self._prepare()

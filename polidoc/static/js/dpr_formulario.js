@@ -533,8 +533,136 @@
     var previewBox = document.getElementById('dpr-ind-modal-preview');
     var editingIndex = null;
 
+    var MV_PRESETS = {
+      resta_sobre_a_pct: { expr: '((A - B) / A) * 100', vars: ['A', 'B'] },
+      resta_sobre_c_pct: { expr: '((A - B) / C) * 100', vars: ['A', 'B', 'C'] },
+      suma_sobre_c_pct: { expr: '((A + B) / C) * 100', vars: ['A', 'B', 'C'] },
+      a_sobre_b_div_c_pct: { expr: '(A / (B / C)) * 100', vars: ['A', 'B', 'C'] },
+    };
+    var MV_CLAVES = ['A', 'B', 'C', 'D', 'E', 'F'];
+    var mvPresetSel = document.getElementById('m_ind_preset');
+    var mvPanel = document.getElementById('m-ind-multivar-panel');
+    var mvStdWrap = document.getElementById('m-ind-std-vars-wrap');
+    var mvExprEl = document.getElementById('m_ind_mv_expr');
+    var mvVarsList = document.getElementById('m-ind-mv-vars-list');
+    var mvAddBtn = document.getElementById('m-ind-mv-add-var');
+    var mvVars = [];
+
+    function renderMvVars() {
+      if (!mvVarsList) return;
+      mvVarsList.textContent = '';
+      mvVars.forEach(function (v, idx) {
+        var row = document.createElement('div');
+        row.style.cssText = 'display:flex; gap:.4rem; align-items:center;';
+        var bd = document.createElement('span');
+        bd.className = 'badge badge--secondary';
+        bd.style.cssText = 'min-width:26px; text-align:center;';
+        bd.textContent = v.clave;
+        var inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'form-input';
+        inp.placeholder = 'Descripción de ' + v.clave;
+        inp.value = v.etiqueta || '';
+        inp.addEventListener('input', function () {
+          mvVars[idx].etiqueta = inp.value;
+          updateModalPreview();
+        });
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn--ghost btn--xs';
+        del.textContent = '×';
+        del.disabled = mvVars.length <= 1;
+        del.addEventListener('click', function () {
+          mvVars.splice(idx, 1);
+          renderMvVars();
+          updateModalPreview();
+        });
+        row.appendChild(bd);
+        row.appendChild(inp);
+        row.appendChild(del);
+        mvVarsList.appendChild(row);
+      });
+      if (mvAddBtn) mvAddBtn.disabled = mvVars.length >= MV_CLAVES.length;
+    }
+
+    function syncMvVisibility() {
+      var esMv = mvPresetSel && mvPresetSel.value !== 'estandar';
+      if (mvPanel) mvPanel.hidden = !esMv;
+      if (mvStdWrap) mvStdWrap.hidden = esMv;
+    }
+
+    function cargarConfigFormulaModal(cfg) {
+      if (!mvPresetSel) return;
+      if (cfg && cfg.expresion && Array.isArray(cfg.variables) && cfg.variables.length) {
+        mvVars = cfg.variables.map(function (v) {
+          return { clave: String(v.clave || '').toUpperCase(), etiqueta: String(v.etiqueta || '') };
+        });
+        if (mvExprEl) mvExprEl.value = cfg.expresion;
+        var matched = Object.keys(MV_PRESETS).find(function (pk) {
+          return MV_PRESETS[pk].expr === cfg.expresion;
+        });
+        mvPresetSel.value = matched || 'personalizada';
+        renderMvVars();
+      } else {
+        mvPresetSel.value = 'estandar';
+        mvVars = [];
+        if (mvExprEl) mvExprEl.value = '';
+        renderMvVars();
+      }
+      syncMvVisibility();
+    }
+
+    function leerConfigFormulaModal() {
+      if (!mvPresetSel || mvPresetSel.value === 'estandar') return {};
+      return {
+        expresion: mvExprEl ? (mvExprEl.value || '').trim() : '',
+        variables: mvVars.map(function (v) {
+          return { clave: v.clave, etiqueta: (v.etiqueta || '').trim() };
+        }),
+      };
+    }
+
+    if (mvPresetSel) {
+      mvPresetSel.addEventListener('change', function () {
+        var pk = mvPresetSel.value;
+        if (pk === 'estandar') {
+          mvVars = [];
+        } else if (MV_PRESETS[pk]) {
+          var prevMap = {};
+          mvVars.forEach(function (v) { prevMap[v.clave] = v.etiqueta; });
+          if (mvExprEl) mvExprEl.value = MV_PRESETS[pk].expr;
+          mvVars = MV_PRESETS[pk].vars.map(function (c) { return { clave: c, etiqueta: prevMap[c] || '' }; });
+        } else if (!mvVars.length) {
+          mvVars = [{ clave: 'A', etiqueta: '' }, { clave: 'B', etiqueta: '' }];
+        }
+        renderMvVars();
+        syncMvVisibility();
+        updateModalPreview();
+      });
+    }
+    if (mvExprEl) mvExprEl.addEventListener('input', updateModalPreview);
+    if (mvAddBtn) {
+      mvAddBtn.addEventListener('click', function () {
+        var usadas = mvVars.map(function (v) { return v.clave; });
+        var next = MV_CLAVES.find(function (c) { return usadas.indexOf(c) === -1; });
+        if (!next) return;
+        mvVars.push({ clave: next, etiqueta: '' });
+        renderMvVars();
+        updateModalPreview();
+      });
+    }
+
     function updateModalPreview() {
       if (!previewBox) return;
+      if (mvPresetSel && mvPresetSel.value !== 'estandar') {
+        var ex = mvExprEl ? (mvExprEl.value || '').trim() : '';
+        var mp = {};
+        mvVars.forEach(function (v) { mp[v.clave] = v.etiqueta || v.clave; });
+        previewBox.textContent = ex
+          ? ex.replace(/\b([A-F])\b/g, function (_, k) { return mp[k] || k; })
+          : 'Expresión multivariable';
+        return;
+      }
       var tipo = (document.getElementById('m_ind_tipo') || {}).value || 'porcentaje';
       var num = ((document.getElementById('m_ind_num') || {}).value || '').trim();
       var den = ((document.getElementById('m_ind_den') || {}).value || '').trim();
@@ -575,6 +703,7 @@
         var fn = document.getElementById(fid);
         if (fn) fn.value = defaults[fid];
       });
+      cargarConfigFormulaModal({});
     }
 
     function showIndStatus(msg) {
@@ -628,6 +757,7 @@
       setVal('m_ind_meta_val', item.meta_valor || '');
       setVal('m_ind_freq', item.frecuencia || 'mensual');
       setVal('m_ind_resp', item.responsable_cargo || '');
+      cargarConfigFormulaModal(item.config_formula || {});
 
       if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
       if (sharedWarnBox) {
@@ -689,6 +819,7 @@
           etiqueta_numerador: (document.getElementById('m_ind_num') || {}).value || '',
           etiqueta_denominador: (document.getElementById('m_ind_den') || {}).value || '',
           formula_texto: (document.getElementById('m_ind_libre') || {}).value || '',
+          config_formula: leerConfigFormulaModal(),
           unidad: (document.getElementById('m_ind_unidad') || {}).value || '',
           meta_operador: (document.getElementById('m_ind_meta_op') || {}).value || 'none',
           meta_valor: (document.getElementById('m_ind_meta_val') || {}).value || '',

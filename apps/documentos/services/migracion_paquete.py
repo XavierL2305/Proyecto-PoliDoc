@@ -648,10 +648,46 @@ def _resolver_indicador_para_import(ind_data: dict[str, Any], depto):
         existente = Indicador.objects.filter(uuid=uid).first()
         if existente is not None:
             return existente
+
     nombre = ind_data.get('nombre') or ''
     if depto is not None:
-        return Indicador.objects.filter(departamento=depto, nombre__iexact=nombre).first()
-    return Indicador.objects.filter(departamento__isnull=True, nombre__iexact=nombre).first()
+        candidatos = list(Indicador.objects.filter(departamento=depto, nombre__iexact=nombre))
+    else:
+        candidatos = list(Indicador.objects.filter(departamento__isnull=True, nombre__iexact=nombre))
+    if not candidatos:
+        return None
+
+    tiene_formula = any(
+        k in ind_data
+        for k in (
+            'tipo_calculo',
+            'etiqueta_numerador',
+            'etiqueta_denominador',
+            'formula_texto',
+            'config_formula',
+        )
+    )
+    if not tiene_formula:
+        return candidatos[0] if len(candidatos) == 1 else None
+
+    hash_obj = Indicador.calcular_formula_hash(
+        ind_data.get('tipo_calculo'),
+        ind_data.get('etiqueta_numerador'),
+        ind_data.get('etiqueta_denominador'),
+        ind_data.get('formula_texto'),
+        config_formula=ind_data.get('config_formula'),
+    )
+    for cand in candidatos:
+        cand_hash = cand.formula_hash or Indicador.calcular_formula_hash(
+            cand.tipo_calculo,
+            cand.etiqueta_numerador,
+            cand.etiqueta_denominador,
+            cand.formula_texto,
+            config_formula=cand.config_formula,
+        )
+        if cand_hash == hash_obj:
+            return cand
+    return None
 
 
 def importar_paquete_zip(

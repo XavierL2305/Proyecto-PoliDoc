@@ -236,15 +236,15 @@ class IndicadoresCatalogoYMetricaTest(BaseDocumentosTest):
         self.assertNotIn('codigo', ind_data)
         self.assertEqual(ind_data['nombre'], '% de Cumplimiento')
 
-        # Rechazo case-insensitive de nombre duplicado (API y vista HTML)
+        # Rechazo case-insensitive de nombre + misma fórmula duplicados (API y vista HTML)
         r_dup_api = self.client.post(
             reverse('documentos:api_indicador_crear'),
             data=json.dumps({
                 'nombre': '% de cumplimiento',
                 'objetivo': 'Duplicado',
                 'tipo_calculo': 'porcentaje',
-                'etiqueta_numerador': 'A',
-                'etiqueta_denominador': 'B',
+                'etiqueta_numerador': 'Acciones ejecutadas',
+                'etiqueta_denominador': 'Total de acciones',
             }),
             content_type='application/json',
         )
@@ -256,8 +256,8 @@ class IndicadoresCatalogoYMetricaTest(BaseDocumentosTest):
                 'nombre': '% DE CUMPLIMIENTO',
                 'objetivo': 'Duplicado',
                 'tipo_calculo': 'porcentaje',
-                'etiqueta_numerador': 'A',
-                'etiqueta_denominador': 'B',
+                'etiqueta_numerador': 'acciones ejecutadas',
+                'etiqueta_denominador': 'total de acciones',
             },
         )
         self.assertEqual(r_dup_html.status_code, 200)
@@ -1783,19 +1783,60 @@ class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
         )
         self.assertEqual(r_ti.status_code, 201)
 
-        # Duplicado en el mismo departamento -> 400
+        # Duplicado en el mismo departamento (mismo nombre + misma fórmula) -> 400
         r_ti_dup = self.client.post(
             reverse('documentos:api_indicador_crear'),
             data=json.dumps({
                 'nombre': nombre_comun.upper(),
                 'objetivo': 'Duplicado mismo depto',
                 'tipo_calculo': 'porcentaje',
-                'etiqueta_numerador': 'A',
-                'etiqueta_denominador': 'B',
+                'etiqueta_numerador': 'Cerrados',
+                'etiqueta_denominador': 'Acordados',
             }),
             content_type='application/json',
         )
         self.assertEqual(r_ti_dup.status_code, 400)
+
+        # Mismo nombre + distinta fórmula en el mismo departamento -> 201 permitido
+        r_ti_otra_formula = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': nombre_comun,
+                'objetivo': 'Segunda fórmula TI',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Ejecutados en plazo',
+                'etiqueta_denominador': 'Compromisos totales',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ti_otra_formula.status_code, 201)
+
+        # Ambos indicadores (mismo nombre, distinta fórmula) se pueden vincular al mismo DPR
+        dpr_multi = Documento.objects.create(
+            tipo=TipoDocumento.objects.get_or_create(
+                key='descripcion_procesos',
+                defaults={'nombre': 'Descripción de Procesos', 'codigo': 'DPR', 'activo': True},
+            )[0],
+            nombre='Proceso Multi Fórmula',
+            codigo='FS-DPR-991',
+            empresa='FS',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        id_1 = r_ti.json()['indicador']['id']
+        id_2 = r_ti_otra_formula.json()['indicador']['id']
+        sincronizar_indicadores_dpr(
+            dpr_multi,
+            [{'indicador_id': id_1}, {'indicador_id': id_2}],
+        )
+        self.assertEqual(dpr_multi.indicadores_dpr.count(), 2)
+        from documentos.services.dpr import _items_indicadores_pdf
+        filas_pdf = _items_indicadores_pdf(dpr_multi, {})
+        self.assertEqual(len(filas_pdf), 2)
+        self.assertEqual(filas_pdf[0]['nombre'], nombre_comun)
+        self.assertEqual(filas_pdf[1]['nombre'], nombre_comun)
+        self.assertNotEqual(filas_pdf[0]['formula_legible'], filas_pdf[1]['formula_legible'])
 
         # Mismo nombre en departamento diferente (TH) -> 201 permitido
         self.client.force_login(self.user_jefe_th)
@@ -1811,7 +1852,63 @@ class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
             content_type='application/json',
         )
         self.assertEqual(r_th.status_code, 201)
-        self.assertEqual(Indicador.objects.filter(nombre__iexact=nombre_comun).count(), 2)
+        self.assertEqual(Indicador.objects.filter(nombre__iexact=nombre_comun).count(), 3)
+
+    def test_constraint_bd_nombre_formula_y_resolver_import_ambiguo(self):
+        from django.db import IntegrityError, transaction
+        from documentos.services.migracion_paquete import _resolver_indicador_para_import
+
+        nombre_grp = 'Indicador Blindado BD'
+        ind_a = Indicador.objects.create(
+            nombre=nombre_grp,
+            objetivo='Fórmula A',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Casos A',
+            etiqueta_denominador='Total A',
+            unidad='%',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(len(ind_a.formula_hash), 64)
+
+        # Solo 1 candidato sin campos de fórmula -> resuelve al único existente
+        self.assertEqual(
+            _resolver_indicador_para_import({'nombre': nombre_grp}, self.depto_ti),
+            ind_a,
+        )
+
+        # Duplicado exacto (mismo nombre + depto + fórmula) -> IntegrityError en BD
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Indicador.objects.create(
+                    nombre=nombre_grp.upper(),
+                    objetivo='Duplicado ORM',
+                    tipo_calculo='porcentaje',
+                    etiqueta_numerador='casos   a',
+                    etiqueta_denominador='total a',
+                    unidad='%',
+                    departamento=self.depto_ti,
+                    creado_por=self.user_jefe_ti,
+                )
+
+        # Distinta fórmula -> permitido en BD con hash distinto
+        ind_b = Indicador.objects.create(
+            nombre=nombre_grp,
+            objetivo='Fórmula B',
+            tipo_calculo='ratio',
+            etiqueta_numerador='Casos B',
+            etiqueta_denominador='Total B',
+            unidad='u',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(len(ind_b.formula_hash), 64)
+        self.assertNotEqual(ind_a.formula_hash, ind_b.formula_hash)
+
+        # 2 candidatos con el mismo nombre y sin campos de fórmula -> None (sin ambigüedad)
+        self.assertIsNone(
+            _resolver_indicador_para_import({'nombre': nombre_grp}, self.depto_ti),
+        )
 
     def test_flujograma_lineal_compacto_en_pdf_sin_cajas_gigantes(self):
         from pypdf import PdfReader
@@ -1993,16 +2090,15 @@ class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
         )
         self.assertEqual(r_trab.status_code, 403)
 
-        # 3. Jefe dueño -> duplicado en mismo depto -> 400
+        # 3. Jefe dueño -> duplicado en mismo depto (mismo nombre + misma fórmula) -> 400
         self.client.force_login(self.user_jefe_ti)
         r_dup = self.client.post(
             url_edit,
             data=json.dumps({
                 'nombre': 'otro indicador ti',
                 'objetivo': 'Obj',
-                'tipo_calculo': 'porcentaje',
-                'etiqueta_numerador': 'A',
-                'etiqueta_denominador': 'B',
+                'tipo_calculo': 'valor_directo',
+                'etiqueta_numerador': 'Cantidad',
             }),
             content_type='application/json',
         )

@@ -49,6 +49,7 @@
     var anio = Number(root.dataset.anio || new Date().getFullYear());
     var empresa = root.dataset.empresa || '';
     var reqDen = root.dataset.requiereDen === 'true';
+    var esCompuesta = root.dataset.formulaCompuesta === 'true';
     var unidad = root.dataset.unidad || '';
     var apiGuardar = root.dataset.apiGuardarMed || '';
     var apiEliminarTpl = root.dataset.apiEliminarMedTpl || '';
@@ -200,10 +201,19 @@
             anio: anio,
             numero_periodo: numPer,
             empresa: empresa,
-            valor_numerador: numInp ? numInp.value : '',
-            valor_denominador: (reqDen && denInp) ? denInp.value : '',
             observaciones: obsInp ? obsInp.value : '',
           };
+          if (esCompuesta) {
+            var varsPayload = {};
+            tr.querySelectorAll('.js-var-input').forEach(function (inp) {
+              var k = inp.dataset.varClave || '';
+              if (k) varsPayload[k] = inp.value;
+            });
+            payload.valores_variables = varsPayload;
+          } else {
+            payload.valor_numerador = numInp ? numInp.value : '';
+            payload.valor_denominador = (reqDen && denInp) ? denInp.value : '';
+          }
           btnSave.disabled = true;
           fetch(apiGuardar, {
             method: 'POST',
@@ -278,6 +288,9 @@
               if (numInp) numInp.value = '';
               if (denInp) denInp.value = '';
               if (obsInp) obsInp.value = '';
+              tr.querySelectorAll('.js-var-input').forEach(function (inp) {
+                inp.value = '';
+              });
               var resCell = tr.querySelector('.js-res-cell');
               if (resCell) resCell.innerHTML = '<strong>—</strong>';
               var semCell = tr.querySelector('.js-sem-cell');
