@@ -52,6 +52,23 @@
   --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
   --font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --transition: 0.2s ease;
+
+  /* Fondos ambientales (coherentes con portada institucional) */
+  --app-bg-dot: rgba(0, 90, 156, 0.11);
+  --app-bg-halo-blue: rgba(0, 90, 156, 0.13);
+  --app-bg-halo-emerald: rgba(16, 185, 129, 0.10);
+  --app-bg-grad: linear-gradient(180deg, #E8F1FA 0%, #F4F8FC 50%, #E9F5F1 100%);
+  --app-bg-canvas:
+    radial-gradient(ellipse 64% 52% at 88% 18%, var(--app-bg-halo-blue), transparent 70%),
+    radial-gradient(ellipse 58% 54% at 10% 82%, var(--app-bg-halo-emerald), transparent 72%),
+    var(--app-bg-grad);
+  --auth-bg-halo-blue: rgba(0, 90, 156, 0.12);
+  --auth-bg-halo-emerald: rgba(16, 185, 129, 0.10);
+  --auth-grid-line: rgba(0, 90, 156, 0.045);
+  --auth-bg-canvas:
+    radial-gradient(ellipse 60% 55% at 12% 18%, var(--auth-bg-halo-blue), transparent 70%),
+    radial-gradient(ellipse 58% 55% at 88% 82%, var(--auth-bg-halo-emerald), transparent 72%),
+    linear-gradient(180deg, #EDF4FB 0%, #F8FAFC 52%, #EBF5F2 100%);
 }
 
 /* === VARIABLES DARK MODE === */
@@ -87,6 +104,22 @@
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.5);
+
+  --app-bg-dot: rgba(148, 163, 184, 0.11);
+  --app-bg-halo-blue: rgba(37, 99, 235, 0.22);
+  --app-bg-halo-emerald: rgba(16, 185, 129, 0.15);
+  --app-bg-grad: linear-gradient(180deg, #081122 0%, #0D172A 52%, #091B26 100%);
+  --app-bg-canvas:
+    radial-gradient(ellipse 64% 52% at 88% 18%, var(--app-bg-halo-blue), transparent 70%),
+    radial-gradient(ellipse 58% 54% at 10% 82%, var(--app-bg-halo-emerald), transparent 72%),
+    var(--app-bg-grad);
+  --auth-bg-halo-blue: rgba(37, 99, 235, 0.19);
+  --auth-bg-halo-emerald: rgba(16, 185, 129, 0.13);
+  --auth-grid-line: rgba(148, 163, 184, 0.06);
+  --auth-bg-canvas:
+    radial-gradient(ellipse 60% 55% at 12% 18%, var(--auth-bg-halo-blue), transparent 70%),
+    radial-gradient(ellipse 58% 55% at 88% 82%, var(--auth-bg-halo-emerald), transparent 72%),
+    linear-gradient(180deg, #0A1324 0%, #0F172A 54%, #0B1926 100%);
 }
 
 /* === RESET BÁSICO === */
@@ -199,6 +232,14 @@ img {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  background-color: var(--color-bg);
+  background-image:
+    radial-gradient(circle, var(--app-bg-dot) 1px, transparent 1px),
+    radial-gradient(ellipse 64% 52% at 88% 18%, var(--app-bg-halo-blue), transparent 70%),
+    radial-gradient(ellipse 58% 54% at 10% 82%, var(--app-bg-halo-emerald), transparent 72%),
+    var(--app-bg-grad);
+  background-size: 28px 28px, 100% 100%, 100% 100%, 100% 100%;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
 }
 
 .page-content {
@@ -213,5 +254,18 @@ img {
 @media (max-width: 639px) {
   .page-content {
     padding: 1rem;
+  }
+}
+
+@media print {
+  body,
+  .app-content,
+  .page-content,
+  .login-container {
+    background: #FFFFFF !important;
+  }
+
+  .login-container::before {
+    display: none !important;
   }
 }

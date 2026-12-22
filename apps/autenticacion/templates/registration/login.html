@@ -7,6 +7,8 @@
 <style>
   /* === LOGIN LAYOUT === */
   .login-container {
+    position: relative;
+    overflow-x: clip;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
@@ -14,7 +16,55 @@
     justify-content: center;
     padding: 2rem 1rem;
     background-color: var(--color-bg);
+    background: var(--auth-bg-canvas);
     transition: background-color var(--transition);
+  }
+
+  .login-container::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+      linear-gradient(to right, var(--auth-grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--auth-grid-line) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(ellipse 82% 75% at 50% 48%, #000 26%, transparent 100%);
+    mask-image: radial-gradient(ellipse 82% 75% at 50% 48%, #000 26%, transparent 100%);
+  }
+
+  /* === VOLVER A PORTADA === */
+  .login-back-portada {
+    position: fixed;
+    top: 1.5rem;
+    left: 1.5rem;
+    height: 44px;
+    padding: 0 1rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    color: var(--color-text);
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-decoration: none;
+    box-shadow: var(--shadow);
+    z-index: 50;
+    transition: all var(--transition);
+  }
+
+  .login-back-portada:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    transform: translateY(-1px);
+  }
+
+  .login-back-portada:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   /* === TOGGLE DARK MODE === */
@@ -63,6 +113,8 @@
 
   /* === LOGIN CARD === */
   .login-card {
+    position: relative;
+    z-index: 1;
     width: 100%;
     max-width: 400px;
     background: var(--color-surface);
@@ -146,6 +198,8 @@
 
   /* === FOOTER === */
   .login-footer {
+    position: relative;
+    z-index: 1;
     text-align: center;
     margin-top: 2rem;
     font-size: 0.75rem;
@@ -167,7 +221,8 @@
   .login-transition {
     position: fixed;
     inset: 0;
-    background: var(--color-bg);
+    background-color: var(--color-bg);
+    background: var(--app-bg-canvas);
     opacity: 0;
     pointer-events: none;
     z-index: 999;
@@ -202,7 +257,8 @@
       transition: opacity 300ms ease-in, transform 300ms ease-in;
     }
 
-    .login-container.is-leaving .login-footer {
+    .login-container.is-leaving .login-footer,
+    .login-container.is-leaving .login-back-portada {
       opacity: 0;
       transition: opacity 250ms ease-in;
     }
@@ -249,8 +305,20 @@
 
   /* === RESPONSIVE === */
   @media (max-width: 480px) {
+    .login-container {
+      padding-top: 4.5rem;
+    }
+
     .login-card {
       padding: 2rem 1.5rem;
+    }
+
+    .login-back-portada {
+      top: 1rem;
+      left: 1rem;
+      height: 40px;
+      padding: 0 0.85rem;
+      font-size: 0.8125rem;
     }
 
     .theme-toggle {
@@ -265,6 +333,12 @@
 <div class="login-container">
   <!-- Overlay de transición al panel (lo activa login.js al enviar) -->
   <div class="login-transition" id="login-transition" aria-hidden="true"></div>
+
+  <!-- Volver a portada -->
+  <a href="{% url 'autenticacion:portada' %}" class="login-back-portada" aria-label="Volver a la portada de POLIDOC">
+    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+    <span>Portada</span>
+  </a>
 
   <!-- Toggle Dark Mode -->
   <button type="button" class="theme-toggle" onclick="toggleTheme()" aria-label="Cambiar tema">
