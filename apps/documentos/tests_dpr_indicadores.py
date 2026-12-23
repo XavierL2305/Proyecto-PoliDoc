@@ -2045,6 +2045,185 @@ class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
         for p_item in participantes:
             self.assertIn(p_item, texto)
 
+    def test_sipoc_y_flujograma_caben_en_pagina1_con_18_participantes(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import generar_pdf_dpr
+
+        payload = _payload_dpr_completo()
+        payload['dueno_proceso'] = 'Jefe de Enfermería (JEE)'
+        payload['participa'] = [f'Cargo Hospitalización {i:02d} (C{i:02d})' for i in range(1, 19)]
+        payload['cliente'] = 'Paciente/Cliente'
+        payload['responsables_proceso'] = [f'Resp {i:02d}' for i in range(1, 6)]
+        nodes = [
+            {
+                'id': f'n{i}',
+                'shape': 'pill' if i in (1, 9) else 'rounded',
+                'text': f'Paso {i:02d}',
+                'x': 180,
+                'y': 20 + (i - 1) * 76,
+                'w': 150,
+                'h': 44,
+            }
+            for i in range(1, 10)
+        ]
+        edges = [
+            {'id': f'e{i}', 'from': f'n{i}', 'to': f'n{i + 1}', 'arrowEnd': True}
+            for i in range(1, 9)
+        ]
+        payload['flujograma'] = {'sections': [], 'nodes': nodes, 'edges': edges}
+
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Servicio de Hospitalización y Cuidados Críticos',
+            codigo='PTH-DPR-956',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        p1_texto = ' '.join((reader.pages[0].extract_text() or '').split())
+        self.assertIn('FUENTES DE LA ENTRADA', p1_texto)
+        self.assertIn('Paso 01', p1_texto)
+        self.assertIn('Paso 09', p1_texto)
+
+    def test_sipoc_no_deja_cabecera_huerfana_si_flujograma_es_enorme(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import generar_pdf_dpr
+
+        payload = _payload_dpr_completo()
+        payload['dueno_proceso'] = 'Jefe de Enfermería (JEE)'
+        payload['participa'] = [f'Cargo Hospitalización {i:02d} (C{i:02d})' for i in range(1, 19)]
+        payload['cliente'] = 'Paciente/Cliente'
+        nodes = [
+            {
+                'id': f'n{i}',
+                'shape': 'pill' if i in (1, 24) else 'rounded',
+                'text': f'Paso Gigante {i:02d}',
+                'x': 180,
+                'y': 20 + (i - 1) * 76,
+                'w': 150,
+                'h': 44,
+            }
+            for i in range(1, 25)
+        ]
+        edges = [
+            {'id': f'e{i}', 'from': f'n{i}', 'to': f'n{i + 1}', 'arrowEnd': True}
+            for i in range(1, 24)
+        ]
+        payload['flujograma'] = {'sections': [], 'nodes': nodes, 'edges': edges}
+
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Proceso Extenso',
+            codigo='PTH-DPR-957',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        self.assertGreaterEqual(len(reader.pages), 2)
+        p1_texto = ' '.join((reader.pages[0].extract_text() or '').split())
+        p2_texto = ' '.join((reader.pages[1].extract_text() or '').split())
+        self.assertNotIn('FUENTES DE LA ENTRADA', p1_texto)
+        self.assertIn('FUENTES DE LA ENTRADA', p2_texto)
+        self.assertIn('Paso Gigante 01', p2_texto)
+
+    def test_flujograma_respeta_hueco_multiples_etiquetas_largas_sin_truncar(self):
+        from pypdf import PdfReader
+        from documentos.services.dpr import construir_contexto_pdf_dpr
+        from documentos.services.dpr_pdf import (
+            _compactar_flujograma_para_pdf,
+            generar_pdf_dpr,
+        )
+
+        flujo = {
+            'sections': [],
+            'nodes': [
+                {'id': 'n1', 'shape': 'diamond', 'text': 'Tipo de Servicio', 'x': 40.0, 'y': -240.0, 'w': 210.0, 'h': 96.0},
+                {'id': 'n2', 'shape': 'diamond', 'text': '¿Mantenimiento Planificado?', 'x': 40.0, 'y': 80.0, 'w': 220.0, 'h': 96.0},
+            ],
+            'edges': [
+                {'id': 'e1', 'from': 'n1', 'to': 'n2', 'fromAnchor': 'left', 'toAnchor': 'top', 'label': 'Mtto de Tecnología'},
+                {'id': 'e2', 'from': 'n1', 'to': 'n2', 'fromAnchor': 'right', 'toAnchor': 'top', 'label': 'Limpieza y Lavandería'},
+                {'id': 'e3', 'from': 'n1', 'to': 'n2', 'fromAnchor': 'bottom', 'toAnchor': 'top', 'label': 'Mtto de Máquinas e Infraestructura'},
+            ],
+        }
+        compact = _compactar_flujograma_para_pdf(flujo)
+        n1 = next(n for n in compact['nodes'] if n['id'] == 'n1')
+        n2 = next(n for n in compact['nodes'] if n['id'] == 'n2')
+        gap = float(n2['y']) - (float(n1['y']) + float(n1['h']))
+        self.assertGreaterEqual(gap, 80.0)
+
+        payload = _payload_dpr_completo()
+        payload['flujograma'] = flujo
+        doc = Documento(
+            tipo=self.tipo_dpr,
+            nombre='Mantenimiento',
+            codigo='PTH-DPR-958',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+        )
+        pdf_bytes = generar_pdf_dpr(construir_contexto_pdf_dpr(doc, payload, solo_desde_datos=True))
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        texto = ' '.join((p.extract_text() or '') for p in reader.pages)
+        texto_norm = ' '.join(texto.split())
+        self.assertIn('Mtto de Tecnología', texto_norm)
+        self.assertIn('Limpieza y Lavandería', texto_norm)
+        self.assertIn('Mtto de Máquinas e Infraestructura', texto_norm)
+
+    def test_dpr_regenerar_pdf_permisos_y_actualizacion(self):
+        payload = _payload_dpr_completo()
+        doc = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='DPR Regenerar',
+            codigo='PTH-DPR-959',
+            empresa='PTH',
+            version_actual='1',
+            revision='0',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            datos_dpr=payload,
+        )
+        url = reverse('documentos:dpr_regenerar_pdf', kwargs={'documento_id': doc.uuid})
+
+        # Trabajador ajeno no puede regenerar
+        self.client.force_login(self.user_trabajador)
+        resp_forb = self.client.post(url)
+        self.assertEqual(resp_forb.status_code, 302)
+        doc.refresh_from_db()
+        self.assertFalse(bool(doc.archivo))
+
+        # Admin regenera el PDF correctamente
+        self.client.force_login(self.user_admin)
+        resp_ok = self.client.post(url)
+        self.assertEqual(resp_ok.status_code, 302)
+        doc.refresh_from_db()
+        self.assertTrue(bool(doc.archivo))
+        with doc.archivo.open('rb') as f:
+            self.assertTrue(f.read(4) == b'%PDF')
+
+        # Obsoleto no permite regenerar
+        doc.estado = 'obsoleto'
+        doc.save(update_fields=['estado'])
+        resp_obs = self.client.post(url, follow=True)
+        self.assertEqual(resp_obs.status_code, 200)
+        self.assertContains(resp_obs, 'No se puede regenerar el PDF de un documento obsoleto.')
+
     def test_api_indicador_editar_permisos_duplicado_y_admin_preserva_depto(self):
         ind_ti = Indicador.objects.create(
             nombre='Tasa Original TI',

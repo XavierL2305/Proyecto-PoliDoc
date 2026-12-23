@@ -3147,6 +3147,10 @@ origen (p. ej. en CI, donde `documentacion/` no está versionado),
       (`purgar_documentos_personales`) y comando `purgar_personales
       --dry-run`. Umbrales: `PERSONAL_DOCS_*_DIAS` en settings.
     - Tests: `tests_documentos_sin_codigo` (17) y `tests_purga_personales` (8).
+    - **ACTUALIZACIÓN (§50.2):** El ámbito `personal` quedó **desactivado por
+      defecto** mediante `PERSONAL_DOCS_ENABLED=False` (0 migraciones; rutas
+      personales responden `404` y la purga hace *early-return*). El ámbito
+      `sgc` y su sincronización con Lista Maestra `SGC-FOR-006` siguen activos.
 
   29.10 SGC-FOR-006 — LISTA MAESTRA DE DOCUMENTOS (mig. 0067)
     - Formato `SGC-FOR-006` "Lista Maestra de Documentos" (`aplica_*=False`,
@@ -4291,3 +4295,162 @@ referencias `§5.1.x` de esta sección corresponden a ese PDF.
       (FS, `acastellano`, `SGC-ORG-001`, `FS-MAP-001` y sus dependencias),
       versiones, referencias, indicadores, `IndicadorDPR` y archivos multimedia
       verificados con SHA-256. Tests: `tests_migracion_paquete.py`.
+
+
+48. PORTADA INSTITUCIONAL (/), MANUAL DE USUARIO Y AJUSTES POSTGRESQL (documentos 0089)
+===================================================================
+
+  48.1 PORTADA INSTITUCIONAL EN /
+    - Vista pública `portada_view` (`apps/autenticacion/views.py`), template
+      `autenticacion/portada.html`, estilos `polidoc/static/css/portada.css`
+      y script `polidoc/static/js/portada.js` (100% offline en intranet).
+    - Incluye fondos degradados/halos por sección, divisores luminosos,
+      scrollytelling del ciclo SGC con haz de escaneo IA, carrusel horizontal
+      arrastrable de módulos habilitados (alimentado dinámicamente por
+      `MODULOS_SISTEMA` / `ConfiguracionAcceso`), sello HMAC en la sección ISO
+      y píldoras clicables hacia `iso.org` (`ISO 9001:2015`, `ISO 15489`,
+      `ISO 27001`). Enlaza al acceso `/login/` (y `/login/` incluye botón
+      flotante `← Portada` hacia `/`).
+
+  48.2 COMPATIBILIDAD POSTGRESQL Y CORRECCIONES OPERATIVAS (0089)
+    - Migración `0089_alter_referenciadocumento_codigo_destino`: amplía
+      `ReferenciaDocumento.codigo_destino` para evitar `DataError`
+      (`value too long for type character varying(50)`) al importar en
+      PostgreSQL (SQLite no validaba la longitud).
+    - Asignación de departamento en `/usuarios/` corregida para producción.
+    - Edición inline de indicadores habilitada al editar borradores de DPR
+      (`/documentos/descripcion_procesos/<uuid>/editar-borrador/`).
+    - Widgets `.form-checkbox` aplicados en `FormatoForm` y `CampoFormatoForm`
+      en `apps/documentos/forms.py`.
+    - Formato `SGC-FOR-010` ("Plan de Acción ante No Conformidades") cargado y
+      activo con secciones, campos e instructivo oficial.
+
+  48.3 MANUAL DE USUARIO INSTITUCIONAL
+    - Material en `docs/manual-usuario/` (exportación PDF + Word) cubriendo
+      inicio de sesión, carga de DPRs para jefaturas y guía introductoria de
+      indicadores, Contexto Anual y Asesor IA ISO.
+
+
+49. INDICADORES DE GESTIÓN: MEDICIONES, SGC-FOR-018, MATRIZ 6.2, NC Y FÓRMULAS MULTIVARIABLES (documentos 0090–0092)
+===================================================================
+
+  49.1 RESULTADOS, FICHA SGC-FOR-018, MATRIZ 6.2 Y NC (0090)
+    - Migración `0090_indicadores_resultados_for018_matriz62`: soporte para
+      registrar mediciones periódicas (mensual, trimestral, semestral, etc.)
+      con evaluación de semáforo (verde/amarillo/rojo) y detección de racha
+      en rojo (`3` períodos consecutivos).
+    - Generación de ficha técnica **`SGC-FOR-018`** (PDF/XLSX), matriz de
+      objetivos de calidad 6.2 (**`PTH-FOR-010`** general y **`FS-FOR-007`**
+      para Fuente de Soda) y apertura directa de No Conformidad
+      (**`SGC-FOR-010`**) cuando un indicador acumula racha en rojo.
+
+  49.2 SEGUIMIENTO EN /INICIO/ Y COMPLETITUD DE FICHA 018
+    - Dashboard `/inicio/`: parcial `_seguimiento_indicadores.html` con
+      resumen de indicadores y porcentajes enteros redondeados por el método
+      de Hamilton.
+    - Detalle del indicador: botón flotante (FAB/ancla) recordando completar
+      la Ficha Técnica `SGC-FOR-018` (semáforo, glosario, fuente, impacto).
+    - Lista `/documentos/indicadores/`: filtro `?ficha=` para ubicar fichas
+      incompletas (`q_ficha_018_incompleta`).
+
+  49.3 MÚLTIPLES FÓRMULAS Y MOTOR MULTIVARIABLE AST + DECIMAL (0091–0092)
+    - Migración `0091_indicador_permitir_mismo_nombre_distinta_formula`:
+      permite múltiples indicadores individuales bajo un mismo `nombre`
+      (grupo) siempre que difieran en fórmula, mediante `formula_hash`
+      (SHA-256 normalizado en Unicode) y restricción única.
+    - Vista de detalle con pestañas horizontales compactas (`.ind-tabs-bar`,
+      sin scroll vertical ni botón `+ Añadir fórmula`, ya que las fórmulas
+      nacen en el DPR).
+    - Migración `0092_indicador_formulas_multivariables`: motor seguro
+      AST + `Decimal` en `apps/documentos/services/indicadores_formulas.py`
+      (sin `eval`, soporta fórmulas de N variables como `(A - B) / C × 100`),
+      columnas dinámicas con etiquetas reales en `detalle.html` /
+      `indicador_detalle.js`, constructor de estructura de fórmula en
+      `formulario.html` y `dpr_formulario.html`/`dpr_formulario.js`, y
+      `FormulaFlowable` en `dpr_pdf.py`.
+
+
+50. EVOLUCIÓN VISUAL, DESACTIVACIÓN DE PERSONALES, PRESENCIA EN VIVO Y DESPLIEGUE AUTOMÁTICO
+===================================================================
+
+  50.1 MODERNIZACIÓN VISUAL Y COHERENCIA PORTADA → LOGIN → APP
+    - Tarjeta de instructivo rediseñada en parcial reutilizable
+      `apps/documentos/templates/documentos/_instructivo_card.html` +
+      `polidoc/static/css/components/formato-dinamico.css?v=2` (abierta en
+      `formato_preview.html`, colapsada por defecto en `registro_form.html`
+      y `minuta_form.html`). `Formato.instructivo_html` permanece doblemente
+      sanitizado con `sanitizar_html()`.
+    - `polidoc/static/css/style.css?v=3` (`base.html`): tokens ambientales
+      Light/Dark `--app-bg-canvas` (degradado clínico + halos azul/esmeralda
+      + micro-retícula de puntos en `.app-content`) y `--auth-bg-canvas` /
+      `--auth-grid-line` (atmósfera completa estilo portada), más limpieza en
+      `@media print`.
+    - `apps/autenticacion/templates/registration/login.html`: fondo
+      `--auth-bg-canvas` con retícula desvanecida, transición continua
+      `--app-bg-canvas` y botón pill flotante `← Portada` hacia `/`.
+
+  50.2 DESACTIVACIÓN DE DOCUMENTOS PERSONALES (PERSONAL_DOCS_ENABLED)
+    - Sin migraciones destructivas ni eliminación de modelos/tablas: se
+      introduce `PERSONAL_DOCS_ENABLED = False` por defecto en
+      `polidoc/settings.py` (reversible desde `.env`).
+    - Cortocircuito en `apps/documentos/services/documentos_sin_codigo.py`
+      (`personales_habilitados()`, `puede_crear`, `puede_ver` incluso admin,
+      `personales_de`, `context_menu`, `procesar_purga_personal`),
+      `apps/documentos/signals.py` (`reiniciar_aviso_purga_personal`) y
+      `apps/documentos/views.py` (`404` en `/documentos/documentos-personales/`
+      y `/documentos/documentos-sin-codigo/nuevo/personal/`).
+    - Título de módulo en `configuracion_acceso.py` actualizado a
+      **"Otros documentos SGC"** (aplica tanto en portada `/` como en Control
+      de Acceso); fallback `nav_puede_crear_personal: False` en
+      `context_processors.py`.
+    - `ambito='sgc'` y Lista Maestra `SGC-FOR-006` permanecen intactos.
+    - Tests actualizados con `PERSONAL_DOCS_ENABLED=True` donde prueban la
+      funcionalidad dormida + `DocumentosPersonalesDeshabilitadosTest`.
+
+  50.3 PRESENCIA EN VIVO Y BANNER GLOBAL DE MANTENIMIENTO (REDIS, 0 MIGRACIONES)
+    - Servicio *fail-open* `apps/autenticacion/services/presencia.py` sobre
+      Redis (0 consultas SQL):
+      * Estados `conectado` (<5 min), `ausente` (5–20 min o `idle_s`),
+        `desconectado` (>20 min o logout), etiquetas de sección seguras
+        (`Editando DPR`, `Indicadores`, `Panel principal`, etc.) con bandera
+        `en_edicion`, y lectura en lote en 1 solo `cache.get_many()`.
+      * Aviso global de mantenimiento (`warning|danger|info`, validación
+        estricta de tipos/surrogates/overflow, TTL separado de
+        `cuenta_fin_en` para mostrar cuenta regresiva exacta `05:00` → `00:00`).
+    - `PresenciaUsuarioMiddleware` (throttle 60 s, registrado en
+      `settings.py`) + limpieza inmediata en `logout_view`.
+    - *Heartbeat* piggybacked (`idle_s`, `ruta`) en `GET /api/notificaciones/`
+      sin peticiones extra, devolviendo siempre `mantenimiento`.
+    - Banner `#app-maintenance-banner` en `base_app.html` con pill
+      `#app-maintenance-countdown` (`tabular-nums`) gestionado por
+      `polidoc/static/js/notifications.js?v=4` (re-chequeo rápido a los 1.2 s
+      al llegar a `00:00` y evento `polidoc:mantenimiento-change`, 100% XSS-safe
+      con `textContent`).
+    - Endpoints solo-admin en `apps/autenticacion/urls.py` / `views.py`:
+      `POST /api/mantenimiento/` (devuelve `503` si Redis falla y `400` ante
+      JSON/UTF-8/tipos/surrogates inválidos) y `GET /api/usuarios/presencia/`.
+    - UI en `/usuarios/` (`gestionar_usuarios.html`): contadores en vivo
+      (`conectados`, `ausentes`, `editando`), filtros `Conectados ahora` /
+      `Ausentes`, punto de estado por avatar, columna `Conexión / Acceso`,
+      polling AJAX cada 12 s (pausado en pestañas ocultas), y modal
+      **Aviso de Mantenimiento en Vivo** con presets (`5 min`, `Reinicio breve`,
+      `Programado`) y duración `5/10/15/30/60 min`.
+    - Tests: `apps/autenticacion/tests_presencia_mantenimiento.py` (12 tests) +
+      contrato actualizado en `apps/autenticacion/tests.py`.
+
+  50.4 DESPLIEGUE AUTOMATIZADO EN PRODUCCIÓN
+    - Comando CLI `manage.py aviso_mantenimiento {activar|desactivar|estado}`
+      (`apps/autenticacion/management/commands/aviso_mantenimiento.py`) con
+      `--cuenta-minutos`, `--json` y soporte de `POLIDOC_MAINT_MSG` para pasar
+      textos con comillas/barras de forma segura desde Windows PowerShell 5.1.
+    - Script `deploy/desplegar_produccion.ps1` (PS 5.1, `[ValidateRange(0, 230)]`):
+      muestra presencia actual, ejecuta `git pull --ff-only` y
+      `docker compose build web celery_worker celery_beat` mientras la app
+      sigue en línea, tolera primer despliegue sin `aviso_mantenimiento`,
+      activa el banner con cuenta regresiva, cambia a `danger`, ejecuta
+      `docker compose up -d --no-deps`, verifica healthcheck (`throw` si
+      vence el timeout) y apaga el aviso en `finally` solo si se abortó antes
+      del relevo o si el contenedor quedó sano.
+    - Lanzador de doble clic `deploy/desplegar_produccion.bat` (CRLF) con
+      menú interactivo: `[1]` despliegue normal (5 min), `[2]` inmediato
+      (0 min), `[3]` actualizar usuarios conectados, `[0]` salir.

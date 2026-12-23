@@ -201,7 +201,7 @@ _URLS_OTROS_DOCUMENTOS: frozenset[str] = frozenset({
     'documento_sin_codigo_rechazar', 'crear_plantilla', 'preview_plantilla',
 })
 _URLS_DPR_EXCLUSIVAS: frozenset[str] = frozenset({
-    'dpr_modificar', 'dpr_adecuar_riesgos_oportunidades', 'api_asesor_dpr',
+    'dpr_modificar', 'dpr_adecuar_riesgos_oportunidades', 'dpr_regenerar_pdf', 'api_asesor_dpr',
 })
 _URLS_DOCUMENTOS_GENERICAS: frozenset[str] = frozenset({
     'crear_documento', 'detalle', 'enviar_documento', 'editar_borrador', 'editar',

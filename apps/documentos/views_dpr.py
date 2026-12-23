@@ -12,6 +12,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from auditoria.middleware import get_client_ip, resolver_ip_cliente
 from auditoria.services import registrar_log_iso
@@ -1120,3 +1121,65 @@ def dpr_adecuar_riesgos_oportunidades(request, documento_id):
         'oportunidades_iniciales': oportunidades_actuales,
         'pendiente': dpr_pendiente_riesgos_oportunidades(documento),
     })
+
+
+@login_required(login_url='/login/')
+@require_POST
+def dpr_regenerar_pdf(request, documento_id):
+    """Regenera el PDF SGC-FOR-017 de un DPR digital con el layout/coordenadas actuales."""
+    from .views import puede_editar_documento
+
+    documento = get_object_or_404(
+        Documento, uuid=documento_id, tipo__key=TIPO_DPR, es_plantilla=False,
+    )
+    es_admin = bool(getattr(getattr(request.user, 'perfil', None), 'es_administrador', False))
+    if not (puede_editar_documento(request.user, documento) or es_admin):
+        messages.error(request, 'No tienes permisos para regenerar el PDF de este documento.')
+        return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)
+
+    if documento.estado == 'obsoleto':
+        messages.error(request, 'No se puede regenerar el PDF de un documento obsoleto.')
+        return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)
+
+    datos_base = documento.datos_dpr if isinstance(documento.datos_dpr, dict) and documento.datos_dpr else None
+    if not datos_base:
+        messages.warning(
+            request,
+            'Este DPR no tiene datos estructurados digitales para regenerar el PDF.',
+        )
+        return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)
+
+    with transaction.atomic():
+        version_vigente = VersionDocumento.objects.filter(
+            documento=documento,
+            numero_version=documento.version_actual,
+            activa=True,
+        ).first()
+        if version_vigente is None:
+            version_vigente = documento.versiones.order_by('-fecha_creacion', '-id').first()
+        guardar_pdf_dpr(documento, datos_base, version_obj=version_vigente)
+
+    try:
+        ip = get_client_ip() or resolver_ip_cliente(request)
+        registrar_log_iso(
+            usuario=request.user,
+            accion_tipo='regeneracion_pdf_dpr',
+            accion_categoria='documento',
+            recurso_tipo='documento',
+            recurso_id=str(documento.uuid),
+            recurso_codigo=documento.codigo,
+            recurso_nombre=documento.nombre,
+            detalles={'version': documento.version_actual, 'estado': documento.estado},
+            resultado_exitoso=True,
+            resultado_mensaje='Regeneración manual de PDF SGC-FOR-017',
+            ip_address=ip,
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
+    except Exception:
+        pass
+
+    messages.success(
+        request,
+        f'PDF SGC-FOR-017 de {documento.codigo} regenerado correctamente.',
+    )
+    return redirect('documentos:detalle', tipo=TIPO_DPR, documento_id=documento.uuid)

@@ -141,6 +141,16 @@
               {% endif %}
             {% endif %}
           {% endif %}
+          {% if tipo == 'descripcion_procesos' and documento.estado != 'obsoleto' and documento.datos_dpr %}
+            {% if puede_editar or user.perfil.es_administrador %}
+          <form method="post" action="{% url 'documentos:dpr_regenerar_pdf' documento_id=documento.uuid %}" style="display:inline;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn--ghost btn--sm" title="Regenerar el PDF SGC-FOR-017 con el diseño y coordenadas actuales">
+              <i class="fa-solid fa-rotate"></i> Regenerar PDF
+            </button>
+          </form>
+            {% endif %}
+          {% endif %}
           {% if puede_eliminar %}
             {% if not puede_inhabilitar_directo and inhabilitacion_pendiente %}
           <span class="badge badge--warning" style="display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.375rem 0.75rem;">

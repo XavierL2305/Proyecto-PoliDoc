@@ -54,6 +54,10 @@ _BAND_FILL = colors.HexColor('#F1F5F9')
 _MUTED_TEXT = colors.HexColor('#475569')
 _TEXT_DARK = colors.HexColor('#0F172A')
 
+_MIN_ESPACIO_FLUJO_P1 = 210.0
+_MIN_SCALE_FLUJO_P1 = 0.34
+_MAX_HEIGHT_FLUJO_P2 = 560.0
+
 
 class _NumberedCanvas(canvas.Canvas):
     """Canvas de dos pasadas para imprimir encabezado SGC-FOR-017 y Página X de Y."""
@@ -278,13 +282,19 @@ def _compactar_flujograma_para_pdf(flujograma, font_map=None):
                 for n in band['nodes']:
                     node_band_idx[n['id']] = b_idx
 
-            labeled_pairs = set()
+            labeled_counts = {}
+            max_label_len = {}
+            edge_counts = {}
             for edge in edges_c:
-                if (edge.get('label') or '').strip():
-                    b_from = node_band_idx.get(edge.get('from'))
-                    b_to = node_band_idx.get(edge.get('to'))
-                    if b_from is not None and b_to is not None and b_from != b_to:
-                        labeled_pairs.add((min(b_from, b_to), max(b_from, b_to)))
+                b_from = node_band_idx.get(edge.get('from'))
+                b_to = node_band_idx.get(edge.get('to'))
+                if b_from is not None and b_to is not None and b_from != b_to:
+                    pair = (min(b_from, b_to), max(b_from, b_to))
+                    edge_counts[pair] = edge_counts.get(pair, 0) + 1
+                    lbl_txt = (edge.get('label') or '').strip()
+                    if lbl_txt:
+                        labeled_counts[pair] = labeled_counts.get(pair, 0) + 1
+                        max_label_len[pair] = max(max_label_len.get(pair, 0), len(lbl_txt))
 
             cumulative_shift = 0.0
             for b_idx in range(1, len(bands)):
@@ -292,8 +302,17 @@ def _compactar_flujograma_para_pdf(flujograma, font_map=None):
                 cur_band = bands[b_idx]
                 prev_bottom = max(float(n['y']) + float(n['h']) for n in prev_band['nodes'])
                 cur_top = min(float(n['y']) for n in cur_band['nodes']) - cumulative_shift
-                target_gap = 26.0 if (b_idx - 1, b_idx) in labeled_pairs else 20.0
                 actual_gap = cur_top - prev_bottom
+                pair = (b_idx - 1, b_idx)
+                n_lbl = labeled_counts.get(pair, 0)
+                max_len = max_label_len.get(pair, 0)
+                n_edges = edge_counts.get(pair, 0)
+                if n_lbl >= 2 or (n_lbl >= 1 and max_len > 12):
+                    target_gap = min(actual_gap, min(160.0, max(56.0, 38.0 + 28.0 * n_lbl)))
+                elif n_lbl == 1 or n_edges >= 2:
+                    target_gap = 36.0
+                else:
+                    target_gap = 28.0
                 if actual_gap > target_gap:
                     cumulative_shift += actual_gap - target_gap
                 if cumulative_shift > 0.0:
@@ -427,7 +446,7 @@ class FlujogramaFlowable(Flowable):
 
             label = normalizar_texto_unicode_sgc(edge.get('label') or '').strip()
             if label:
-                pending_labels.append((label[:20], pts_raw, (r or {}).get('label_pos')))
+                pending_labels.append((label[:60], pts_raw, (r or {}).get('label_pos')))
 
         # 2. Nodos vectoriales (pill / rounded / rect / diamond) con autoajuste de texto
         for node in g['nodes']:
@@ -502,13 +521,24 @@ class FlujogramaFlowable(Flowable):
                     c.drawCentredString(rx0 + rw / 2.0, y_top - idx_l * line_h, line)
             c.restoreState()
 
-        # 3. Etiquetas de aristas (Sí/No) ubicadas evitando colisión con nodos y otras etiquetas
+        # 3. Etiquetas de aristas (Sí/No y ramas largas) evitando colisión con nodos y otras etiquetas
         if pending_labels:
             lbl_fs = max(3.6, min(6.0, 11.0 * s))
+            line_h = lbl_fs * 1.18
+            max_lbl_w = max(46.0, min(92.0, self.width * 0.38))
+            lbl_width_fn = lambda t, _f=font_bold, _fs=lbl_fs: c.stringWidth(t, _f, _fs)
             placed_rects = []
             for label_txt, pts_raw, route_lp in pending_labels:
-                tw = c.stringWidth(label_txt, font_bold, lbl_fs) + 3.6
-                lh = lbl_fs + 2.4
+                wrapped_lines, _ = _wrap_sin_cortar_palabras(label_txt, max_lbl_w, lbl_width_fn)
+                if len(wrapped_lines) > 2:
+                    second = ' '.join(wrapped_lines[1:])
+                    while second and lbl_width_fn(second + '…') > max_lbl_w * 1.15:
+                        second = second[:-1].rstrip()
+                    lbl_lines = [wrapped_lines[0], (second + '…') if second else wrapped_lines[1]]
+                else:
+                    lbl_lines = wrapped_lines
+                tw = max((lbl_width_fn(ln) for ln in lbl_lines), default=12.0) + 4.0
+                lh = len(lbl_lines) * line_h + 2.4
                 lx, ly = _elegir_pos_etiqueta_pdf(
                     pts_raw, route_lp, tw, lh, node_boxes, placed_rects, self._pt,
                 )
@@ -520,7 +550,9 @@ class FlujogramaFlowable(Flowable):
                 c.roundRect(lx - tw / 2.0, ly - lh / 2.0, tw, lh, 1.8, stroke=1, fill=1)
                 c.setFillColor(_TEXT_DARK)
                 c.setFont(font_bold, lbl_fs)
-                c.drawCentredString(lx, ly - lbl_fs * 0.34, label_txt)
+                y_top = ly + (len(lbl_lines) - 1) * line_h / 2.0 - lbl_fs * 0.34
+                for idx_l, ln in enumerate(lbl_lines):
+                    c.drawCentredString(lx, y_top - idx_l * line_h, ln)
                 c.restoreState()
 
         c.restoreState()
@@ -837,7 +869,7 @@ def _construir_celda_participa(
     if len(items) < 6:
         return _p('\n'.join(items), st_val)
 
-    n_cols = 3 if (len(items) >= 20 and ancho_col >= 330.0) else 2
+    n_cols = 3 if (len(items) >= 12 and ancho_col >= 330.0) else 2
     sub_w = (ancho_col - 10.0) / n_cols
     rows = []
     for idx in range(0, len(items), n_cols):
@@ -967,10 +999,11 @@ def generar_pdf_dpr(ctx):
     )
     t_ident_obj.setStyle(TableStyle(grid_style))
 
+    spacer_ident = Spacer(1, 5)
     story.append(t_ident_top)
     story.append(t_ident_part)
     story.append(t_ident_obj)
-    story.append(Spacer(1, 5))
+    story.append(spacer_ident)
 
     # 2. Matriz SIPOC con Flujograma Vectorial
     entradas_list = ctx.get('entradas_sipoc') or []
@@ -985,43 +1018,77 @@ def generar_pdf_dpr(ctx):
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('LEFTPADDING', (0, 0), (-1, -1), 3),
             ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('TOPPADDING', (0, 0), (-1, -1), 2),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
         ]))
         entradas_cell = sub_ent
     else:
         entradas_cell = _p('—', st_sipoc)
 
-    flujo_flowable = FlujogramaFlowable(
-        ctx.get('flujograma'), width=242.0, max_height=460.0, font_map=font_map,
-    )
     resps = [str(r).strip() for r in (ctx.get('responsables_proceso') or []) if str(r).strip()]
-    if len(resps) >= 5:
+    if len(resps) >= 4:
         resp_txt = '\n'.join(f'• {r}' for r in resps)
     elif resps:
         resp_txt = '\n\n'.join(resps)
     else:
         resp_txt = '—'
 
+    resp_p = _p(resp_txt, st_sipoc)
+    salidas_p = _p(ctx.get('salidas_proceso') or '—', st_sipoc)
+    receptores_p = _p(ctx.get('receptores_proceso') or '—', st_sipoc)
+
+    sipoc_header_row = [
+        _p('FUENTES DE LA ENTRADA', st_sipoc_lbl),
+        _p('ENTRADAS DEL PROCESO', st_sipoc_lbl),
+        _p('SECUENCIA DEL PROCESO', st_sipoc_lbl),
+        _p('RESPONSABLES', st_sipoc_lbl),
+        _p('SALIDAS DEL PROCESO', st_sipoc_lbl),
+        _p('RECEPTORES DEL PROCESO', st_sipoc_lbl),
+    ]
+    sipoc_col_widths = [64, 62, 248, 74, 54, 58]
+
+    h_bloque1 = sum(
+        f.wrap(content_w, doc.height)[1]
+        for f in (t_ident_top, t_ident_part, t_ident_obj, spacer_ident)
+    )
+    t_sipoc_hdr = Table([sipoc_header_row], colWidths=sipoc_col_widths)
+    t_sipoc_hdr.setStyle(TableStyle(grid_style))
+    h_sipoc_hdr = t_sipoc_hdr.wrap(content_w, doc.height)[1]
+
+    h_laterales = max(
+        entradas_cell.wrap(126.0, doc.height)[1],
+        resp_p.wrap(64.0, doc.height)[1] + 7.0,
+        salidas_p.wrap(44.0, doc.height)[1] + 7.0,
+        receptores_p.wrap(48.0, doc.height)[1] + 7.0,
+    )
+    espacio_p1 = doc.height - h_bloque1 - h_sipoc_hdr - 12.0
+
+    flujo_flowable = None
+    if espacio_p1 >= _MIN_ESPACIO_FLUJO_P1 and h_laterales <= espacio_p1:
+        cand_p1 = FlujogramaFlowable(
+            ctx.get('flujograma'), width=242.0, max_height=espacio_p1, font_map=font_map,
+        )
+        if cand_p1._prep.get('empty') or cand_p1._prep.get('scale', 1.0) >= _MIN_SCALE_FLUJO_P1:
+            flujo_flowable = cand_p1
+
+    if flujo_flowable is None:
+        max_h_p2 = max(200.0, min(_MAX_HEIGHT_FLUJO_P2, doc.height - h_sipoc_hdr - 16.0))
+        flujo_flowable = FlujogramaFlowable(
+            ctx.get('flujograma'), width=242.0, max_height=max_h_p2, font_map=font_map,
+        )
+
     sipoc_rows = [
-        [
-            _p('FUENTES DE LA ENTRADA', st_sipoc_lbl),
-            _p('ENTRADAS DEL PROCESO', st_sipoc_lbl),
-            _p('SECUENCIA DEL PROCESO', st_sipoc_lbl),
-            _p('RESPONSABLES', st_sipoc_lbl),
-            _p('SALIDAS DEL PROCESO', st_sipoc_lbl),
-            _p('RECEPTORES DEL PROCESO', st_sipoc_lbl),
-        ],
+        sipoc_header_row,
         [
             entradas_cell,
             '',
             flujo_flowable,
-            _p(resp_txt, st_sipoc),
-            _p(ctx.get('salidas_proceso') or '—', st_sipoc),
-            _p(ctx.get('receptores_proceso') or '—', st_sipoc),
+            resp_p,
+            salidas_p,
+            receptores_p,
         ],
     ]
-    t_sipoc = Table(sipoc_rows, colWidths=[64, 62, 248, 74, 54, 58])
+    t_sipoc = Table(sipoc_rows, colWidths=sipoc_col_widths, repeatRows=1)
     t_sipoc.setStyle(TableStyle(grid_style + [
         ('BACKGROUND', (0, 0), (-1, 0), _HEADER_FILL),
         ('SPAN', (0, 1), (1, 1)),
@@ -1034,7 +1101,11 @@ def generar_pdf_dpr(ctx):
         ('RIGHTPADDING', (2, 1), (2, 1), 3),
         ('ALIGN', (2, 1), (2, 1), 'CENTER'),
     ]))
-    story.append(t_sipoc)
+    _, h_sipoc_total = t_sipoc.wrap(content_w, doc.height)
+    if h_sipoc_total <= doc.height - 4.0:
+        story.append(KeepTogether([t_sipoc]))
+    else:
+        story.append(t_sipoc)
     story.append(Spacer(1, 5))
 
     # 3. Recursos, Información Documentada (2 columnas) e Interacción

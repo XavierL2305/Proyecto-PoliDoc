@@ -214,6 +214,7 @@ urlpatterns = [
     path('api/indicadores/<uuid:indicador_uuid>/editar/', views_indicadores.api_indicador_editar, name='api_indicador_editar'),
     path('dpr/<uuid:documento_id>/modificar/', views_dpr.dpr_modificar, name='dpr_modificar'),
     path('dpr/<uuid:documento_id>/riesgos-oportunidades/', views_dpr.dpr_adecuar_riesgos_oportunidades, name='dpr_adecuar_riesgos_oportunidades'),
+    path('dpr/<uuid:documento_id>/regenerar-pdf/', views_dpr.dpr_regenerar_pdf, name='dpr_regenerar_pdf'),
 
     # Fase 0: Contexto Anual de la Organización (Porter + PESTEL -> FODA -> Riesgos -> PTR/PAO)
     path('contexto-anual/', views_contexto.contexto_lista, name='contexto_lista'),
