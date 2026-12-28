@@ -1146,3 +1146,146 @@
     right: 0;
   }
 }
+
+/* --- Badges Paso · SIGLA y Bandeja Responsables (DPR) --- */
+.org-node-step-badge {
+  position: absolute;
+  top: -10px;
+  left: 6px;
+  z-index: 3;
+  pointer-events: none;
+  background: #EFF6FF;
+  color: #1E3A8A;
+  border: 1px solid #2563EB;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 1px 6px;
+  max-width: calc(100% - 14px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="dark"] .org-node-step-badge {
+  background: #1E3A8A;
+  color: #DBEAFE;
+  border-color: #60A5FA;
+}
+
+.org-node.has-step-badge .org-node-text {
+  padding-top: 8px;
+}
+
+.org-node--diamond .org-node-step-badge {
+  left: 50%;
+  transform: translateX(-50%);
+  top: -11px;
+  max-width: 140px;
+}
+
+.org-node.is-missing-resp {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.5);
+}
+
+.org-node-missing-dot {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #F59E0B;
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  pointer-events: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+}
+
+.org-node.is-drop-target {
+  outline: 3px solid #10B981 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.22) !important;
+}
+
+.org-workspace.is-assign-brush .org-node--rounded,
+.org-workspace.is-assign-brush .org-node--rect,
+.org-workspace.is-assign-brush .org-node--diamond {
+  cursor: crosshair !important;
+}
+
+.dpr-resp-palette {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.7rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  flex-shrink: 0;
+}
+
+.dpr-resp-palette-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dpr-resp-chip {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.dpr-resp-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.dpr-resp-chip:active {
+  cursor: grabbing;
+}
+
+.dpr-resp-chip.is-active-brush {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #FFFFFF;
+}
+
+.dpr-resp-chip-sigla {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--color-primary);
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.dpr-resp-chip.is-active-brush .dpr-resp-chip-sigla {
+  background: rgba(255, 255, 255, 0.25);
+  color: #FFFFFF;
+}

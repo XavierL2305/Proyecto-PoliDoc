@@ -413,6 +413,38 @@
         textEl.style.textAlign = st.textAlign || 'center';
         el.appendChild(textEl);
 
+        var badgeTxt = formatNodeStepBadge(n);
+        if (badgeTxt) {
+          if (n.shape === 'rounded' || n.shape === 'rect') {
+            el.classList.add('has-step-badge');
+          }
+          var badgeEl = document.createElement('span');
+          badgeEl.className = 'org-node-step-badge';
+          badgeEl.textContent = badgeTxt;
+          var tipParts = [];
+          if (n.step_num) tipParts.push('Paso ' + n.step_num);
+          if (Array.isArray(n.responsables) && n.responsables.length) {
+            tipParts.push(n.responsables.join(', '));
+          }
+          badgeEl.title = tipParts.join(' — ');
+          el.appendChild(badgeEl);
+        }
+
+        if (
+          isEditor &&
+          state.docMeta &&
+          state.docMeta.kind === 'descripcion_procesos' &&
+          (n.shape === 'rounded' || n.shape === 'rect') &&
+          !(Array.isArray(n.responsables) && n.responsables.length)
+        ) {
+          el.classList.add('is-missing-resp');
+          var missEl = document.createElement('span');
+          missEl.className = 'org-node-missing-dot';
+          missEl.textContent = '!';
+          missEl.title = 'Sin responsable asignado';
+          el.appendChild(missEl);
+        }
+
         if (isEditor) {
           for (var a = 0; a < ANCHORS.length; a++) {
             var anchor = document.createElement('div');
@@ -608,6 +640,163 @@
     };
   }
 
+  var ROLE_STOPWORDS = {
+    de: true, del: true, la: true, las: true, los: true, el: true,
+    y: true, e: true, o: true, u: true, en: true, para: true,
+    por: true, con: true, a: true, al: true,
+  };
+  var SIGLA_FINAL_RE = /\s*\(([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ.\-/]{2,12})\)\s*$/;
+
+  function stripAccents(str) {
+    try {
+      return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    } catch (e) {
+      return String(str || '');
+    }
+  }
+
+  function normalizeRoleKey(nombre) {
+    var txt = String(nombre || '').trim();
+    if (!txt) return '';
+    txt = txt.replace(SIGLA_FINAL_RE, '');
+    return stripAccents(txt).toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function extractSigla(nombre) {
+    var txt = String(nombre || '').trim();
+    if (!txt) return '';
+    var m = SIGLA_FINAL_RE.exec(txt);
+    if (m) return m[1].trim().toUpperCase();
+    var limpio = txt.replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ\s]/g, ' ');
+    var palabras = limpio.split(/\s+/).filter(Boolean);
+    if (!palabras.length) return '';
+    var sig = palabras.filter(function (p) { return !ROLE_STOPWORDS[p.toLowerCase()]; });
+    if (!sig.length) sig = palabras;
+    if (sig.length === 1) {
+      return stripAccents(sig[0]).slice(0, 4).toUpperCase();
+    }
+    return sig.map(function (p) {
+      var clean = stripAccents(p);
+      return clean ? clean.charAt(0).toUpperCase() : '';
+    }).join('').slice(0, 5);
+  }
+
+  function tokenizeStepNum(step) {
+    var txt = String(step || '').trim();
+    var parts = txt.match(/\d+|[^\d]+/g) || [];
+    return parts.map(function (p) {
+      return /^\d+$/.test(p) ? { n: true, v: parseInt(p, 10) } : { n: false, v: p.toLowerCase() };
+    });
+  }
+
+  function compareStepNums(a, b) {
+    var ta = tokenizeStepNum(a);
+    var tb = tokenizeStepNum(b);
+    var len = Math.max(ta.length, tb.length);
+    for (var i = 0; i < len; i++) {
+      if (i >= ta.length) return -1;
+      if (i >= tb.length) return 1;
+      if (ta[i].n !== tb[i].n) return ta[i].n ? -1 : 1;
+      if (ta[i].v < tb[i].v) return -1;
+      if (ta[i].v > tb[i].v) return 1;
+    }
+    return 0;
+  }
+
+  function sortNodesReadingOrder(list) {
+    var copy = (list || []).slice().sort(function (a, b) {
+      var dy = Number(a.y || 0) - Number(b.y || 0);
+      if (dy !== 0) return dy;
+      var dx = Number(a.x || 0) - Number(b.x || 0);
+      if (dx !== 0) return dx;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+    var bands = [];
+    for (var i = 0; i < copy.length; i++) {
+      var n = copy[i];
+      var ny = Number(n.y || 0);
+      if (!bands.length || ny - bands[bands.length - 1].anchorY > 35) {
+        bands.push({ anchorY: ny, items: [n] });
+      } else {
+        bands[bands.length - 1].items.push(n);
+      }
+    }
+    var out = [];
+    for (var b = 0; b < bands.length; b++) {
+      bands[b].items.sort(function (a, bNode) {
+        var dx = Number(a.x || 0) - Number(bNode.x || 0);
+        if (dx !== 0) return dx;
+        var dy = Number(a.y || 0) - Number(bNode.y || 0);
+        if (dy !== 0) return dy;
+        return String(a.id || '').localeCompare(String(bNode.id || ''));
+      });
+      for (var j = 0; j < bands[b].items.length; j++) out.push(bands[b].items[j]);
+    }
+    return out;
+  }
+
+  function formatStepRanges(pasos) {
+    var seen = Object.create(null);
+    var unicos = [];
+    for (var i = 0; i < (pasos || []).length; i++) {
+      var p = String(pasos[i] || '').trim();
+      if (!p || seen[p]) continue;
+      seen[p] = true;
+      unicos.push(p);
+    }
+    unicos.sort(compareStepNums);
+    var out = [];
+    var run = [];
+    function flush() {
+      if (!run.length) return;
+      if (run.length >= 3) out.push(run[0] + '–' + run[run.length - 1]);
+      else {
+        for (var j = 0; j < run.length; j++) out.push(String(run[j]));
+      }
+      run = [];
+    }
+    for (var k = 0; k < unicos.length; k++) {
+      var s = unicos[k];
+      if (/^\d+$/.test(s)) {
+        var val = parseInt(s, 10);
+        if (run.length && val === run[run.length - 1]) continue;
+        if (!run.length || val === run[run.length - 1] + 1) run.push(val);
+        else { flush(); run.push(val); }
+      } else {
+        flush();
+        out.push(s);
+      }
+    }
+    flush();
+    return out.join(', ');
+  }
+
+  function formatNodeStepBadge(node) {
+    if (!node) return '';
+    var step = String(node.step_num || '').trim().slice(0, 16);
+    var siglas = [];
+    var seen = Object.create(null);
+    var resps = Array.isArray(node.responsables) ? node.responsables : [];
+    for (var i = 0; i < resps.length; i++) {
+      var sg = extractSigla(resps[i]);
+      if (sg && !seen[sg]) {
+        seen[sg] = true;
+        siglas.push(sg);
+      }
+    }
+    var siglasTxt = siglas.length > 3
+      ? siglas.slice(0, 3).join('/') + ' +' + (siglas.length - 3)
+      : siglas.join('/');
+    if (step && siglasTxt) return step + ' · ' + siglasTxt;
+    return step || siglasTxt;
+  }
+
+  PoliOrg.normalizeRoleKey = normalizeRoleKey;
+  PoliOrg.extractSigla = extractSigla;
+  PoliOrg.compareStepNums = compareStepNums;
+  PoliOrg.sortNodesReadingOrder = sortNodesReadingOrder;
+  PoliOrg.formatStepRanges = formatStepRanges;
+  PoliOrg.formatNodeStepBadge = formatNodeStepBadge;
   PoliOrg.computeNodeAutoSize = computeNodeAutoSize;
   PoliOrg.createRenderer = createRenderer;
 })(window);

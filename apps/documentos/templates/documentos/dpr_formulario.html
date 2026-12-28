@@ -8,7 +8,7 @@
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=5">
+<link rel="stylesheet" href="{% static 'css/organigrama.css' %}?v=6">
 <style>
   .dpr-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
   .dpr-grid-3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; }
@@ -46,6 +46,28 @@
   .depto-tag-remove:hover { background:rgba(0,0,0,.1); }
   [data-theme="dark"] .depto-tag { background:rgba(37,99,235,.2); color:#60A5FA; }
   [data-theme="dark"] .depto-tag-remove:hover { background:rgba(255,255,255,.15); }
+  .dpr-enlace-wrap { display:grid; gap:.75rem; padding:.85rem; border:1px solid var(--color-border); border-radius:var(--radius-lg); background:var(--color-bg); }
+  .dpr-enlace-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem; }
+  .dpr-enlace-status { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; padding:.6rem .75rem; border-radius:var(--radius); font-size:.82rem; border:1px solid var(--color-border); background:var(--color-surface); }
+  .dpr-enlace-status.is-ok { border-color:rgba(16,185,129,.45); background:rgba(16,185,129,.08); color:#047857; }
+  .dpr-enlace-status.is-warn { border-color:rgba(245,158,11,.55); background:rgba(245,158,11,.1); color:#92400E; }
+  [data-theme="dark"] .dpr-enlace-status.is-ok { color:#6EE7B7; }
+  [data-theme="dark"] .dpr-enlace-status.is-warn { color:#FCD34D; }
+  .dpr-missing-pill { border:1px solid #F59E0B; background:var(--color-surface); color:var(--color-text); border-radius:999px; padding:.22rem .6rem; font-size:.75rem; font-weight:600; cursor:pointer; min-height:30px; }
+  .dpr-missing-pill:hover { background:#FEF3C7; color:#92400E; }
+  .dpr-resp-board { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:.75rem; }
+  @media (max-width:640px) { .dpr-resp-board { grid-template-columns:1fr; } }
+  .dpr-resp-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius); padding:.75rem; display:grid; gap:.55rem; transition:border-color .15s, box-shadow .15s; }
+  .dpr-resp-card.is-drop-over { border-color:#10B981; box-shadow:0 0 0 3px rgba(16,185,129,.22); }
+  .dpr-resp-card.is-dup-flash { border-color:#F59E0B; box-shadow:0 0 0 3px rgba(245,158,11,.35); }
+  .dpr-resp-card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:.5rem; }
+  .dpr-resp-card-title { font-weight:700; font-size:.86rem; line-height:1.25; }
+  .dpr-resp-card-range { font-size:.76rem; color:var(--color-primary); font-weight:600; margin-top:.12rem; }
+  .dpr-resp-card-steps { display:flex; flex-wrap:wrap; gap:.35rem; }
+  .dpr-step-toggle { min-height:36px; padding:.28rem .6rem; border-radius:999px; border:1px solid var(--color-border); background:var(--color-bg); color:var(--color-text); font-size:.76rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:.28rem; user-select:none; }
+  .dpr-step-toggle.is-decision { border-style:dashed; border-color:#CA8A04; }
+  .dpr-step-toggle.is-linked { background:var(--color-primary); border-color:var(--color-primary); border-style:solid; color:#FFFFFF; }
+  .dpr-step-toggle:hover { border-color:var(--color-primary); }
 </style>
 {% endblock %}
 
@@ -218,14 +240,46 @@
         {% include 'documentos/_dpr_flujograma_workspace.html' %}
       </div>
 
-      <div class="dpr-grid-3">
-        <div>
-          <label class="form-label">Responsables por actividad</label>
-          <div id="dpr-responsables-list"></div>
-          <button type="button" id="dpr-add-responsable" class="btn btn--ghost btn--sm">
-            <i class="fa-solid fa-plus"></i> Agregar responsable
+      <div class="dpr-enlace-wrap" id="dpr-resp-enlace-section">
+        <div class="dpr-enlace-head">
+          <div>
+            <label class="form-label" style="margin:0;">Responsables por actividad (enlazados a la secuencia)</label>
+            <p style="font-size:.76rem; color:var(--color-muted); margin:.15rem 0 0;">
+              En PC puedes <strong>arrastrar</strong> un cargo sobre las cajas o arrastrar pasos a una tarjeta. En teléfono <strong>toca</strong> un cargo arriba o toca los pasos aquí abajo (un mismo paso puede tener varios responsables).
+            </p>
+          </div>
+          <label class="form-checkbox-wrapper" style="align-items:center; cursor:pointer; font-size:.78rem; margin:0;">
+            <input id="dpr-toggle-decisiones" type="checkbox" class="form-checkbox" style="margin-top:0;">
+            <span class="form-checkbox-label">Mostrar rombos de decisión (opcional)</span>
+          </label>
+        </div>
+
+        <div id="dpr-enlace-status" class="dpr-enlace-status" role="status" aria-live="polite"></div>
+
+        <div style="display:flex; gap:.5rem; flex-wrap:wrap;">
+          <input id="dpr-resp-new-input" type="text" class="form-input" maxlength="200" style="flex:1; min-width:200px;" placeholder="Agregar cargo único (ej. Gerencia General (GG))…">
+          <button type="button" id="dpr-resp-new-add" class="btn btn--primary btn--sm">
+            <i class="fa-solid fa-plus"></i> Agregar cargo
           </button>
         </div>
+        <div id="dpr-resp-dup-alert" class="alert alert--warning" hidden style="margin:0; font-size:.8rem;"></div>
+
+        <div id="dpr-resp-board" class="dpr-resp-board"></div>
+
+        <details id="dpr-resp-manual-details" style="margin-top:.2rem;">
+          <summary style="cursor:pointer; font-size:.78rem; color:var(--color-muted); font-weight:600;">
+            Responsables adicionales o notas manuales (opcional)
+          </summary>
+          <div style="margin-top:.55rem;">
+            <div id="dpr-responsables-list"></div>
+            <button type="button" id="dpr-add-responsable" class="btn btn--ghost btn--sm">
+              <i class="fa-solid fa-plus"></i> Agregar nota manual
+            </button>
+          </div>
+        </details>
+      </div>
+
+      <div class="dpr-grid-2">
         <div class="form-group" style="margin:0;">
           <label class="form-label" for="id_salidas_proceso">Salidas del proceso *</label>
           <textarea id="id_salidas_proceso" rows="4" class="form-input" placeholder="Ej. Productos almacenados / Alimentos servidos">{{ datos_dpr.salidas_proceso }}</textarea>
@@ -538,12 +592,12 @@
 
 {% block extra_js %}
 <script defer src="{% static 'js/documentos-selector.js' %}?v=2"></script>
-<script defer src="{% static 'js/organigrama/state.js' %}?v=4"></script>
+<script defer src="{% static 'js/organigrama/state.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/viewport.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/router.js' %}?v=5"></script>
-<script defer src="{% static 'js/organigrama/renderer.js' %}?v=5"></script>
+<script defer src="{% static 'js/organigrama/renderer.js' %}?v=6"></script>
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
-<script defer src="{% static 'js/organigrama/editor.js' %}?v=5"></script>
-<script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=13"></script>
+<script defer src="{% static 'js/organigrama/editor.js' %}?v=6"></script>
+<script defer src="{% static 'js/organigrama/app.js' %}?v=7"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=14"></script>
 {% endblock %}

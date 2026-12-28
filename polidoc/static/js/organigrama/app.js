@@ -643,7 +643,7 @@
               rect.top + rect.height / 2
             );
             store.setTool('select');
-            store.addNode({
+            var newNodeOpts = {
               shape: spec.shape,
               x: center.x - spec.w / 2,
               y: center.y - spec.h / 2,
@@ -651,7 +651,15 @@
               h: spec.h,
               text: spec.text,
               style: Object.assign({}, spec.style),
-            });
+            };
+            if (
+              btn.dataset.addPreset === 'step' &&
+              store.state.docMeta &&
+              store.state.docMeta.kind === 'descripcion_procesos'
+            ) {
+              newNodeOpts.step_num = store.nextFlowchartStepNum();
+            }
+            store.addNode(newNodeOpts);
           });
         })(presetBtns[p]);
       }
@@ -663,6 +671,13 @@
           store.state.datos.settings.snapToGrid = !cur;
           snapBtn.classList.toggle('is-active', !cur);
           store.markDirty();
+        });
+      }
+
+      var autoNumberBtn = document.getElementById('org-btn-autonumber');
+      if (autoNumberBtn) {
+        autoNumberBtn.addEventListener('click', function () {
+          store.autoNumberFlowchartNodes();
         });
       }
 
@@ -1228,9 +1243,103 @@
       try {
         embeddedInput.value = JSON.stringify(store.state.datos);
       } catch (e) {}
+      try {
+        ws.dispatchEvent(
+          new CustomEvent('dpr:flowchart-changed', { detail: { datos: store.state.datos } })
+        );
+      } catch (e) {}
     }
 
     if (isEmbedded && embeddedInput) {
+      var assignBrushRole = null;
+      var brushBanner = document.getElementById('dpr-resp-brush-banner');
+      var brushText = document.getElementById('dpr-resp-brush-text');
+      var brushExit = document.getElementById('dpr-resp-brush-exit');
+
+      function setAssignBrushRole(roleName) {
+        var clean = roleName ? String(roleName).trim() : '';
+        assignBrushRole = clean || null;
+        ws.classList.toggle('is-assign-brush', Boolean(assignBrushRole));
+        if (brushBanner) brushBanner.hidden = !assignBrushRole;
+        if (brushText) {
+          brushText.textContent = assignBrushRole
+            ? 'Toca cajas para enlazar: ' + assignBrushRole
+            : '';
+        }
+        try {
+          ws.dispatchEvent(
+            new CustomEvent('dpr:brush-changed', { detail: { role: assignBrushRole } })
+          );
+        } catch (e) {}
+      }
+
+      if (brushExit) {
+        brushExit.addEventListener('click', function () {
+          setAssignBrushRole(null);
+        });
+      }
+      root.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && assignBrushRole) {
+          setAssignBrushRole(null);
+        }
+      });
+
+      var nodesLayerEl = document.getElementById('org-layer-nodes');
+      if (nodesLayerEl) {
+        var clearDropTargets = function () {
+          var prev = nodesLayerEl.querySelectorAll('.org-node.is-drop-target');
+          for (var di = 0; di < prev.length; di++) {
+            prev[di].classList.remove('is-drop-target');
+          }
+        };
+
+        var onBrushTap = function (ev) {
+          if (!assignBrushRole) return;
+          var nodeEl = ev.target && ev.target.closest ? ev.target.closest('.org-node') : null;
+          if (!nodeEl || !nodeEl.dataset.nodeId) return;
+          var nodeObj = store.findNode(nodeEl.dataset.nodeId);
+          if (!nodeObj || !store.isLinkableNode(nodeObj)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          store.toggleNodeResponsable(nodeObj.id, assignBrushRole);
+        };
+        nodesLayerEl.addEventListener('pointerdown', onBrushTap, true);
+
+        nodesLayerEl.addEventListener('dragover', function (ev) {
+          if (!ev.dataTransfer) return;
+          var types = Array.prototype.slice.call(ev.dataTransfer.types || []);
+          if (types.indexOf('application/x-polidoc-role') === -1) return;
+          var nodeEl = ev.target && ev.target.closest ? ev.target.closest('.org-node') : null;
+          clearDropTargets();
+          if (!nodeEl || !nodeEl.dataset.nodeId) return;
+          var nodeObj = store.findNode(nodeEl.dataset.nodeId);
+          if (!nodeObj || !store.isLinkableNode(nodeObj)) return;
+          ev.preventDefault();
+          ev.dataTransfer.dropEffect = 'copy';
+          nodeEl.classList.add('is-drop-target');
+        });
+
+        nodesLayerEl.addEventListener('dragleave', function (ev) {
+          var nodeEl = ev.target && ev.target.closest ? ev.target.closest('.org-node') : null;
+          if (nodeEl && (!ev.relatedTarget || !nodeEl.contains(ev.relatedTarget))) {
+            nodeEl.classList.remove('is-drop-target');
+          }
+        });
+
+        nodesLayerEl.addEventListener('drop', function (ev) {
+          clearDropTargets();
+          if (!ev.dataTransfer) return;
+          var role = ev.dataTransfer.getData('application/x-polidoc-role');
+          if (!role) return;
+          var nodeEl = ev.target && ev.target.closest ? ev.target.closest('.org-node') : null;
+          if (!nodeEl || !nodeEl.dataset.nodeId) return;
+          var nodeObj = store.findNode(nodeEl.dataset.nodeId);
+          if (!nodeObj || !store.isLinkableNode(nodeObj)) return;
+          ev.preventDefault();
+          store.toggleNodeResponsable(nodeObj.id, role, true);
+        });
+      }
+
       store.on('render', syncEmbeddedInput);
       store.on('dirty', syncEmbeddedInput);
       var parentForm = ws.closest('form');
@@ -1238,6 +1347,25 @@
         parentForm.addEventListener('submit', syncEmbeddedInput);
       }
       ws.__syncFlowchartInput = syncEmbeddedInput;
+      ws.__getFlowchartStore = function () { return store; };
+      ws.__toggleNodeRole = function (nodeId, roleName, forceAdd) {
+        return store.toggleNodeResponsable(nodeId, roleName, forceAdd);
+      };
+      ws.__setAssignBrushRole = setAssignBrushRole;
+      ws.__getAssignBrushRole = function () { return assignBrushRole; };
+      ws.__focusNode = function (nodeId) {
+        var n = store.findNode(nodeId);
+        if (!n) return;
+        viewport.fitToBounds(
+          { minX: n.x - 100, minY: n.y - 80, maxX: n.x + n.w + 100, maxY: n.y + n.h + 80 },
+          40,
+          true
+        );
+        store.select('node', n.id);
+        try {
+          ws.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (e) {}
+      };
 
       if (loadingOverlayEl) loadingOverlayEl.hidden = true;
       var initialDatos = {};

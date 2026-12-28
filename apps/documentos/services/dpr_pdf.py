@@ -44,7 +44,30 @@ from .organigrama_export import (
     _primitivas_a_polyline,
     _wrap_text,
 )
+from .dpr import extraer_sigla_responsable
 from .organigrama_router import enrutar_todas_aristas
+
+
+def _texto_badge_nodo_pdf(node):
+    """Construye la etiqueta compacta 'Paso · SIGLA1/SIGLA2/SIGLA3 (+N)' para el PDF."""
+    step = normalizar_texto_unicode_sgc(node.get('step_num') or '').strip()[:16]
+    siglas = []
+    vistas = set()
+    for raw_r in (node.get('responsables') or []):
+        r_txt = normalizar_texto_unicode_sgc(raw_r or '').strip()
+        if not r_txt:
+            continue
+        sg = extraer_sigla_responsable(r_txt)
+        if sg and sg not in vistas:
+            vistas.add(sg)
+            siglas.append(sg)
+    if len(siglas) > 3:
+        siglas_txt = '/'.join(siglas[:3]) + f' +{len(siglas) - 3}'
+    else:
+        siglas_txt = '/'.join(siglas)
+    if step and siglas_txt:
+        return f'{step} · {siglas_txt}'
+    return step or siglas_txt
 
 logger = logging.getLogger(__name__)
 
@@ -254,8 +277,15 @@ def _compactar_flujograma_para_pdf(flujograma, font_map=None):
             lines, _ = _wrap_sin_cortar_palabras(text, max_tw, width_fn)
             text_w = max((width_fn(ln) for ln in lines), default=32.0)
             text_h = len(lines) * ref_line_h
-            new_w = max(72.0, min(orig_w, text_w + 2.0 * pad_x))
-            new_h = max(28.0, min(orig_h, text_h + 2.0 * pad_y))
+            badge_txt = _texto_badge_nodo_pdf(node)
+            if badge_txt:
+                header_h_world = 18.0
+                badge_w_world = stringWidth(badge_txt, font_bold, 8.2) + 18.0
+                new_w = max(78.0, min(max(orig_w, badge_w_world), max(text_w + 2.0 * pad_x, badge_w_world)))
+                new_h = max(46.0, text_h + 2.0 * pad_y + header_h_world)
+            else:
+                new_w = max(72.0, min(orig_w, text_w + 2.0 * pad_x))
+                new_h = max(28.0, min(orig_h, text_h + 2.0 * pad_y))
 
         cx = orig_x + orig_w / 2.0
         cy = orig_y + orig_h / 2.0
@@ -356,13 +386,28 @@ class FlujogramaFlowable(Flowable):
 
         content_w = max(40.0, max_x - min_x)
         content_h = max(40.0, max_y - min_y)
-        pad = 4.0
-        avail_w = max(40.0, self.width - 2 * pad)
-        avail_h = max(40.0, self.max_height - 2 * pad)
-        scale = min(avail_w / content_w, avail_h / content_h, 0.78)
-        draw_h = max(56.0, content_h * scale + 2 * pad)
-        offset_x = (self.width - content_w * scale) / 2.0
-        offset_y = (draw_h - content_h * scale) / 2.0
+        tiene_badges = any(
+            bool(_texto_badge_nodo_pdf(n)) and (n.get('shape') in ('diamond', 'pill'))
+            for n in nodes
+        )
+        if tiene_badges:
+            pad_x = 4.0
+            pad_bottom = 4.0
+            pad_top = 8.5
+            avail_w = max(40.0, self.width - 2 * pad_x)
+            avail_h = max(40.0, self.max_height - pad_bottom - pad_top)
+            scale = min(avail_w / content_w, avail_h / content_h, 0.78)
+            draw_h = max(56.0, content_h * scale + pad_bottom + pad_top)
+            offset_x = (self.width - content_w * scale) / 2.0
+            offset_y = pad_bottom + (draw_h - pad_bottom - pad_top - content_h * scale) / 2.0
+        else:
+            pad = 4.0
+            avail_w = max(40.0, self.width - 2 * pad)
+            avail_h = max(40.0, self.max_height - 2 * pad)
+            scale = min(avail_w / content_w, avail_h / content_h, 0.78)
+            draw_h = max(56.0, content_h * scale + 2 * pad)
+            offset_x = (self.width - content_w * scale) / 2.0
+            offset_y = (draw_h - content_h * scale) / 2.0
 
         return {
             'empty': False,
@@ -469,6 +514,10 @@ class FlujogramaFlowable(Flowable):
                 tc = '#0F172A'
 
             shape = node.get('shape', 'rounded')
+            badge_txt = _texto_badge_nodo_pdf(node)
+            usa_header_integrado = bool(badge_txt) and shape in ('rounded', 'rect')
+            header_h = max(5.2, min(18.0 * s, rh * 0.36)) if usa_header_integrado else 0.0
+
             c.saveState()
             if bg != 'transparent':
                 c.setFillColor(_hex_to_rl_color(bg))
@@ -493,32 +542,104 @@ class FlujogramaFlowable(Flowable):
                 )
             elif shape == 'rounded':
                 rad = min(max(2.0, float(st.get('borderRadius', 8)) * s), min(rw, rh) / 2.0)
-                c.roundRect(rx0, ry0, rw, rh, rad, stroke=stroke_flag, fill=fill_flag)
+                if usa_header_integrado:
+                    c.roundRect(rx0, ry0, rw, rh, rad, stroke=0, fill=fill_flag)
+                    c.saveState()
+                    clip_p = c.beginPath()
+                    clip_p.roundRect(rx0, ry0, rw, rh, rad)
+                    c.clipPath(clip_p, stroke=0, fill=0)
+                    c.setFillColor(colors.HexColor('#DBEAFE'))
+                    c.rect(rx0, ry0 + rh - header_h, rw, header_h, stroke=0, fill=1)
+                    c.setStrokeColor(colors.HexColor('#93C5FD'))
+                    c.setLineWidth(0.45)
+                    c.line(rx0, ry0 + rh - header_h, rx0 + rw, ry0 + rh - header_h)
+                    badge_fs = max(2.8, min(5.0, header_h * 0.66))
+                    max_bw = max(8.0, rw - 3.6)
+                    bw_cur = c.stringWidth(badge_txt, font_bold, badge_fs)
+                    if bw_cur > max_bw and bw_cur > 0:
+                        badge_fs = max(2.5, badge_fs * (max_bw / bw_cur))
+                    c.setFillColor(colors.HexColor('#1E3A8A'))
+                    c.setFont(font_bold, badge_fs)
+                    c.drawCentredString(
+                        rx0 + rw / 2.0,
+                        ry0 + rh - header_h + (header_h - badge_fs) / 2.0 + badge_fs * 0.14,
+                        badge_txt,
+                    )
+                    c.restoreState()
+                    c.roundRect(rx0, ry0, rw, rh, rad, stroke=stroke_flag, fill=0)
+                else:
+                    c.roundRect(rx0, ry0, rw, rh, rad, stroke=stroke_flag, fill=fill_flag)
             elif shape != 'text':
-                c.rect(rx0, ry0, rw, rh, stroke=stroke_flag, fill=fill_flag)
+                if usa_header_integrado:
+                    c.rect(rx0, ry0, rw, rh, stroke=0, fill=fill_flag)
+                    c.saveState()
+                    clip_p = c.beginPath()
+                    clip_p.rect(rx0, ry0, rw, rh)
+                    c.clipPath(clip_p, stroke=0, fill=0)
+                    c.setFillColor(colors.HexColor('#DBEAFE'))
+                    c.rect(rx0, ry0 + rh - header_h, rw, header_h, stroke=0, fill=1)
+                    c.setStrokeColor(colors.HexColor('#93C5FD'))
+                    c.setLineWidth(0.45)
+                    c.line(rx0, ry0 + rh - header_h, rx0 + rw, ry0 + rh - header_h)
+                    badge_fs = max(2.8, min(5.0, header_h * 0.66))
+                    max_bw = max(8.0, rw - 3.6)
+                    bw_cur = c.stringWidth(badge_txt, font_bold, badge_fs)
+                    if bw_cur > max_bw and bw_cur > 0:
+                        badge_fs = max(2.5, badge_fs * (max_bw / bw_cur))
+                    c.setFillColor(colors.HexColor('#1E3A8A'))
+                    c.setFont(font_bold, badge_fs)
+                    c.drawCentredString(
+                        rx0 + rw / 2.0,
+                        ry0 + rh - header_h + (header_h - badge_fs) / 2.0 + badge_fs * 0.14,
+                        badge_txt,
+                    )
+                    c.restoreState()
+                    c.rect(rx0, ry0, rw, rh, stroke=stroke_flag, fill=0)
+                else:
+                    c.rect(rx0, ry0, rw, rh, stroke=stroke_flag, fill=fill_flag)
 
             text = normalizar_texto_unicode_sgc(node.get('text') or '').strip()
             if text:
                 bold = st.get('fontWeight') == 'bold'
                 italic = st.get('fontStyle') == 'italic'
                 f_name = self.font_map.get((bold, italic), font_bold if bold else font_reg)
+                body_h = max(6.0, rh - header_h) if usa_header_integrado else rh
                 fs, lines = _ajustar_texto_nodo_pdf(
                     c,
                     text,
                     shape,
                     rw,
-                    rh,
+                    body_h,
                     f_name,
                     float(st.get('fontSize', 12)),
                     s,
                 )
                 line_h = fs * 1.15
                 total_th = len(lines) * line_h
-                y_top = ry0 + (rh + total_th) / 2.0 - fs * 0.82
+                y_top = ry0 + (body_h + total_th) / 2.0 - fs * 0.82
                 c.setFillColor(_hex_to_rl_color(tc))
                 c.setFont(f_name, fs)
                 for idx_l, line in enumerate(lines):
                     c.drawCentredString(rx0 + rw / 2.0, y_top - idx_l * line_h, line)
+            if badge_txt and not usa_header_integrado:
+                badge_fs = max(3.2, min(4.8, 7.2 * s))
+                bw = c.stringWidth(badge_txt, font_bold, badge_fs) + 4.4
+                bh = badge_fs + 2.6
+                bx = rx0 + rw / 2.0 - bw / 2.0
+                by = ry0 + rh + 0.8
+                bx = max(1.0, min(self.width - bw - 1.0, bx))
+                by = max(1.0, min(self.height - bh - 0.5, by))
+                c.setFillColor(colors.HexColor('#EFF6FF'))
+                c.setStrokeColor(colors.HexColor('#1D4ED8'))
+                c.setLineWidth(0.5)
+                c.roundRect(bx, by, bw, bh, bh / 2.0, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor('#1E3A8A'))
+                c.setFont(font_bold, badge_fs)
+                c.drawCentredString(
+                    bx + bw / 2.0,
+                    by + (bh - badge_fs) / 2.0 + badge_fs * 0.12,
+                    badge_txt,
+                )
             c.restoreState()
 
         # 3. Etiquetas de aristas (Sí/No y ramas largas) evitando colisión con nodos y otras etiquetas
@@ -1025,15 +1146,29 @@ def generar_pdf_dpr(ctx):
     else:
         entradas_cell = _p('—', st_sipoc)
 
+    resps_vinc = ctx.get('responsables_vinculados') or []
     resps = [str(r).strip() for r in (ctx.get('responsables_proceso') or []) if str(r).strip()]
-    if len(resps) >= 4:
-        resp_txt = '\n'.join(f'• {r}' for r in resps)
-    elif resps:
-        resp_txt = '\n\n'.join(resps)
+    if resps_vinc:
+        lineas_resp = []
+        for item in resps_vinc:
+            nom = str(item.get('nombre') or '').strip()
+            if not nom:
+                continue
+            rangos = str(item.get('rangos') or '').strip()
+            if rangos:
+                prefijo = 'paso' if len(item.get('pasos') or []) == 1 else 'pasos'
+                lineas_resp.append(f"• <b>{escape(nom)}</b>: {prefijo} {escape(rangos)}")
+            else:
+                lineas_resp.append(f"• <b>{escape(nom)}</b>")
+        resp_p = _pl('<br/>'.join(lineas_resp) if lineas_resp else '—', st_sipoc)
     else:
-        resp_txt = '—'
-
-    resp_p = _p(resp_txt, st_sipoc)
+        if len(resps) >= 4:
+            resp_txt = '\n'.join(f'• {r}' for r in resps)
+        elif resps:
+            resp_txt = '\n\n'.join(resps)
+        else:
+            resp_txt = '—'
+        resp_p = _p(resp_txt, st_sipoc)
     salidas_p = _p(ctx.get('salidas_proceso') or '—', st_sipoc)
     receptores_p = _p(ctx.get('receptores_proceso') or '—', st_sipoc)
 

@@ -70,6 +70,8 @@ def _flujograma_con_decision():
             {
                 'id': 'n_ok', 'section_id': None, 'shape': 'rounded',
                 'x': 20, 'y': 250, 'w': 160, 'h': 64, 'text': 'Almacenar en depósito',
+                'step_num': '1',
+                'responsables': ['Asistente de Fuente de Soda (AFS)'],
                 'zIndex': 2,
                 'style': {'bgColor': '#EFF6FF', 'borderColor': '#2563EB', 'textColor': '#0F172A'},
             },
@@ -2432,6 +2434,162 @@ class DprRiesgosOportunidadesYFodaTest(BaseDocumentosTest):
             pdf_txt = ' '.join((p.extract_text() or '') for p in PdfReader(fh).pages)
         self.assertIn('Indicador Borrador Modificado', pdf_txt)
         self.assertIn('Entregas puntuales', pdf_txt)
+
+
+class DPRResponsablesSecuenciaTests(BaseDocumentosTest):
+    """Pruebas de Opción B: Paso · SIGLA, Formato B, múltiples responsables y validación."""
+
+    def test_validar_datos_organigrama_sanea_y_omite_vacios(self):
+        from documentos.services.organigrama import validar_datos_organigrama
+
+        datos = {
+            'schema_version': 1,
+            'settings': {'gridSize': 20, 'snapToGrid': True},
+            'sections': [],
+            'nodes': [
+                {'id': 'n_std', 'shape': 'rounded', 'x': 0, 'y': 0, 'w': 120, 'h': 50, 'text': 'Normal'},
+                {
+                    'id': 'n_lnk', 'shape': 'rounded', 'x': 0, 'y': 80, 'w': 160, 'h': 60, 'text': 'Paso',
+                    'step_num': '  2.2  ',
+                    'responsables': [
+                        'Junta Directiva (JD)',
+                        'junta directiva (jd)',
+                        'Líderes de Procesos (LD)',
+                        'Lideres de Procesos (LD)',
+                        '   ',
+                    ],
+                },
+            ],
+            'edges': [],
+        }
+        limpio = validar_datos_organigrama(datos)
+        self.assertNotIn('step_num', limpio['nodes'][0])
+        self.assertNotIn('responsables', limpio['nodes'][0])
+        self.assertEqual(limpio['nodes'][1]['step_num'], '2.2')
+        self.assertEqual(
+            limpio['nodes'][1]['responsables'],
+            ['Junta Directiva (JD)', 'Líderes de Procesos (LD)'],
+        )
+
+        # Deduplicación sin sigla final (prefiere variante con sigla) y tope de 10 tras filtrar vacíos
+        datos_edge = {
+            'schema_version': 1,
+            'settings': {'gridSize': 20, 'snapToGrid': True},
+            'sections': [],
+            'nodes': [
+                {
+                    'id': 'n_sig', 'shape': 'rounded', 'x': 0, 'y': 0, 'w': 120, 'h': 50, 'text': 'Sig',
+                    'responsables': ['Gerencia General', 'Gerencia General (GG)'],
+                },
+                {
+                    'id': 'n_cap', 'shape': 'rounded', 'x': 0, 'y': 80, 'w': 120, 'h': 50, 'text': 'Cap',
+                    'responsables': ['', '   '] + [f'Cargo {i}' for i in range(1, 12)],
+                },
+            ],
+            'edges': [],
+        }
+        limpio_edge = validar_datos_organigrama(datos_edge)
+        self.assertEqual(limpio_edge['nodes'][0]['responsables'], ['Gerencia General (GG)'])
+        self.assertEqual(len(limpio_edge['nodes'][1]['responsables']), 10)
+        self.assertEqual(limpio_edge['nodes'][1]['responsables'][-1], 'Cargo 10')
+
+    def test_siglas_rangos_formato_b_y_multi_responsables(self):
+        from documentos.services.dpr import (
+            construir_responsables_desde_flujograma,
+            extraer_sigla_responsable,
+            formatear_rangos_pasos,
+        )
+
+        self.assertEqual(extraer_sigla_responsable('Gerente de Talento Humano (GTH)'), 'GTH')
+        self.assertEqual(extraer_sigla_responsable('Gerencia General'), 'GG')
+        self.assertEqual(formatear_rangos_pasos(['16', '2', '3', '4', '5', '6', '7', '12']), '2–7, 12, 16')
+        self.assertEqual(formatear_rangos_pasos(['1', '2']), '1, 2')
+        self.assertEqual(formatear_rangos_pasos(['1', '2.2', '3']), '1, 2.2, 3')
+        self.assertEqual(formatear_rangos_pasos(['1', '01', '2', '3']), '1–3')
+
+        fl = {
+            'nodes': [
+                {'id': 'a1', 'shape': 'rounded', 'x': 0, 'y': 0, 'w': 140, 'h': 50, 'text': 'A1', 'step_num': '1', 'responsables': ['Junta Directiva (JD)']},
+                {'id': 'a2', 'shape': 'rounded', 'x': 0, 'y': 80, 'w': 140, 'h': 50, 'text': 'A2', 'step_num': '2', 'responsables': ['Gerencia General (GG)']},
+                {'id': 'a22', 'shape': 'rounded', 'x': 0, 'y': 140, 'w': 140, 'h': 50, 'text': 'A22', 'step_num': '2.2', 'responsables': ['Junta Directiva (JD)', 'Gerencia General (GG)']},
+                {'id': 'd1', 'shape': 'diamond', 'x': 0, 'y': 220, 'w': 140, 'h': 70, 'text': '¿Dec?', 'step_num': '3', 'responsables': ['Gerencia General (GG)']},
+                {'id': 'a4', 'shape': 'rounded', 'x': 0, 'y': 300, 'w': 140, 'h': 50, 'text': 'A4', 'step_num': '4', 'responsables': ['Gerencia General (GG)']},
+            ],
+            'edges': [],
+            'sections': [],
+        }
+        res = construir_responsables_desde_flujograma(fl)
+        self.assertEqual(res[0]['texto'], 'Junta Directiva (JD): pasos 1, 2.2')
+        self.assertEqual(res[1]['texto'], 'Gerencia General (GG): pasos 2, 2.2, 3, 4')
+
+    def test_validacion_obligatoria_en_enviar_y_rombos_opcionales(self):
+        base = _payload_dpr_completo()
+        # Rombo n_dec sin responsable no debe bloquear; al haber responsables enlazados se limpia legacy
+        limpios_ok, errs_ok = validar_datos_dpr(base, parcial=False)
+        self.assertEqual(errs_ok, [])
+        self.assertEqual(limpios_ok['responsables_proceso'], [])
+
+        # Borrador con responsables enlazados también elimina el rastro legacy
+        base_borr = _payload_dpr_completo()
+        base_borr['responsables_proceso'] = ['Rastro Viejo/ Duplicado']
+        limpios_borr_lnk, errs_borr_lnk = validar_datos_dpr(base_borr, parcial=True)
+        self.assertEqual(errs_borr_lnk, [])
+        self.assertEqual(limpios_borr_lnk['responsables_proceso'], [])
+
+        # Quitar responsable de actividad n_ok -> borrador pasa, enviar bloquea
+        base['flujograma']['nodes'] = [
+            {k: v for k, v in n.items() if k != 'responsables'} if n['id'] == 'n_ok' else n
+            for n in base['flujograma']['nodes']
+        ]
+        _, errs_borr = validar_datos_dpr(base, parcial=True)
+        self.assertEqual(errs_borr, [])
+        _, errs_env = validar_datos_dpr(base, parcial=False)
+        self.assertTrue(any('Faltan responsables' in e for e in errs_env), errs_env)
+
+    def test_pdf_con_badges_formato_b_y_modo_legacy(self):
+        from documentos.services.dpr import construir_responsables_desde_flujograma
+
+        fl = {
+            'nodes': [
+                {'id': 'n0', 'shape': 'pill', 'x': 100, 'y': 20, 'w': 120, 'h': 44, 'text': 'Inicio'},
+                {'id': 'n1', 'shape': 'rounded', 'x': 60, 'y': 90, 'w': 190, 'h': 60, 'text': 'Paso uno', 'step_num': '1', 'responsables': ['Junta Directiva (JD)']},
+                {'id': 'n2', 'shape': 'rounded', 'x': 60, 'y': 170, 'w': 190, 'h': 60, 'text': 'Paso dos', 'step_num': '2', 'responsables': ['Gerencia General (GG)', 'Líderes de Procesos (LD)']},
+                {'id': 'n3', 'shape': 'rounded', 'x': 60, 'y': 250, 'w': 190, 'h': 60, 'text': 'Paso tres', 'step_num': '3', 'responsables': ['Gerencia General (GG)', 'Líderes de Procesos (LD)']},
+                {'id': 'n4', 'shape': 'rounded', 'x': 60, 'y': 330, 'w': 190, 'h': 60, 'text': 'Paso cuatro', 'step_num': '4', 'responsables': ['Gerencia General (GG)', 'Líderes de Procesos (LD)']},
+            ],
+            'edges': [],
+            'sections': [],
+        }
+        ctx = {
+            'codigo_formato': 'SGC-FOR-017', 'version': '1', 'edicion': '0', 'fecha_vigencia': '—',
+            'codigo_proceso': 'TEST-DPR-001', 'nombre_proceso': 'Prueba', 'tipo_proceso': 'no_contratado',
+            'dueno_proceso': 'Junta Directiva (JD)', 'participa': ['Junta Directiva (JD)'], 'cliente': 'Todos',
+            'objetivo_general': 'Obj', 'alcance': 'Alc', 'entradas_sipoc': [],
+            'flujograma': fl,
+            'responsables_vinculados': construir_responsables_desde_flujograma(fl),
+            'responsables_proceso': ['Rastro Legacy No Debe Aparecer'],
+            'salidas_proceso': 'Sal', 'receptores_proceso': 'Rec', 'recursos': '',
+            'riesgos': [], 'oportunidades': [], 'informacion_documentada': [], 'interaccion_procesos': 'Todos',
+            'indicadores': [], 'firmas': {}, 'es_obsoleto': False,
+        }
+        pdf_bytes = generar_pdf_dpr(ctx)
+        self.assertTrue(pdf_bytes.startswith(b'%PDF-'))
+        txt = ' '.join((p.extract_text() or '') for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
+        self.assertTrue('2–4' in txt or '2-4' in txt, txt)
+        self.assertNotIn('Rastro Legacy No Debe Aparecer', ' '.join(txt.split()))
+
+        ctx_legacy = dict(
+            ctx,
+            responsables_vinculados=[],
+            responsables_proceso=['Responsable Legacy Manual'],
+            flujograma={'nodes': [{'id': 'x', 'shape': 'rounded', 'x': 0, 'y': 0, 'w': 120, 'h': 50, 'text': 'X'}], 'edges': [], 'sections': []},
+        )
+        pdf_legacy = generar_pdf_dpr(ctx_legacy)
+        self.assertTrue(pdf_legacy.startswith(b'%PDF-'))
+        txt_leg = ' '.join((p.extract_text() or '') for p in PdfReader(io.BytesIO(pdf_legacy)).pages)
+        txt_leg_norm = ' '.join(txt_leg.split())
+        self.assertIn('Responsable Legacy Manual', txt_leg_norm)
+
 
 
 

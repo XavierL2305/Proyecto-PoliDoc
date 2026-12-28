@@ -1095,11 +1095,456 @@
       });
     }
 
-    // 6. Serializar payload completo antes de enviar al backend
-    form.addEventListener('submit', function () {
+    // 6. Serializar payload completo antes de enviar al backend (+ validación de enlaces en enviar)
+    var lastSubmitAction = '';
+    form.querySelectorAll('button[type="submit"][name="accion"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        lastSubmitAction = btn.value || '';
+      });
+    });
+
+    // 6b. Tablero interactivo de Responsables <-> Actividades (PC Drag & Drop + Táctil)
+    var orgWs = document.getElementById('org-workspace');
+    var paletteChipsEl = document.getElementById('dpr-resp-palette-chips');
+    var enlaceStatusEl = document.getElementById('dpr-enlace-status');
+    var respBoardEl = document.getElementById('dpr-resp-board');
+    var respNewInput = document.getElementById('dpr-resp-new-input');
+    var respNewAddBtn = document.getElementById('dpr-resp-new-add');
+    var respDupAlert = document.getElementById('dpr-resp-dup-alert');
+    var toggleDecChk = document.getElementById('dpr-toggle-decisiones');
+    var manualDetailsEl = document.getElementById('dpr-resp-manual-details');
+    var duenoInputEl = document.getElementById('id_dueno_proceso');
+    var participaListEl = document.getElementById('dpr-participa-list');
+    var extraRoles = [];
+    var SIGLA_RE_LOCAL = /\s*\(([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ.\-/]{2,12})\)\s*$/;
+
+    function getPoliOrg() {
+      return root.PolidocOrganigrama || {};
+    }
+
+    function roleKey(nombre) {
+      var po = getPoliOrg();
+      if (typeof po.normalizeRoleKey === 'function') return po.normalizeRoleKey(nombre);
+      var t = String(nombre || '').trim().replace(SIGLA_RE_LOCAL, '');
+      try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+      return t.toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    function roleSigla(nombre) {
+      var po = getPoliOrg();
+      if (typeof po.extractSigla === 'function') return po.extractSigla(nombre);
+      var m = SIGLA_RE_LOCAL.exec(String(nombre || '').trim());
+      return m ? m[1].toUpperCase() : '';
+    }
+
+    function fmtRanges(pasos) {
+      var po = getPoliOrg();
+      if (typeof po.formatStepRanges === 'function') return po.formatStepRanges(pasos);
+      return (pasos || []).join(', ');
+    }
+
+    function cmpStep(a, b) {
+      var po = getPoliOrg();
+      if (typeof po.compareStepNums === 'function') return po.compareStepNums(a, b);
+      return String(a || '').localeCompare(String(b || ''));
+    }
+
+    function getFlowchartNodes() {
+      if (orgWs && typeof orgWs.__getFlowchartStore === 'function') {
+        var st = orgWs.__getFlowchartStore();
+        return (st && st.state && st.state.datos && st.state.datos.nodes) || [];
+      }
+      var flInp = document.getElementById('id_flujograma_json');
+      try {
+        var parsed = JSON.parse((flInp && flInp.value) || '{}');
+        return Array.isArray(parsed.nodes) ? parsed.nodes : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function isActivity(n) {
+      return Boolean(n && (n.shape === 'rounded' || n.shape === 'rect'));
+    }
+
+    function getCatalogEntries() {
+      var map = Object.create(null);
+      var order = [];
+      function register(rawName, source) {
+        var nom = String(rawName || '').trim().slice(0, 200);
+        var key = roleKey(nom);
+        if (!nom || !key) return;
+        if (!map[key]) {
+          map[key] = { key: key, nombre: nom, fromExtra: source === 'extra', fromBase: source === 'base', fromNode: source === 'node' };
+          order.push(key);
+        } else {
+          if (SIGLA_RE_LOCAL.test(nom) && !SIGLA_RE_LOCAL.test(map[key].nombre)) {
+            map[key].nombre = nom;
+          }
+          if (source === 'extra') map[key].fromExtra = true;
+          if (source === 'base') map[key].fromBase = true;
+          if (source === 'node') map[key].fromNode = true;
+        }
+      }
+      if (duenoInputEl && duenoInputEl.value.trim()) register(duenoInputEl.value, 'base');
+      collectParticipa().forEach(function (p) { register(p, 'base'); });
+      extraRoles.forEach(function (r) { register(r, 'extra'); });
+      getFlowchartNodes().forEach(function (n) {
+        if (Array.isArray(n.responsables)) {
+          n.responsables.forEach(function (r) { register(r, 'node'); });
+        }
+      });
+      return order.map(function (k) { return map[k]; });
+    }
+
+    function getCatalogNames() {
+      return getCatalogEntries().map(function (e) { return e.nombre; });
+    }
+
+    function showDupAlert(msg, dupKey) {
+      if (respDupAlert) {
+        respDupAlert.textContent = msg;
+        respDupAlert.hidden = false;
+      }
+      if (dupKey && respBoardEl) {
+        var cards = respBoardEl.querySelectorAll('.dpr-resp-card');
+        for (var i = 0; i < cards.length; i++) {
+          if (cards[i].dataset.roleKey === dupKey) {
+            cards[i].classList.add('is-dup-flash');
+            try { cards[i].scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+            (function (card) {
+              setTimeout(function () { card.classList.remove('is-dup-flash'); }, 1800);
+            })(cards[i]);
+            break;
+          }
+        }
+      }
+    }
+
+    function hideDupAlert() {
+      if (respDupAlert) {
+        respDupAlert.hidden = true;
+        respDupAlert.textContent = '';
+      }
+    }
+
+    function addResponsableCargo(rawName, opts) {
+      var nom = String(rawName || '').trim().slice(0, 200);
+      var key = roleKey(nom);
+      if (!nom || !key) return { ok: false };
+      var entries = getCatalogEntries();
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].key === key) {
+          if (!opts || !opts.silentAlert) {
+            showDupAlert(
+              'El cargo "' + entries[i].nombre + '" ya está agregado. Solo necesitas agregarlo una vez y enlazarle los pasos que ejecuta.',
+              key
+            );
+          }
+          return { ok: false, duplicate: true, cargo: entries[i].nombre };
+        }
+      }
+      hideDupAlert();
+      extraRoles.push(nom);
+      renderResponsablesBoard();
+      return { ok: true, cargo: nom };
+    }
+
+    root.__dprGetResponsablesCatalogo = getCatalogNames;
+    root.__dprAddResponsableCargo = addResponsableCargo;
+
+    function shortNodeText(n) {
+      var txt = String((n && n.text) || '').replace(/\s+/g, ' ').trim();
+      return txt.length > 28 ? txt.slice(0, 27).trim() + '…' : txt;
+    }
+
+    function nodeStepLabel(n, idx) {
+      var sn = String((n && n.step_num) || '').trim();
+      return sn || ('Act. ' + (idx + 1));
+    }
+
+    function orderNodesReading(list) {
+      var po = getPoliOrg();
+      if (typeof po.sortNodesReadingOrder === 'function') {
+        return po.sortNodesReadingOrder(list);
+      }
+      return (list || []).slice().sort(function (a, b) {
+        var dy = Number(a.y || 0) - Number(b.y || 0);
+        if (dy !== 0) return dy;
+        var dx = Number(a.x || 0) - Number(b.x || 0);
+        if (dx !== 0) return dx;
+        return String(a.id || '').localeCompare(String(b.id || ''));
+      });
+    }
+
+    function getMissingActivities() {
+      return orderNodesReading(getFlowchartNodes()).filter(function (n) {
+        return isActivity(n) && !(Array.isArray(n.responsables) && n.responsables.length);
+      });
+    }
+
+    function renderResponsablesBoard() {
+      var entries = getCatalogEntries();
+      var readingOrder = orderNodesReading(getFlowchartNodes());
+      var orderIdx = Object.create(null);
+      readingOrder.forEach(function (n, idx) {
+        orderIdx[n.id] = idx;
+      });
+      var allNodes = readingOrder.slice().sort(function (a, b) {
+        var sa = String(a.step_num || '').trim();
+        var sb = String(b.step_num || '').trim();
+        if (sa && sb) return cmpStep(sa, sb);
+        if (sa) return -1;
+        if (sb) return 1;
+        return (orderIdx[a.id] || 0) - (orderIdx[b.id] || 0);
+      });
+      var showDec = Boolean(toggleDecChk && toggleDecChk.checked);
+      var linkableNodes = allNodes.filter(function (n) {
+        return isActivity(n) || (showDec && n.shape === 'diamond');
+      });
+      var activities = allNodes.filter(isActivity);
+      var missing = activities.filter(function (n) {
+        return !(Array.isArray(n.responsables) && n.responsables.length);
+      });
+      var hasLinkedResps = allNodes.some(function (n) {
+        return Array.isArray(n.responsables) && n.responsables.length > 0;
+      });
+      if (manualDetailsEl) {
+        manualDetailsEl.hidden = hasLinkedResps;
+      }
+
+      // 1) Bandeja arrastrable + táctil encima del lienzo
+      if (paletteChipsEl) {
+        paletteChipsEl.innerHTML = '';
+        var activeBrush = (orgWs && typeof orgWs.__getAssignBrushRole === 'function')
+          ? orgWs.__getAssignBrushRole()
+          : null;
+        if (!entries.length) {
+          paletteChipsEl.appendChild(el('span', { style: 'font-size:.75rem; color:var(--color-muted);' }, 'Agrega cargos en PARTICIPA o abajo para enlazarlos.'));
+        } else {
+          entries.forEach(function (entry) {
+            var sg = roleSigla(entry.nombre);
+            var chip = el('button', {
+              type: 'button',
+              className: 'dpr-resp-chip' + (activeBrush && roleKey(activeBrush) === entry.key ? ' is-active-brush' : ''),
+              draggable: 'true',
+              title: 'Arrastra sobre una caja (PC) o toca para activar pincel (teléfono)',
+            });
+            if (sg) chip.appendChild(el('span', { className: 'dpr-resp-chip-sigla' }, sg));
+            var baseNom = entry.nombre.replace(SIGLA_RE_LOCAL, '').trim();
+            chip.appendChild(document.createTextNode(baseNom || entry.nombre));
+            chip.addEventListener('dragstart', function (ev) {
+              if (!ev.dataTransfer) return;
+              ev.dataTransfer.setData('application/x-polidoc-role', entry.nombre);
+              ev.dataTransfer.effectAllowed = 'copy';
+            });
+            chip.addEventListener('click', function () {
+              if (!orgWs || typeof orgWs.__setAssignBrushRole !== 'function') return;
+              var cur = orgWs.__getAssignBrushRole();
+              if (cur && roleKey(cur) === entry.key) orgWs.__setAssignBrushRole(null);
+              else orgWs.__setAssignBrushRole(entry.nombre);
+            });
+            paletteChipsEl.appendChild(chip);
+          });
+        }
+      }
+
+      // 2) Barra de estado en vivo
+      if (enlaceStatusEl) {
+        enlaceStatusEl.innerHTML = '';
+        if (!activities.length) {
+          enlaceStatusEl.className = 'dpr-enlace-status';
+          enlaceStatusEl.textContent = 'Agrega al menos una actividad al flujograma para enlazar responsables.';
+        } else if (!missing.length) {
+          enlaceStatusEl.className = 'dpr-enlace-status is-ok';
+          var okIco = el('i', { className: 'fa-solid fa-circle-check' });
+          enlaceStatusEl.appendChild(okIco);
+          enlaceStatusEl.appendChild(document.createTextNode(' Todas las actividades (' + activities.length + '/' + activities.length + ') tienen responsable asignado.'));
+        } else {
+          enlaceStatusEl.className = 'dpr-enlace-status is-warn';
+          var warnIco = el('i', { className: 'fa-solid fa-triangle-exclamation' });
+          enlaceStatusEl.appendChild(warnIco);
+          enlaceStatusEl.appendChild(document.createTextNode(' Faltan ' + missing.length + ' de ' + activities.length + ' actividad(es) por enlazar: '));
+          missing.forEach(function (n, idx) {
+            var lbl = (n.step_num ? 'Paso ' + n.step_num : 'Sin Nº') + (shortNodeText(n) ? ' · ' + shortNodeText(n) : '');
+            var btn = el('button', { type: 'button', className: 'dpr-missing-pill', title: 'Enfocar en el diagrama' }, lbl);
+            btn.addEventListener('click', function () {
+              if (orgWs && typeof orgWs.__focusNode === 'function') orgWs.__focusNode(n.id);
+            });
+            enlaceStatusEl.appendChild(btn);
+          });
+        }
+      }
+
+      // 3) Tarjetas interactivas por cargo único
+      if (respBoardEl) {
+        respBoardEl.innerHTML = '';
+        if (!entries.length) {
+          respBoardEl.appendChild(
+            el('div', { style: 'font-size:.82rem; color:var(--color-muted); padding:.5rem;' }, 'Aún no hay cargos cargados. Llena el Dueño / PARTICIPA arriba o agrega un cargo único aquí.')
+          );
+          return;
+        }
+        entries.forEach(function (entry) {
+          var assignedNodes = allNodes.filter(function (n) {
+            return Array.isArray(n.responsables) && n.responsables.some(function (r) { return roleKey(r) === entry.key; });
+          });
+          var pasosList = assignedNodes
+            .map(function (n) { return String(n.step_num || '').trim(); })
+            .filter(Boolean);
+          var rangosTxt = fmtRanges(pasosList);
+          var resumenTxt = assignedNodes.length
+            ? (rangosTxt ? ((pasosList.length === 1 ? 'paso ' : 'pasos ') + rangosTxt) : (assignedNodes.length + ' figura(s) sin número'))
+            : 'Sin pasos asignados';
+
+          var card = el('div', { className: 'dpr-resp-card', 'data-role-key': entry.key });
+          var head = el('div', { className: 'dpr-resp-card-head' });
+          var headInfo = el('div');
+          var sg = roleSigla(entry.nombre);
+          var titulo = (sg && !SIGLA_RE_LOCAL.test(entry.nombre)) ? (entry.nombre + ' (' + sg + ')') : entry.nombre;
+          headInfo.appendChild(el('div', { className: 'dpr-resp-card-title' }, titulo));
+          headInfo.appendChild(el('div', { className: 'dpr-resp-card-range' }, resumenTxt));
+          head.appendChild(headInfo);
+
+          if (entry.fromExtra && !entry.fromBase && !entry.fromNode) {
+            var rmBtn = el('button', { type: 'button', className: 'btn btn--ghost btn--xs', title: 'Quitar cargo' });
+            rmBtn.appendChild(el('i', { className: 'fa-solid fa-xmark' }));
+            rmBtn.addEventListener('click', function () {
+              extraRoles = extraRoles.filter(function (r) { return roleKey(r) !== entry.key; });
+              renderResponsablesBoard();
+            });
+            head.appendChild(rmBtn);
+          }
+          card.appendChild(head);
+
+          var stepsBox = el('div', { className: 'dpr-resp-card-steps' });
+          linkableNodes.forEach(function (n, idx) {
+            var linked = Array.isArray(n.responsables) && n.responsables.some(function (r) { return roleKey(r) === entry.key; });
+            var isDec = n.shape === 'diamond';
+            var chip = el('button', {
+              type: 'button',
+              className: 'dpr-step-toggle' + (linked ? ' is-linked' : '') + (isDec ? ' is-decision' : ''),
+              draggable: 'true',
+              title: (isDec ? 'Decisión (opcional): ' : 'Actividad: ') + (n.text || ''),
+            });
+            if (linked) chip.appendChild(el('i', { className: 'fa-solid fa-check' }));
+            else if (isDec) chip.appendChild(el('i', { className: 'fa-solid fa-diamond', style: 'font-size:.62rem; color:#CA8A04;' }));
+            chip.appendChild(document.createTextNode((n.step_num ? '#' + n.step_num : nodeStepLabel(n, idx))));
+            chip.addEventListener('click', function () {
+              if (orgWs && typeof orgWs.__toggleNodeRole === 'function') {
+                orgWs.__toggleNodeRole(n.id, entry.nombre);
+              }
+            });
+            chip.addEventListener('dragstart', function (ev) {
+              if (!ev.dataTransfer) return;
+              ev.dataTransfer.setData('application/x-polidoc-step', n.id);
+              ev.dataTransfer.effectAllowed = 'copy';
+            });
+            stepsBox.appendChild(chip);
+          });
+          card.appendChild(stepsBox);
+
+          card.addEventListener('dragover', function (ev) {
+            if (!ev.dataTransfer) return;
+            var types = Array.prototype.slice.call(ev.dataTransfer.types || []);
+            if (types.indexOf('application/x-polidoc-step') === -1) return;
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = 'copy';
+            card.classList.add('is-drop-over');
+          });
+          card.addEventListener('dragleave', function (ev) {
+            if (!ev.relatedTarget || !card.contains(ev.relatedTarget)) card.classList.remove('is-drop-over');
+          });
+          card.addEventListener('drop', function (ev) {
+            card.classList.remove('is-drop-over');
+            if (!ev.dataTransfer) return;
+            var nodeId = ev.dataTransfer.getData('application/x-polidoc-step');
+            if (!nodeId) return;
+            ev.preventDefault();
+            if (orgWs && typeof orgWs.__toggleNodeRole === 'function') {
+              orgWs.__toggleNodeRole(nodeId, entry.nombre, true);
+            }
+          });
+
+          respBoardEl.appendChild(card);
+        });
+      }
+    }
+
+    if (respNewAddBtn) {
+      respNewAddBtn.addEventListener('click', function () {
+        if (!respNewInput) return;
+        var res = addResponsableCargo(respNewInput.value);
+        if (res.ok) respNewInput.value = '';
+        respNewInput.focus();
+      });
+    }
+    if (respNewInput) {
+      respNewInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          var res = addResponsableCargo(respNewInput.value);
+          if (res.ok) respNewInput.value = '';
+        }
+      });
+    }
+    if (toggleDecChk) toggleDecChk.addEventListener('change', renderResponsablesBoard);
+    if (duenoInputEl) duenoInputEl.addEventListener('input', renderResponsablesBoard);
+    if (participaListEl) {
+      var checkParticipaDupAndRender = function () {
+        var vals = collectParticipa();
+        var seen = Object.create(null);
+        var dupName = '';
+        for (var i = 0; i < vals.length; i++) {
+          var k = roleKey(vals[i]);
+          if (k && seen[k]) {
+            dupName = vals[i];
+            break;
+          }
+          if (k) seen[k] = true;
+        }
+        if (dupName) {
+          showDupAlert(
+            'El cargo "' + dupName + '" está repetido en PARTICIPA. Solo necesitas agregarlo una vez y enlazarle sus pasos.',
+            roleKey(dupName)
+          );
+        } else {
+          hideDupAlert();
+        }
+        renderResponsablesBoard();
+      };
+      participaListEl.addEventListener('input', checkParticipaDupAndRender);
+      participaListEl.addEventListener('click', function () {
+        setTimeout(checkParticipaDupAndRender, 0);
+      });
+    }
+    if (orgWs) {
+      orgWs.addEventListener('dpr:flowchart-changed', renderResponsablesBoard);
+      orgWs.addEventListener('dpr:brush-changed', renderResponsablesBoard);
+    }
+    setTimeout(renderResponsablesBoard, 0);
+
+    form.addEventListener('submit', function (ev) {
       var ws = document.getElementById('org-workspace');
       if (ws && typeof ws.__syncFlowchartInput === 'function') {
         ws.__syncFlowchartInput();
+      }
+      var submitAction = (ev.submitter && ev.submitter.name === 'accion')
+        ? ev.submitter.value
+        : lastSubmitAction;
+      if (submitAction === 'enviar') {
+        var missingActs = getMissingActivities();
+        if (missingActs.length > 0) {
+          ev.preventDefault();
+          renderResponsablesBoard();
+          if (enlaceStatusEl) {
+            enlaceStatusEl.className = 'dpr-enlace-status is-warn';
+            var lead = el('strong', null, 'No puedes enviar a revisión todavía: ');
+            enlaceStatusEl.insertBefore(lead, enlaceStatusEl.firstChild);
+            try { enlaceStatusEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+          }
+          return;
+        }
       }
       var flujoRaw = {};
       var flujoInput = document.getElementById('id_flujograma_json');
@@ -1128,7 +1573,10 @@
         alcance: (document.getElementById('id_alcance') || {}).value || '',
         entradas_sipoc: collectSipoc(),
         flujograma: flujoRaw,
-        responsables_proceso: collectResponsables(),
+        responsables_proceso: (
+          Array.isArray(flujoRaw.nodes) &&
+          flujoRaw.nodes.some(function (n) { return Array.isArray(n.responsables) && n.responsables.length > 0; })
+        ) ? [] : collectResponsables(),
         salidas_proceso: (document.getElementById('id_salidas_proceso') || {}).value || '',
         receptores_proceso: (document.getElementById('id_receptores_proceso') || {}).value || '',
         recursos: (document.getElementById('id_recursos') || {}).value || '',

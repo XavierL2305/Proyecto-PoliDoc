@@ -55,6 +55,9 @@
       <button type="button" class="btn btn--ghost btn--sm" id="org-btn-fit" title="Encuadrar flujograma">
         <i class="fa-solid fa-maximize"></i><span>Encuadrar</span>
       </button>
+      <button type="button" class="btn btn--ghost btn--sm" id="org-btn-autonumber" title="Numerar actividades 1, 2, 3… (sin contar Inicio, Fin ni decisiones)">
+        <i class="fa-solid fa-list-ol"></i><span>Auto-numerar</span>
+      </button>
       <button type="button" class="btn btn--ghost btn--sm" id="org-btn-autofit-nodes" title="Ajustar el tamaño de todas las figuras a su texto">
         <i class="fa-solid fa-text-width"></i><span>Autoajustar</span>
       </button>
@@ -64,6 +67,17 @@
       <button type="button" class="btn btn--ghost btn--sm" id="org-btn-toggle-inspector" title="Mostrar u ocultar panel de propiedades">
         <i class="fa-solid fa-sliders"></i>
       </button>
+    </div>
+  </div>
+
+  <div id="dpr-resp-palette" class="dpr-resp-palette" aria-label="Bandeja de responsables">
+    <span class="dpr-resp-palette-label" title="Arrastra un cargo en PC o tócalo para asignarlo tocando cajas en teléfono">
+      <i class="fa-solid fa-user-tag"></i> Enlazar:
+    </span>
+    <div id="dpr-resp-palette-chips" style="display:flex; align-items:center; gap:.4rem;"></div>
+    <div id="dpr-resp-brush-banner" hidden style="margin-left:auto; display:inline-flex; align-items:center; gap:.4rem; font-size:.75rem; color:var(--color-primary); font-weight:600; white-space:nowrap; flex-shrink:0;">
+      <span id="dpr-resp-brush-text"></span>
+      <button type="button" id="dpr-resp-brush-exit" class="btn btn--ghost btn--xs">Salir</button>
     </div>
   </div>
 

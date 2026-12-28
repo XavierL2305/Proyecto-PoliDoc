@@ -720,6 +720,139 @@
       });
       inspectorBodyEl.appendChild(propGroup('Texto', textArea));
 
+      if (
+        store.state.docMeta &&
+        store.state.docMeta.kind === 'descripcion_procesos' &&
+        typeof store.isLinkableNode === 'function' &&
+        store.isLinkableNode(node)
+      ) {
+        var stepInp = document.createElement('input');
+        stepInp.type = 'text';
+        stepInp.className = 'form-input';
+        stepInp.maxLength = 16;
+        stepInp.placeholder = 'Ej. 1, 2, 2.2';
+        stepInp.value = node.step_num || '';
+        var onStepBurst = makeBurstUpdater(function (val) {
+          var clean = String(val || '').trim().slice(0, 16);
+          var curN = store.findNode(node.id);
+          if (!curN) return;
+          if (clean) {
+            store.updateNode(node.id, { step_num: clean }, { skipHistory: true });
+          } else {
+            delete curN.step_num;
+            store.markDirty();
+            store.emit('render');
+          }
+        });
+        stepInp.addEventListener('input', function () {
+          onStepBurst(stepInp.value);
+        });
+        inspectorBodyEl.appendChild(
+          propGroup(
+            node.shape === 'diamond' ? 'Nº de paso (opcional en decisión)' : 'Nº de paso (secuencia)',
+            stepInp
+          )
+        );
+
+        var normKeyFn = (PoliOrg && typeof PoliOrg.normalizeRoleKey === 'function')
+          ? PoliOrg.normalizeRoleKey
+          : function (s) { return String(s || '').trim().toLowerCase(); };
+        var cat = (typeof root.__dprGetResponsablesCatalogo === 'function')
+          ? root.__dprGetResponsablesCatalogo()
+          : [];
+        var seenRoleKeys = Object.create(null);
+        var allRoles = [];
+        cat.concat(Array.isArray(node.responsables) ? node.responsables : []).forEach(function (r) {
+          var rt = String(r || '').trim();
+          var rk = normKeyFn(rt);
+          if (rt && rk && !seenRoleKeys[rk]) {
+            seenRoleKeys[rk] = true;
+            allRoles.push(rt);
+          }
+        });
+
+        var curRespsKeys = Object.create(null);
+        (Array.isArray(node.responsables) ? node.responsables : []).forEach(function (r) {
+          curRespsKeys[normKeyFn(r)] = true;
+        });
+
+        var respWrap = document.createElement('div');
+        respWrap.style.display = 'grid';
+        respWrap.style.gap = '0.35rem';
+
+        allRoles.forEach(function (cargo) {
+          var lbl = document.createElement('label');
+          lbl.style.display = 'flex';
+          lbl.style.alignItems = 'center';
+          lbl.style.gap = '0.45rem';
+          lbl.style.minHeight = '34px';
+          lbl.style.padding = '0.25rem 0.45rem';
+          lbl.style.border = '1px solid var(--color-border)';
+          lbl.style.borderRadius = 'var(--radius)';
+          lbl.style.cursor = 'pointer';
+          lbl.style.fontSize = '0.78rem';
+          var chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.checked = Boolean(curRespsKeys[normKeyFn(cargo)]);
+          chk.addEventListener('change', function () {
+            store.toggleNodeResponsable(node.id, cargo);
+            renderInspector();
+          });
+          var span = document.createElement('span');
+          span.textContent = cargo;
+          span.style.lineHeight = '1.25';
+          lbl.appendChild(chk);
+          lbl.appendChild(span);
+          respWrap.appendChild(lbl);
+        });
+
+        var addRow = document.createElement('div');
+        addRow.style.display = 'flex';
+        addRow.style.gap = '0.35rem';
+        var addInp = document.createElement('input');
+        addInp.type = 'text';
+        addInp.className = 'form-input';
+        addInp.placeholder = 'Nuevo cargo…';
+        addInp.maxLength = 200;
+        var addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn btn--ghost btn--sm';
+        addBtn.title = 'Agregar y asignar';
+        addBtn.innerHTML = '<i class="fa-solid fa-plus"></i>';
+        var doAddRole = function () {
+          var val = addInp.value.trim();
+          if (!val) return;
+          if (typeof root.__dprAddResponsableCargo === 'function') {
+            var res = root.__dprAddResponsableCargo(val, { silentAlert: true });
+            var roleToAssign = (res && res.cargo) ? res.cargo : val;
+            store.toggleNodeResponsable(node.id, roleToAssign, true);
+          } else {
+            store.toggleNodeResponsable(node.id, val, true);
+          }
+          addInp.value = '';
+          renderInspector();
+        };
+        addBtn.addEventListener('click', doAddRole);
+        addInp.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            doAddRole();
+          }
+        });
+        addRow.appendChild(addInp);
+        addRow.appendChild(addBtn);
+        respWrap.appendChild(addRow);
+
+        inspectorBodyEl.appendChild(
+          propGroup(
+            node.shape === 'diamond'
+              ? 'Responsables (opcional en decisión)'
+              : 'Responsables de este paso',
+            respWrap
+          )
+        );
+      }
+
       inspectorBodyEl.appendChild(
         propGroup(
           'Forma',

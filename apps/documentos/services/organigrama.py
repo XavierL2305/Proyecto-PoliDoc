@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
@@ -39,6 +40,7 @@ COLOR_HEX_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
 COLORES_SEMANTICOS = frozenset({'auto', 'transparent'})
 ID_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 IDS_PROHIBIDOS = frozenset({'__proto__', 'constructor', 'prototype'})
+_RESP_SIGLA_FINAL_RE = re.compile(r'\s*\([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ.\-/]{2,12}\)\s*$')
 
 
 class OrganigramaValidationError(ValueError):
@@ -303,7 +305,7 @@ def validar_datos_organigrama(datos):
             ),
         }
 
-        nodes.append({
+        node_obj = {
             'id': node_id,
             'section_id': sec_ref,
             'shape': _validar_enum(nodo.get('shape', 'rounded'), f'nodes[{idx}].shape', SHAPES_VALIDAS, 'rounded'),
@@ -314,7 +316,46 @@ def validar_datos_organigrama(datos):
             'text': _validar_texto(nodo.get('text', ''), f'nodes[{idx}].text', 2000),
             'zIndex': _validar_numero(nodo.get('zIndex', 1), f'nodes[{idx}].zIndex', -1000, 10000, entero=True),
             'style': style,
-        })
+        }
+
+        raw_step = nodo.get('step_num')
+        if raw_step is not None and not isinstance(raw_step, (bool, list, dict)):
+            step_num = str(raw_step).replace('\x00', '').strip()[:16]
+            if step_num:
+                node_obj['step_num'] = step_num
+
+        raw_resps = nodo.get('responsables')
+        if isinstance(raw_resps, list):
+            resps_limpios = []
+            vistos_resp = {}
+            for r_item in raw_resps[:50]:
+                if not isinstance(r_item, str):
+                    continue
+                r_txt = r_item.replace('\x00', '').strip()[:200]
+                if not r_txt:
+                    continue
+                r_base = _RESP_SIGLA_FINAL_RE.sub('', r_txt)
+                r_norm = unicodedata.normalize('NFKD', r_base)
+                r_norm = ''.join(ch for ch in r_norm if not unicodedata.combining(ch))
+                r_norm = ' '.join(r_norm.lower().split())
+                if not r_norm:
+                    continue
+                if r_norm in vistos_resp:
+                    prev_idx = vistos_resp[r_norm]
+                    if (
+                        _RESP_SIGLA_FINAL_RE.search(r_txt)
+                        and not _RESP_SIGLA_FINAL_RE.search(resps_limpios[prev_idx])
+                    ):
+                        resps_limpios[prev_idx] = r_txt
+                    continue
+                if len(resps_limpios) >= 10:
+                    break
+                vistos_resp[r_norm] = len(resps_limpios)
+                resps_limpios.append(r_txt)
+            if resps_limpios:
+                node_obj['responsables'] = resps_limpios
+
+        nodes.append(node_obj)
 
     raw_edges = datos.get('edges')
     if raw_edges is None:

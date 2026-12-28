@@ -393,7 +393,145 @@
           node.y + node.h / 2
         );
       }
+      if (opts && opts.step_num !== undefined && opts.step_num !== null) {
+        var stepClean = String(opts.step_num).trim().slice(0, 16);
+        if (stepClean) node.step_num = stepClean;
+      }
+      if (opts && Array.isArray(opts.responsables) && opts.responsables.length) {
+        var seenR = Object.create(null);
+        var respsClean = [];
+        for (var ri = 0; ri < opts.responsables.length && respsClean.length < 10; ri++) {
+          var rTxt = String(opts.responsables[ri] || '').trim().slice(0, 200);
+          var rKey = normalizeRoleKey(rTxt);
+          if (rTxt && rKey && !seenR[rKey]) {
+            seenR[rKey] = true;
+            respsClean.push(rTxt);
+          }
+        }
+        if (respsClean.length) node.responsables = respsClean;
+      }
       return node;
+    }
+
+    function normalizeRoleKey(nombre) {
+      var txt = String(nombre || '').trim();
+      if (!txt) return '';
+      txt = txt.replace(/\s*\([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ.\-/]{2,12}\)\s*$/, '');
+      try {
+        txt = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      } catch (e) {}
+      return txt.toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    function isActivityNode(n) {
+      return Boolean(n && (n.shape === 'rounded' || n.shape === 'rect'));
+    }
+
+    function isLinkableNode(n) {
+      return Boolean(
+        n && (n.shape === 'rounded' || n.shape === 'rect' || n.shape === 'diamond')
+      );
+    }
+
+    function nextFlowchartStepNum() {
+      var maxInt = 0;
+      var nodes = state.datos.nodes || [];
+      for (var i = 0; i < nodes.length; i++) {
+        var sn = String(nodes[i].step_num || '').trim();
+        if (/^\d+$/.test(sn)) {
+          var v = parseInt(sn, 10);
+          if (v > maxInt) maxInt = v;
+        }
+      }
+      return String(maxInt + 1);
+    }
+
+    function sortNodesReadingOrder(list) {
+      var copy = (list || []).slice().sort(function (a, b) {
+        var dy = Number(a.y || 0) - Number(b.y || 0);
+        if (dy !== 0) return dy;
+        var dx = Number(a.x || 0) - Number(b.x || 0);
+        if (dx !== 0) return dx;
+        return String(a.id || '').localeCompare(String(b.id || ''));
+      });
+      var bands = [];
+      for (var i = 0; i < copy.length; i++) {
+        var n = copy[i];
+        var ny = Number(n.y || 0);
+        if (!bands.length || ny - bands[bands.length - 1].anchorY > 35) {
+          bands.push({ anchorY: ny, items: [n] });
+        } else {
+          bands[bands.length - 1].items.push(n);
+        }
+      }
+      var out = [];
+      for (var b = 0; b < bands.length; b++) {
+        bands[b].items.sort(function (a, bNode) {
+          var dx = Number(a.x || 0) - Number(bNode.x || 0);
+          if (dx !== 0) return dx;
+          var dy = Number(a.y || 0) - Number(bNode.y || 0);
+          if (dy !== 0) return dy;
+          return String(a.id || '').localeCompare(String(bNode.id || ''));
+        });
+        for (var j = 0; j < bands[b].items.length; j++) out.push(bands[b].items[j]);
+      }
+      return out;
+    }
+
+    function autoNumberFlowchartNodes() {
+      var acts = sortNodesReadingOrder((state.datos.nodes || []).filter(isActivityNode));
+      if (!acts.length) return 0;
+      commitCheckpoint();
+      for (var i = 0; i < acts.length; i++) {
+        acts[i].step_num = String(i + 1);
+      }
+      markDirty();
+      emit('selection', state.selection);
+      emit('render');
+      return acts.length;
+    }
+
+    function toggleNodeResponsable(nodeId, roleName, forceAdd) {
+      var n = findNode(nodeId);
+      if (!n || !isLinkableNode(n)) return false;
+      var role = String(roleName || '').trim().slice(0, 200);
+      var targetKey = normalizeRoleKey(role);
+      if (!role || !targetKey) return false;
+
+      var cur = Array.isArray(n.responsables) ? n.responsables.slice() : [];
+      var foundIdx = -1;
+      for (var i = 0; i < cur.length; i++) {
+        if (normalizeRoleKey(cur[i]) === targetKey) {
+          foundIdx = i;
+          break;
+        }
+      }
+
+      if (foundIdx !== -1 && forceAdd === true) {
+        return false;
+      }
+      if (foundIdx === -1 && cur.length >= 10) {
+        return false;
+      }
+
+      commitCheckpoint();
+      if (foundIdx !== -1) {
+        cur.splice(foundIdx, 1);
+        if (cur.length) n.responsables = cur;
+        else delete n.responsables;
+      } else {
+        if (cur.length < 10) {
+          cur.push(role);
+          n.responsables = cur;
+        }
+        if (isActivityNode(n) && !String(n.step_num || '').trim()) {
+          n.step_num = nextFlowchartStepNum();
+        }
+      }
+      markDirty();
+      emit('selection', state.selection);
+      emit('render');
+      return true;
     }
 
     function addNode(opts, options) {
@@ -733,6 +871,12 @@
       duplicateSelection: duplicateSelection,
       duplicateSelectedNode: duplicateSelectedNode,
       computeBounds: computeBounds,
+      isActivityNode: isActivityNode,
+      isLinkableNode: isLinkableNode,
+      nextFlowchartStepNum: nextFlowchartStepNum,
+      autoNumberFlowchartNodes: autoNumberFlowchartNodes,
+      sortNodesReadingOrder: sortNodesReadingOrder,
+      toggleNodeResponsable: toggleNodeResponsable,
     };
   }
 

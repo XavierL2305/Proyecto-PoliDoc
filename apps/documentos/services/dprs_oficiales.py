@@ -1513,6 +1513,7 @@ def construir_dprs_oficiales(empresa='FS'):
             copy.deepcopy(item['datos_dpr']),
             parcial=False,
             exigir_riesgos_oportunidades=False,
+            exigir_responsables_actividades=False,
         )
         if errores:
             raise ValueError(f'{item["codigo"]} inválido: {"; ".join(errores)}')

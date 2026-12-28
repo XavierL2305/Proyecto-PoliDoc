@@ -10,6 +10,8 @@ Gestiona:
 """
 import copy
 import logging
+import re
+import unicodedata
 import uuid
 
 from django.core.files.base import ContentFile
@@ -41,6 +43,188 @@ FRECUENCIAS_VALIDAS = frozenset({
     '', 'diaria', 'semanal', 'quincenal', 'mensual',
     'bimestral', 'trimestral', 'semestral', 'anual',
 })
+_STOPWORDS_SIGLA = frozenset({
+    'de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'o', 'u',
+    'en', 'para', 'por', 'con', 'a', 'al',
+})
+_SHAPES_ACTIVIDAD_DPR = frozenset({'rounded', 'rect'})
+_SIGLA_FINAL_RE = re.compile(r'\s*\(([A-Za-z0-9ÁÉÍÓÚÑáéíóúñ.\-/]{2,12})\)\s*$')
+
+
+def extraer_sigla_responsable(nombre):
+    """Extrae la sigla entre paréntesis al final o genera iniciales en mayúsculas."""
+    txt = _clean_str(nombre, max_len=200)
+    if not txt:
+        return ''
+    match = _SIGLA_FINAL_RE.search(txt)
+    if match:
+        return match.group(1).strip().upper()
+    limpio = re.sub(r'[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ\s]', ' ', txt)
+    palabras = [p for p in limpio.split() if p]
+    if not palabras:
+        return ''
+    significativas = [p for p in palabras if p.lower() not in _STOPWORDS_SIGLA]
+    if not significativas:
+        significativas = palabras
+    if len(significativas) == 1:
+        palabra = unicodedata.normalize('NFKD', significativas[0])
+        palabra = ''.join(ch for ch in palabra if not unicodedata.combining(ch))
+        return palabra[:4].upper()
+    iniciales = []
+    for p in significativas:
+        norm = unicodedata.normalize('NFKD', p)
+        norm = ''.join(ch for ch in norm if not unicodedata.combining(ch))
+        if norm:
+            iniciales.append(norm[0].upper())
+    sigla = ''.join(iniciales)[:5]
+    return sigla
+
+
+def _normalizar_clave_cargo(nombre):
+    """Normaliza un nombre de cargo (sin tildes, minúsculas ni sigla final) para deduplicar."""
+    txt = _clean_str(nombre, max_len=200)
+    if not txt:
+        return ''
+    txt = _SIGLA_FINAL_RE.sub('', txt)
+    txt = unicodedata.normalize('NFKD', txt)
+    txt = ''.join(ch for ch in txt if not unicodedata.combining(ch))
+    return ' '.join(txt.lower().split())
+
+
+def _clave_orden_paso(step_num):
+    """Clave de orden natural para pasos ('1' < '2' < '2.2' < '10')."""
+    txt = _clean_str(step_num, max_len=20)
+    if not txt:
+        return ((1, ''),)
+    tokens = re.findall(r'\d+|[^\d]+', txt)
+    clave = []
+    for tok in tokens:
+        if tok.isdecimal():
+            clave.append((0, int(tok)))
+        else:
+            clave.append((1, tok.lower()))
+    return tuple(clave)
+
+
+def formatear_rangos_pasos(pasos):
+    """Ordena naturalmente pasos y compacta corridas de >=3 enteros consecutivos ('2–7, 12, 16')."""
+    unicos = []
+    vistos = set()
+    for p in pasos or []:
+        txt = _clean_str(p, max_len=16)
+        if not txt or txt in vistos:
+            continue
+        vistos.add(txt)
+        unicos.append(txt)
+    unicos.sort(key=_clave_orden_paso)
+
+    partes = []
+    corrida = []
+
+    def _vaciar_corrida():
+        if not corrida:
+            return
+        if len(corrida) >= 3:
+            partes.append(f'{corrida[0]}–{corrida[-1]}')
+        else:
+            for val in corrida:
+                partes.append(str(val))
+        corrida.clear()
+
+    for txt in unicos:
+        if re.fullmatch(r'\d+', txt):
+            val = int(txt)
+            if corrida and val == corrida[-1]:
+                continue
+            if not corrida or val == corrida[-1] + 1:
+                corrida.append(val)
+            else:
+                _vaciar_corrida()
+                corrida.append(val)
+        else:
+            _vaciar_corrida()
+            partes.append(txt)
+    _vaciar_corrida()
+    return ', '.join(partes)
+
+
+def actividades_sin_responsable(flujograma):
+    """Devuelve nodos actividad ('rounded'/'rect') del flujograma sin responsables."""
+    nodes = (flujograma or {}).get('nodes') or []
+    ordenados = sorted(
+        nodes,
+        key=lambda n: (float(n.get('y', 0) or 0), float(n.get('x', 0) or 0)),
+    )
+    faltantes = []
+    for n in ordenados:
+        if (n.get('shape') or 'rounded') not in _SHAPES_ACTIVIDAD_DPR:
+            continue
+        resps = [r for r in (n.get('responsables') or []) if _clean_str(r, max_len=200)]
+        if not resps:
+            faltantes.append(n)
+    return faltantes
+
+
+def construir_responsables_desde_flujograma(flujograma):
+    """Agrupa pasos asignados por cargo único en Formato B compacto."""
+    nodes = (flujograma or {}).get('nodes') or []
+    ordenados = sorted(
+        nodes,
+        key=lambda n: (
+            0 if _clean_str(n.get('step_num'), max_len=16) else 1,
+            _clave_orden_paso(n.get('step_num') or ''),
+            float(n.get('y', 0) or 0),
+            float(n.get('x', 0) or 0),
+        ),
+    )
+    grupos = {}
+    orden_claves = []
+    for n in ordenados:
+        resps = n.get('responsables') or []
+        if not resps:
+            continue
+        step = _clean_str(n.get('step_num'), max_len=16)
+        for raw_rol in resps:
+            rol = _clean_str(raw_rol, max_len=200)
+            clave = _normalizar_clave_cargo(rol)
+            if not clave:
+                continue
+            if clave not in grupos:
+                grupos[clave] = {'nombre': rol, 'pasos': []}
+                orden_claves.append(clave)
+            else:
+                if _SIGLA_FINAL_RE.search(rol) and not _SIGLA_FINAL_RE.search(grupos[clave]['nombre']):
+                    grupos[clave]['nombre'] = rol
+            if step and step not in grupos[clave]['pasos']:
+                grupos[clave]['pasos'].append(step)
+
+    salida = []
+    for clave in orden_claves:
+        entry = grupos[clave]
+        nombre_base = entry['nombre']
+        sigla = extraer_sigla_responsable(nombre_base)
+        if _SIGLA_FINAL_RE.search(nombre_base):
+            nombre_con_sigla = nombre_base
+        elif sigla:
+            nombre_con_sigla = f'{nombre_base} ({sigla})'
+        else:
+            nombre_con_sigla = nombre_base
+        pasos_ord = sorted(entry['pasos'], key=_clave_orden_paso)
+        rangos = formatear_rangos_pasos(pasos_ord)
+        if pasos_ord:
+            prefijo = 'paso' if len(pasos_ord) == 1 else 'pasos'
+            texto = f'{nombre_con_sigla}: {prefijo} {rangos}'
+        else:
+            texto = nombre_con_sigla
+        salida.append({
+            'nombre': nombre_con_sigla,
+            'clave': clave,
+            'sigla': sigla,
+            'pasos': pasos_ord,
+            'rangos': rangos,
+            'texto': texto,
+        })
+    return salida
 
 
 def _clean_str(valor, max_len=2000):
@@ -252,7 +436,12 @@ def esquema_dpr_inicial():
     }
 
 
-def validar_datos_dpr(raw, parcial=False, exigir_riesgos_oportunidades=True):
+def validar_datos_dpr(
+    raw,
+    parcial=False,
+    exigir_riesgos_oportunidades=True,
+    exigir_responsables_actividades=True,
+):
     """Valida y normaliza el JSON ``datos_dpr`` del DPR.
 
     Devuelve ``(datos_limpios, errores)``. Cuando ``parcial=True`` (borrador)
@@ -327,6 +516,9 @@ def validar_datos_dpr(raw, parcial=False, exigir_riesgos_oportunidades=True):
             errores.append(f'Flujograma del proceso inválido: {exc}')
             flujograma = esquema_flujograma_inicial()
 
+    if construir_responsables_desde_flujograma(flujograma):
+        responsables_proceso = []
+
     # Indicadores vinculados (orden + overrides opcionales; se verifican en BD al sincronizar)
     indicadores_raw = raw.get('indicadores_vinc')
     indicadores_vinc = []
@@ -388,6 +580,27 @@ def validar_datos_dpr(raw, parcial=False, exigir_riesgos_oportunidades=True):
             errores.append('Los Receptores del proceso son obligatorios.')
         if not flujograma.get('nodes'):
             errores.append('El flujograma del proceso debe contener al menos una figura.')
+        elif exigir_responsables_actividades:
+            faltantes = actividades_sin_responsable(flujograma)
+            if faltantes:
+                etiquetas = []
+                for nodo in faltantes[:6]:
+                    step_lbl = _clean_str(nodo.get('step_num'), max_len=16)
+                    txt_corto = ' '.join(_clean_str(nodo.get('text'), max_len=60).split())
+                    if len(txt_corto) > 36:
+                        txt_corto = txt_corto[:35].rstrip() + '…'
+                    if step_lbl and txt_corto:
+                        etiquetas.append(f'Paso {step_lbl} ({txt_corto})')
+                    elif step_lbl:
+                        etiquetas.append(f'Paso {step_lbl}')
+                    else:
+                        etiquetas.append(txt_corto or 'Actividad sin texto')
+                if len(faltantes) > 6:
+                    etiquetas.append(f'+{len(faltantes) - 6} más')
+                errores.append(
+                    f'Faltan responsables por enlazar en el flujograma para '
+                    f'{len(faltantes)} actividad(es): {", ".join(etiquetas)}.'
+                )
         if exigir_riesgos_oportunidades:
             if not riesgos:
                 errores.append(
@@ -870,6 +1083,9 @@ def construir_contexto_pdf_dpr(
         'alcance': datos.get('alcance') or '',
         'entradas_sipoc': datos.get('entradas_sipoc') or [],
         'flujograma': datos.get('flujograma') or esquema_flujograma_inicial(),
+        'responsables_vinculados': construir_responsables_desde_flujograma(
+            datos.get('flujograma') or esquema_flujograma_inicial()
+        ),
         'responsables_proceso': datos.get('responsables_proceso') or [],
         'salidas_proceso': datos.get('salidas_proceso') or '',
         'receptores_proceso': datos.get('receptores_proceso') or '',
