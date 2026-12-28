@@ -60,7 +60,10 @@
       var emp = selectedEmpresa();
       var raw = String(seqInput.value || '1').replace(/\D/g, '') || '1';
       var padded = raw.padStart(3, '0');
-      codigoPreviewEl.textContent = emp + '-DPR-' + padded;
+      var cod = emp + '-DPR-' + padded;
+      codigoPreviewEl.textContent = cod;
+      var stickyCod = document.getElementById('dpr-sticky-codigo');
+      if (stickyCod) stickyCod.textContent = cod;
     }
 
     if (!lockedCodigo && seqUrl && deptoId) {
@@ -1113,6 +1116,203 @@
     var respDupAlert = document.getElementById('dpr-resp-dup-alert');
     var toggleDecChk = document.getElementById('dpr-toggle-decisiones');
     var manualDetailsEl = document.getElementById('dpr-resp-manual-details');
+    var stickyLinksPillEl = document.getElementById('dpr-sticky-links-pill');
+    var dirtyIndicatorEl = document.getElementById('dpr-dirty-indicator');
+    var saveDraftBtnEl = document.getElementById('dpr-btn-save-draft');
+    var stickyBarEl = document.getElementById('dpr-sticky-actions');
+    var stickyToggleEl = document.getElementById('dpr-sticky-toggle');
+    var stickySentinelEl = document.getElementById('dpr-sticky-sentinel');
+    var isStickyMode = true;
+    var userExpandedSticky = false;
+    var hasInitStickyObs = false;
+    var animSeq = 0;
+    var animTimers = [];
+    var prefersReducedMotion = Boolean(
+      root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+    function clearStickyAnim() {
+      for (var ti = 0; ti < animTimers.length; ti++) {
+        clearTimeout(animTimers[ti]);
+      }
+      animTimers = [];
+      if (!stickyBarEl) return;
+      stickyBarEl.style.width = '';
+      stickyBarEl.style.height = '';
+      stickyBarEl.style.transition = '';
+      stickyBarEl.classList.remove('is-animating', 'is-content-hidden', 'is-content-reveal');
+    }
+    function updateStickyToggleMeta(collapsed) {
+      if (!stickyToggleEl) return;
+      stickyToggleEl.setAttribute('aria-expanded', String(!collapsed));
+      var lbl = collapsed ? 'Desplegar barra de acciones' : 'Colapsar a la derecha';
+      stickyToggleEl.title = lbl;
+      stickyToggleEl.setAttribute('aria-label', lbl);
+    }
+    function applyStickyClassesInstant(sticky, collapsed) {
+      if (!stickyBarEl) return;
+      stickyBarEl.classList.toggle('is-sticky', Boolean(sticky));
+      stickyBarEl.classList.toggle('is-collapsed', Boolean(sticky && collapsed));
+      updateStickyToggleMeta(Boolean(sticky && collapsed));
+    }
+    function syncStickyBarState(animate) {
+      if (!stickyBarEl) return;
+      var wasCollapsed = stickyBarEl.classList.contains('is-collapsed');
+      var targetSticky = Boolean(isStickyMode);
+      var targetCollapsed = Boolean(targetSticky && !userExpandedSticky);
+
+      if (!animate || prefersReducedMotion || wasCollapsed === targetCollapsed) {
+        animSeq += 1;
+        clearStickyAnim();
+        applyStickyClassesInstant(targetSticky, targetCollapsed);
+        return;
+      }
+
+      var seq = ++animSeq;
+      var startRect = stickyBarEl.getBoundingClientRect();
+      clearStickyAnim();
+
+      if (wasCollapsed && !targetCollapsed) {
+        // Desplegar: 1) Ancho -> 2) Alto -> 3) Contenido en cascada
+        applyStickyClassesInstant(targetSticky, false);
+        var targetRect = stickyBarEl.getBoundingClientRect();
+        var targetW = Math.ceil(targetRect.width);
+        var targetH = Math.ceil(targetRect.height);
+
+        stickyBarEl.classList.add('is-animating', 'is-content-hidden');
+        stickyBarEl.style.width = Math.ceil(startRect.width) + 'px';
+        stickyBarEl.style.height = Math.ceil(startRect.height) + 'px';
+        void stickyBarEl.offsetWidth;
+
+        stickyBarEl.style.transition =
+          'width 240ms cubic-bezier(0.22, 1, 0.36, 1) 0ms, ' +
+          'border-radius 240ms ease 0ms, ' +
+          'height 190ms cubic-bezier(0.22, 1, 0.36, 1) 170ms, ' +
+          'padding 190ms ease 170ms';
+        requestAnimationFrame(function () {
+          if (seq !== animSeq) return;
+          stickyBarEl.style.width = targetW + 'px';
+          stickyBarEl.style.height = targetH + 'px';
+        });
+
+        animTimers.push(setTimeout(function () {
+          if (seq !== animSeq) return;
+          stickyBarEl.classList.remove('is-content-hidden');
+          stickyBarEl.classList.add('is-content-reveal');
+        }, 290));
+
+        animTimers.push(setTimeout(function () {
+          if (seq !== animSeq) return;
+          clearStickyAnim();
+        }, 560));
+      } else {
+        // Colapsar: 1) Ocultar contenido -> 2) Alto -> 3) Ancho -> mostrar círculos
+        stickyBarEl.style.width = Math.ceil(startRect.width) + 'px';
+        stickyBarEl.style.height = Math.ceil(startRect.height) + 'px';
+        stickyBarEl.classList.add('is-animating', 'is-content-hidden');
+        updateStickyToggleMeta(true);
+
+        animTimers.push(setTimeout(function () {
+          if (seq !== animSeq) return;
+          stickyBarEl.style.width = '';
+          stickyBarEl.style.height = '';
+          applyStickyClassesInstant(true, true);
+          var colRect = stickyBarEl.getBoundingClientRect();
+          var colW = Math.ceil(colRect.width);
+          var colH = Math.ceil(colRect.height);
+
+          stickyBarEl.style.width = Math.ceil(startRect.width) + 'px';
+          stickyBarEl.style.height = Math.ceil(startRect.height) + 'px';
+          void stickyBarEl.offsetWidth;
+
+          stickyBarEl.style.transition =
+            'height 170ms cubic-bezier(0.4, 0, 0.2, 1) 0ms, ' +
+            'padding 170ms ease 0ms, ' +
+            'width 240ms cubic-bezier(0.4, 0, 0.2, 1) 110ms, ' +
+            'border-radius 240ms ease 110ms';
+          requestAnimationFrame(function () {
+            if (seq !== animSeq) return;
+            stickyBarEl.style.height = colH + 'px';
+            stickyBarEl.style.width = colW + 'px';
+          });
+        }, 100));
+
+        animTimers.push(setTimeout(function () {
+          if (seq !== animSeq) return;
+          stickyBarEl.classList.remove('is-content-hidden');
+        }, 300));
+
+        animTimers.push(setTimeout(function () {
+          if (seq !== animSeq) return;
+          clearStickyAnim();
+        }, 490));
+      }
+    }
+    if (stickyToggleEl) {
+      stickyToggleEl.addEventListener('click', function () {
+        userExpandedSticky = !userExpandedSticky;
+        syncStickyBarState(true);
+      });
+    }
+    if (dirtyIndicatorEl) {
+      dirtyIndicatorEl.addEventListener('click', function () {
+        if (isStickyMode && !userExpandedSticky) {
+          userExpandedSticky = true;
+          syncStickyBarState(true);
+        }
+      });
+    }
+    if (stickySentinelEl && typeof IntersectionObserver !== 'undefined') {
+      var scrollRoot = form.closest('.page-content') || null;
+      var stickyObserver = new IntersectionObserver(
+        function (entries) {
+          if (!entries || !entries.length) return;
+          if (entries[0].isIntersecting) {
+            isStickyMode = false;
+            userExpandedSticky = false;
+          } else {
+            isStickyMode = true;
+          }
+          var shouldAnim = hasInitStickyObs;
+          hasInitStickyObs = true;
+          syncStickyBarState(shouldAnim);
+        },
+        { root: scrollRoot, threshold: 0 }
+      );
+      stickyObserver.observe(stickySentinelEl);
+    }
+    var dirtyReady = false;
+    var isDirty = false;
+    function markFormDirty() {
+      if (!dirtyReady || isDirty) return;
+      isDirty = true;
+      if (dirtyIndicatorEl) {
+        dirtyIndicatorEl.classList.add('is-dirty');
+        dirtyIndicatorEl.title = 'Cambios sin guardar';
+        var txtSpan = dirtyIndicatorEl.querySelector('.dpr-dirty-text');
+        if (txtSpan) txtSpan.textContent = 'Cambios sin guardar';
+        else dirtyIndicatorEl.textContent = 'Cambios sin guardar';
+      }
+    }
+    setTimeout(function () { dirtyReady = true; }, 150);
+    form.addEventListener('input', markFormDirty);
+    form.addEventListener('change', markFormDirty);
+    if (stickyLinksPillEl) {
+      stickyLinksPillEl.addEventListener('click', function () {
+        if (enlaceStatusEl) {
+          try { enlaceStatusEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+        }
+      });
+    }
+    document.addEventListener('keydown', function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && String(ev.key || '').toLowerCase() === 's') {
+        ev.preventDefault();
+        var modalInd = document.getElementById('dpr-ind-modal');
+        if (modalInd && !modalInd.hidden) return;
+        if (saveDraftBtnEl && !saveDraftBtnEl.disabled) {
+          saveDraftBtnEl.click();
+        }
+      }
+    });
     var duenoInputEl = document.getElementById('id_dueno_proceso');
     var participaListEl = document.getElementById('dpr-participa-list');
     var extraRoles = [];
@@ -1311,6 +1511,21 @@
       });
       if (manualDetailsEl) {
         manualDetailsEl.hidden = hasLinkedResps;
+      }
+      if (stickyLinksPillEl) {
+        if (!activities.length) {
+          stickyLinksPillEl.hidden = true;
+        } else if (missing.length > 0) {
+          stickyLinksPillEl.hidden = false;
+          stickyLinksPillEl.className = 'dpr-sticky-links-pill is-warn';
+          stickyLinksPillEl.textContent = '⚠ ' + missing.length + ' sin responsable';
+          stickyLinksPillEl.title = 'Ir al tablero de responsables';
+        } else {
+          stickyLinksPillEl.hidden = false;
+          stickyLinksPillEl.className = 'dpr-sticky-links-pill is-ok';
+          stickyLinksPillEl.textContent = '✓ ' + activities.length + '/' + activities.length + ' enlazadas';
+          stickyLinksPillEl.title = 'Todas las actividades tienen responsable';
+        }
       }
 
       // 1) Bandeja arrastrable + táctil encima del lienzo
@@ -1519,7 +1734,10 @@
       });
     }
     if (orgWs) {
-      orgWs.addEventListener('dpr:flowchart-changed', renderResponsablesBoard);
+      orgWs.addEventListener('dpr:flowchart-changed', function () {
+        markFormDirty();
+        renderResponsablesBoard();
+      });
       orgWs.addEventListener('dpr:brush-changed', renderResponsablesBoard);
     }
     setTimeout(renderResponsablesBoard, 0);
