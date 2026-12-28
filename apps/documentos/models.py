@@ -4062,8 +4062,11 @@ class Indicador(models.Model):
     META_OPERADOR_CHOICES = [
         ('none', 'Sin meta'),
         ('gte', 'Mayor o igual (≥)'),
+        ('gt', 'Mayor que (>)'),
         ('lte', 'Menor o igual (≤)'),
+        ('lt', 'Menor que (<)'),
         ('eq', 'Igual (=)'),
+        ('between', 'Rango (mín ≤ x ≤ máx)'),
     ]
 
     FRECUENCIA_CHOICES = [
@@ -4111,6 +4114,10 @@ class Indicador(models.Model):
         max_digits=12, decimal_places=2, null=True, blank=True,
         verbose_name='Valor meta',
     )
+    meta_valor_max = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        verbose_name='Valor meta máximo (rango)',
+    )
     frecuencia = models.CharField(
         max_length=20, choices=FRECUENCIA_CHOICES, default='mensual',
         verbose_name='Frecuencia por defecto',
@@ -4118,6 +4125,14 @@ class Indicador(models.Model):
     umbral_amarillo = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True,
         verbose_name='Umbral amarillo (límite de tolerancia)',
+    )
+    umbral_amarillo_max = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        verbose_name='Umbral amarillo superior (rango)',
+    )
+    areas_medicion = models.JSONField(
+        default=list, blank=True,
+        verbose_name='Áreas de medición y metas específicas',
     )
     objetivo_que = models.TextField(
         blank=True, default='', verbose_name='Objetivo — ¿Qué?',
@@ -4228,6 +4243,111 @@ class Indicador(models.Model):
             json.dumps(firma, ensure_ascii=False).encode('utf-8'),
         ).hexdigest()
 
+    @staticmethod
+    def _parse_decimal_opt(valor):
+        if valor in (None, ''):
+            return None
+        try:
+            dec = Decimal(str(valor).strip().replace(',', '.'))
+            if not dec.is_finite():
+                return None
+            return dec
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def normalizar_areas_medicion(raw):
+        """Normaliza la lista opcional de áreas de medición y sus metas específicas."""
+        if not isinstance(raw, list):
+            return []
+        ops_validos = {'none', 'gte', 'gt', 'lte', 'lt', 'eq', 'between'}
+        resultado = []
+        vistos = set()
+        for item in raw:
+            if len(resultado) >= 50:
+                break
+            if isinstance(item, str):
+                nombre_raw = item
+                meta_op = ''
+                meta_v = meta_v_max = umb_a = umb_a_max = None
+            elif isinstance(item, dict):
+                nombre_raw = item.get('nombre') or ''
+                meta_op = str(item.get('meta_operador') or '').strip().lower()
+                if meta_op == 'inherit':
+                    meta_op = ''
+                elif meta_op not in ops_validos:
+                    meta_op = ''
+                meta_v = Indicador._parse_decimal_opt(item.get('meta_valor'))
+                meta_v_max = Indicador._parse_decimal_opt(item.get('meta_valor_max'))
+                umb_a = Indicador._parse_decimal_opt(item.get('umbral_amarillo'))
+                umb_a_max = Indicador._parse_decimal_opt(item.get('umbral_amarillo_max'))
+            else:
+                continue
+
+            nombre = normalizar_texto_unicode_sgc(str(nombre_raw).strip())[:120].strip()
+            if not nombre:
+                continue
+            clave = nombre.lower()
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+
+            if not meta_op:
+                resultado.append({
+                    'nombre': nombre,
+                    'meta_operador': '',
+                    'meta_valor': None,
+                    'meta_valor_max': None,
+                    'umbral_amarillo': None,
+                    'umbral_amarillo_max': None,
+                })
+            elif meta_op == 'none':
+                resultado.append({
+                    'nombre': nombre,
+                    'meta_operador': 'none',
+                    'meta_valor': None,
+                    'meta_valor_max': None,
+                    'umbral_amarillo': None,
+                    'umbral_amarillo_max': None,
+                })
+            else:
+                if meta_op != 'between':
+                    meta_v_max = None
+                    umb_a_max = None
+                resultado.append({
+                    'nombre': nombre,
+                    'meta_operador': meta_op,
+                    'meta_valor': Indicador._fmt_decimal_corto(meta_v) if meta_v is not None else None,
+                    'meta_valor_max': Indicador._fmt_decimal_corto(meta_v_max) if meta_v_max is not None else None,
+                    'umbral_amarillo': Indicador._fmt_decimal_corto(umb_a) if umb_a is not None else None,
+                    'umbral_amarillo_max': Indicador._fmt_decimal_corto(umb_a_max) if umb_a_max is not None else None,
+                })
+        return resultado
+
+    def nombres_areas_medicion(self):
+        return [a['nombre'] for a in self.normalizar_areas_medicion(self.areas_medicion)]
+
+    def resolver_config_meta(self, area_medicion=''):
+        """Devuelve la configuración efectiva de meta/umbrales para ``area_medicion``."""
+        area_limpia = str(area_medicion or '').strip().lower()
+        if area_limpia:
+            for item in self.normalizar_areas_medicion(self.areas_medicion):
+                if item['nombre'].lower() == area_limpia and item.get('meta_operador'):
+                    return {
+                        'meta_operador': item['meta_operador'],
+                        'meta_valor': self._parse_decimal_opt(item.get('meta_valor')),
+                        'meta_valor_max': self._parse_decimal_opt(item.get('meta_valor_max')),
+                        'umbral_amarillo': self._parse_decimal_opt(item.get('umbral_amarillo')),
+                        'umbral_amarillo_max': self._parse_decimal_opt(item.get('umbral_amarillo_max')),
+                    }
+        return {
+            'meta_operador': self.meta_operador,
+            'meta_valor': self._parse_decimal_opt(self.meta_valor),
+            'meta_valor_max': self._parse_decimal_opt(self.meta_valor_max),
+            'umbral_amarillo': self._parse_decimal_opt(self.umbral_amarillo),
+            'umbral_amarillo_max': self._parse_decimal_opt(self.umbral_amarillo_max),
+        }
+
     def save(self, *args, **kwargs):
         for campo in (
             'nombre',
@@ -4243,6 +4363,7 @@ class Indicador(models.Model):
                 norm = normalizar_texto_unicode_sgc(val)
                 if norm != val:
                     setattr(self, campo, norm)
+        self.areas_medicion = self.normalizar_areas_medicion(self.areas_medicion)
         self.formula_hash = self.calcular_formula_hash(
             self.tipo_calculo,
             self.etiqueta_numerador,
@@ -4277,17 +4398,52 @@ class Indicador(models.Model):
             return num
         return libre or self.nombre
 
-    def meta_display(self):
-        if self.meta_operador == 'none' or self.meta_valor is None:
+    def meta_display(self, area_medicion=''):
+        cfg = self.resolver_config_meta(area_medicion)
+        op = cfg['meta_operador']
+        m_val = cfg['meta_valor']
+        m_max = cfg['meta_valor_max']
+        if op == 'none' or m_val is None:
             return ''
-        simbolos = {'gte': '≥', 'lte': '≤', 'eq': '='}
-        simbolo = simbolos.get(self.meta_operador, '')
-        valor_fmt = f'{self.meta_valor.normalize():f}' if self.meta_valor % 1 else f'{int(self.meta_valor)}'
         unidad = (self.unidad or '').strip()
-        return f'{simbolo} {valor_fmt}{(" " + unidad) if unidad else ""}'.strip()
+        suf = f' {unidad}' if unidad else ''
+        if op == 'between':
+            if m_max is None:
+                return ''
+            min_txt = self._fmt_decimal_corto(m_val)
+            max_txt = self._fmt_decimal_corto(m_max)
+            return f'{min_txt} ≤ x ≤ {max_txt}{suf}'.strip()
+        simbolos = {'gte': '≥', 'gt': '>', 'lte': '≤', 'lt': '<', 'eq': '='}
+        simbolo = simbolos.get(op, '')
+        valor_fmt = self._fmt_decimal_corto(m_val)
+        return f'{simbolo} {valor_fmt}{suf}'.strip()
 
-    def evaluar(self, numerador=None, denominador=None, *, valores_variables=None):
+    @staticmethod
+    def _evaluar_cumple_meta(val, cfg):
+        op = cfg['meta_operador']
+        meta = cfg['meta_valor']
+        meta_max = cfg['meta_valor_max']
+        if meta is None or op == 'none':
+            return None
+        if op == 'gte':
+            return val >= meta
+        if op == 'gt':
+            return val > meta
+        if op == 'lte':
+            return val <= meta
+        if op == 'lt':
+            return val < meta
+        if op == 'eq':
+            return val == meta
+        if op == 'between':
+            if meta_max is None:
+                return None
+            return meta <= val <= meta_max
+        return None
+
+    def evaluar(self, numerador=None, denominador=None, *, valores_variables=None, area_medicion=''):
         """Calcula ``(valor_calculado, cumple_meta)`` protegiendo división entre 0."""
+        cfg = self.resolver_config_meta(area_medicion)
         if self.tiene_formula_compuesta:
             if not isinstance(valores_variables, dict) or not valores_variables:
                 return None, None
@@ -4309,16 +4465,7 @@ class Indicador(models.Model):
                 val = evaluar_expresion_decimal(self.config_formula.get('expresion') or '', dec_vars)
             except (ValueError, DecimalException, ArithmeticError, OverflowError, TypeError):
                 return None, None
-            cumple = None
-            if self.meta_valor is not None and self.meta_operador != 'none':
-                meta = Decimal(self.meta_valor)
-                if self.meta_operador == 'gte':
-                    cumple = val >= meta
-                elif self.meta_operador == 'lte':
-                    cumple = val <= meta
-                elif self.meta_operador == 'eq':
-                    cumple = val == meta
-            return val, cumple
+            return val, self._evaluar_cumple_meta(val, cfg)
 
         if numerador is None or numerador == '':
             return None, None
@@ -4347,16 +4494,7 @@ class Indicador(models.Model):
             val = num
 
         val = val.quantize(Decimal('0.0001'))
-        cumple = None
-        if self.meta_valor is not None and self.meta_operador != 'none':
-            meta = Decimal(self.meta_valor)
-            if self.meta_operador == 'gte':
-                cumple = val >= meta
-            elif self.meta_operador == 'lte':
-                cumple = val <= meta
-            elif self.meta_operador == 'eq':
-                cumple = val == meta
-        return val, cumple
+        return val, self._evaluar_cumple_meta(val, cfg)
 
     @staticmethod
     def _fmt_decimal_corto(valor):
@@ -4367,84 +4505,170 @@ class Indicador(models.Model):
             return str(int(dec))
         return f'{dec.normalize():f}'
 
-    def evaluar_semaforo(self, valor_calculado):
-        """Evalúa ``verde`` / ``amarillo`` / ``rojo`` según meta y ``umbral_amarillo``."""
-        if valor_calculado is None or self.meta_operador == 'none' or self.meta_valor is None:
+    def evaluar_semaforo(self, valor_calculado, area_medicion=''):
+        """Evalúa ``verde`` / ``amarillo`` / ``rojo`` según meta y umbrales."""
+        cfg = self.resolver_config_meta(area_medicion)
+        op = cfg['meta_operador']
+        meta = cfg['meta_valor']
+        meta_max = cfg['meta_valor_max']
+        amarillo = cfg['umbral_amarillo']
+        amarillo_max = cfg['umbral_amarillo_max']
+        if valor_calculado is None or op == 'none' or meta is None:
             return ''
         try:
             val = Decimal(str(valor_calculado))
-            meta = Decimal(str(self.meta_valor))
         except (InvalidOperation, ValueError, TypeError):
             return ''
-        if not val.is_finite() or not meta.is_finite():
+        if not val.is_finite():
             return ''
-        amarillo = None
-        if self.umbral_amarillo is not None:
-            try:
-                amarillo = Decimal(str(self.umbral_amarillo))
-                if not amarillo.is_finite():
-                    amarillo = None
-            except (InvalidOperation, ValueError, TypeError):
-                amarillo = None
 
-        if self.meta_operador == 'gte':
+        if op == 'gte':
             if val >= meta:
                 return 'verde'
             if amarillo is not None and val >= amarillo:
                 return 'amarillo'
             return 'rojo'
-        if self.meta_operador == 'lte':
+        if op == 'gt':
+            if val > meta:
+                return 'verde'
+            if amarillo is not None and val >= amarillo:
+                return 'amarillo'
+            return 'rojo'
+        if op == 'lte':
             if val <= meta:
                 return 'verde'
             if amarillo is not None and val <= amarillo:
                 return 'amarillo'
             return 'rojo'
-        if self.meta_operador == 'eq':
+        if op == 'lt':
+            if val < meta:
+                return 'verde'
+            if amarillo is not None and val <= amarillo:
+                return 'amarillo'
+            return 'rojo'
+        if op == 'eq':
             if val == meta:
                 return 'verde'
             if amarillo is not None and abs(val - meta) <= abs(amarillo):
                 return 'amarillo'
             return 'rojo'
+        if op == 'between':
+            if meta_max is None:
+                return ''
+            if meta <= val <= meta_max:
+                return 'verde'
+            if (amarillo is not None and amarillo <= val < meta) or (
+                amarillo_max is not None and meta_max < val <= amarillo_max
+            ):
+                return 'amarillo'
+            return 'rojo'
         return ''
 
-    def rango_display(self):
-        """Rango de tolerancia entre ``umbral_amarillo`` y ``meta_valor``."""
-        if self.meta_operador == 'none' or self.meta_valor is None or self.umbral_amarillo is None:
+    def rango_display(self, area_medicion=''):
+        """Rango de tolerancia entre umbrales amarillos y meta."""
+        cfg = self.resolver_config_meta(area_medicion)
+        op = cfg['meta_operador']
+        meta = cfg['meta_valor']
+        meta_max = cfg['meta_valor_max']
+        amarillo = cfg['umbral_amarillo']
+        amarillo_max = cfg['umbral_amarillo_max']
+        if op == 'none' or meta is None:
             return ''
         u = (self.unidad or '').strip()
         suf = f' {u}' if u and u != '%' else ('%' if u == '%' else '')
-        m_txt = f'{self._fmt_decimal_corto(self.meta_valor)}{suf}'
-        a_txt = f'{self._fmt_decimal_corto(self.umbral_amarillo)}{suf}'
-        if self.meta_operador == 'gte':
+        m_txt = f'{self._fmt_decimal_corto(meta)}{suf}'
+        if op == 'between':
+            if meta_max is None:
+                return ''
+            mx_txt = f'{self._fmt_decimal_corto(meta_max)}{suf}'
+            lim_inf = f'{self._fmt_decimal_corto(amarillo)}{suf}' if amarillo is not None else m_txt
+            lim_sup = f'{self._fmt_decimal_corto(amarillo_max)}{suf}' if amarillo_max is not None else mx_txt
+            return f'{lim_inf} — {lim_sup}'
+        if amarillo is None:
+            return ''
+        a_txt = f'{self._fmt_decimal_corto(amarillo)}{suf}'
+        if op in ('gte', 'gt'):
             return f'{a_txt} — {m_txt}'
-        if self.meta_operador == 'lte':
+        if op in ('lte', 'lt'):
             return f'{m_txt} — {a_txt}'
         return f'± {a_txt} sobre {m_txt}'
 
-    def alertas_estrategicas(self):
+    def alertas_estrategicas(self, area_medicion=''):
         """Etiquetas matemáticas correctas para Verde, Amarillo y Rojo (SGC-FOR-018)."""
-        if self.meta_operador == 'none' or self.meta_valor is None:
+        cfg = self.resolver_config_meta(area_medicion)
+        op = cfg['meta_operador']
+        meta = cfg['meta_valor']
+        meta_max = cfg['meta_valor_max']
+        amarillo = cfg['umbral_amarillo']
+        amarillo_max = cfg['umbral_amarillo_max']
+        if op == 'none' or meta is None:
             return {'verde': '—', 'amarillo': '—', 'rojo': '—'}
         u = (self.unidad or '').strip()
         suf = f' {u}' if u and u != '%' else ('%' if u == '%' else '')
-        m_txt = f'{self._fmt_decimal_corto(self.meta_valor)}{suf}'
-        if self.umbral_amarillo is None:
-            if self.meta_operador == 'gte':
+        m_txt = f'{self._fmt_decimal_corto(meta)}{suf}'
+        if op == 'between':
+            if meta_max is None:
+                return {'verde': '—', 'amarillo': '—', 'rojo': '—'}
+            mx_txt = f'{self._fmt_decimal_corto(meta_max)}{suf}'
+            verde_txt = f'{m_txt} ≤ x ≤ {mx_txt}'
+            a_txt = f'{self._fmt_decimal_corto(amarillo)}{suf}' if amarillo is not None else ''
+            ax_txt = f'{self._fmt_decimal_corto(amarillo_max)}{suf}' if amarillo_max is not None else ''
+            if amarillo is not None and amarillo_max is not None:
+                return {
+                    'verde': verde_txt,
+                    'amarillo': f'{a_txt} ≤ x < {m_txt} / {mx_txt} < x ≤ {ax_txt}',
+                    'rojo': f'x < {a_txt} ó x > {ax_txt}',
+                }
+            if amarillo is not None:
+                return {
+                    'verde': verde_txt,
+                    'amarillo': f'{a_txt} ≤ x < {m_txt}',
+                    'rojo': f'x < {a_txt} ó x > {mx_txt}',
+                }
+            if amarillo_max is not None:
+                return {
+                    'verde': verde_txt,
+                    'amarillo': f'{mx_txt} < x ≤ {ax_txt}',
+                    'rojo': f'x < {m_txt} ó x > {ax_txt}',
+                }
+            return {
+                'verde': verde_txt,
+                'amarillo': '—',
+                'rojo': f'x < {m_txt} ó x > {mx_txt}',
+            }
+        if amarillo is None:
+            if op == 'gte':
                 return {'verde': f'x ≥ {m_txt}', 'amarillo': '—', 'rojo': f'x < {m_txt}'}
-            if self.meta_operador == 'lte':
+            if op == 'gt':
+                return {'verde': f'x > {m_txt}', 'amarillo': '—', 'rojo': f'x ≤ {m_txt}'}
+            if op == 'lte':
                 return {'verde': f'x ≤ {m_txt}', 'amarillo': '—', 'rojo': f'x > {m_txt}'}
+            if op == 'lt':
+                return {'verde': f'x < {m_txt}', 'amarillo': '—', 'rojo': f'x ≥ {m_txt}'}
             return {'verde': f'x = {m_txt}', 'amarillo': '—', 'rojo': f'x ≠ {m_txt}'}
-        a_txt = f'{self._fmt_decimal_corto(self.umbral_amarillo)}{suf}'
-        if self.meta_operador == 'gte':
+        a_txt = f'{self._fmt_decimal_corto(amarillo)}{suf}'
+        if op == 'gte':
             return {
                 'verde': f'x ≥ {m_txt}',
                 'amarillo': f'{a_txt} ≤ x < {m_txt}',
                 'rojo': f'x < {a_txt}',
             }
-        if self.meta_operador == 'lte':
+        if op == 'gt':
+            return {
+                'verde': f'x > {m_txt}',
+                'amarillo': f'{a_txt} ≤ x ≤ {m_txt}',
+                'rojo': f'x < {a_txt}',
+            }
+        if op == 'lte':
             return {
                 'verde': f'x ≤ {m_txt}',
                 'amarillo': f'{m_txt} < x ≤ {a_txt}',
+                'rojo': f'x > {a_txt}',
+            }
+        if op == 'lt':
+            return {
+                'verde': f'x < {m_txt}',
+                'amarillo': f'{m_txt} ≤ x ≤ {a_txt}',
                 'rojo': f'x > {a_txt}',
             }
         return {
@@ -4541,6 +4765,10 @@ class MedicionIndicador(models.Model):
     numero_periodo = models.PositiveSmallIntegerField(
         null=True, blank=True, verbose_name='Número de período',
     )
+    area_medicion = models.CharField(
+        max_length=120, blank=True, default='', db_index=True,
+        verbose_name='Área de medición',
+    )
     periodo_inicio = models.DateField(verbose_name='Inicio del período')
     periodo_fin = models.DateField(verbose_name='Fin del período')
     valor_numerador = models.DecimalField(
@@ -4578,7 +4806,7 @@ class MedicionIndicador(models.Model):
         ordering = ['-periodo_fin', '-id']
         constraints = [
             models.UniqueConstraint(
-                fields=['indicador', 'empresa', 'anio', 'numero_periodo'],
+                fields=['indicador', 'empresa', 'anio', 'numero_periodo', 'area_medicion'],
                 condition=models.Q(anio__isnull=False, numero_periodo__isnull=False),
                 name='uniq_medicion_indicador_periodo',
             ),
@@ -4587,20 +4815,29 @@ class MedicionIndicador(models.Model):
     def save(self, *args, **kwargs):
         if self.anio is None and self.periodo_fin:
             self.anio = self.periodo_fin.year
+        self.area_medicion = (self.area_medicion or '').strip()[:120]
         if self.indicador_id and self.indicador.tiene_formula_compuesta and self.valores_variables:
-            calc, cumple = self.indicador.evaluar(valores_variables=self.valores_variables)
+            calc, cumple = self.indicador.evaluar(
+                valores_variables=self.valores_variables,
+                area_medicion=self.area_medicion,
+            )
             if calc is not None:
                 self.valor_calculado = calc
                 self.cumple_meta = cumple
         elif self.valor_numerador is not None and self.indicador_id:
             calc, cumple = self.indicador.evaluar(
-                self.valor_numerador, self.valor_denominador,
+                self.valor_numerador,
+                self.valor_denominador,
+                area_medicion=self.area_medicion,
             )
             if calc is not None:
                 self.valor_calculado = calc
                 self.cumple_meta = cumple
         if self.indicador_id:
-            self.semaforo = self.indicador.evaluar_semaforo(self.valor_calculado)
+            self.semaforo = self.indicador.evaluar_semaforo(
+                self.valor_calculado,
+                area_medicion=self.area_medicion,
+            )
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -4621,6 +4858,9 @@ class MatrizObjetivosCalidad(models.Model):
     )
     politica_calidad = models.TextField(
         blank=True, default='', verbose_name='Política de la Calidad',
+    )
+    mes_inicio = models.PositiveSmallIntegerField(
+        default=1, verbose_name='Mes de inicio del período',
     )
     actualizado_por = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True,

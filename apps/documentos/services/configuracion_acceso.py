@@ -142,7 +142,7 @@ _URLS_INDICADORES: frozenset[str] = frozenset({
     'indicadores_matriz_objetivos', 'indicadores_matriz_descargar',
     'api_indicador_medicion_guardar', 'api_indicador_medicion_eliminar',
     'api_indicador_ficha_018_guardar', 'indicador_descargar_for_018',
-    'indicador_abrir_nc',
+    'indicadores_for_018_consolidado_xlsx', 'indicador_abrir_nc',
 })
 _URLS_REGISTRO_NC_INDICADOR: frozenset[str] = frozenset({
     'registro_detalle', 'registro_editar', 'registro_enviar',

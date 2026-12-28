@@ -870,3 +870,398 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
         })
         self.assertFalse(ff.es_fraccion)
         self.assertIn('Kilos factura', ff.libre)
+
+    def test_operadores_gt_lt_between_y_semaforo_rango(self):
+        ind_gt = Indicador.objects.create(
+            nombre='Operador Mayor Estricto',
+            objetivo='Prueba >',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gt',
+            meta_valor=Decimal('80'),
+            umbral_amarillo=Decimal('70'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(ind_gt.meta_display(), '> 80 %')
+        self.assertEqual(ind_gt.evaluar_semaforo(80), 'amarillo')
+        self.assertEqual(ind_gt.evaluar_semaforo(80.1), 'verde')
+        self.assertEqual(ind_gt.evaluar_semaforo(69), 'rojo')
+        self.assertEqual(ind_gt.alertas_estrategicas()['verde'], 'x > 80%')
+
+        ind_lt = Indicador.objects.create(
+            nombre='Operador Menor Estricto',
+            objetivo='Prueba <',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='lt',
+            meta_valor=Decimal('5'),
+            umbral_amarillo=Decimal('8'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(ind_lt.meta_display(), '< 5 %')
+        self.assertEqual(ind_lt.evaluar_semaforo(4.9), 'verde')
+        self.assertEqual(ind_lt.evaluar_semaforo(5), 'amarillo')
+        self.assertEqual(ind_lt.evaluar_semaforo(9), 'rojo')
+        self.assertEqual(ind_lt.alertas_estrategicas()['rojo'], 'x > 8%')
+
+        ind_bt = Indicador.objects.create(
+            nombre='Operador Rango Laboratorio',
+            objetivo='Prueba rango',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='between',
+            meta_valor=Decimal('95'),
+            meta_valor_max=Decimal('100'),
+            umbral_amarillo=Decimal('90'),
+            umbral_amarillo_max=Decimal('105'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(ind_bt.meta_display(), '95 ≤ x ≤ 100 %')
+        self.assertEqual(ind_bt.evaluar(97)[1], True)
+        self.assertEqual(ind_bt.evaluar(106)[1], False)
+        self.assertEqual(ind_bt.evaluar_semaforo(95), 'verde')
+        self.assertEqual(ind_bt.evaluar_semaforo(100), 'verde')
+        self.assertEqual(ind_bt.evaluar_semaforo(92), 'amarillo')
+        self.assertEqual(ind_bt.evaluar_semaforo(103), 'amarillo')
+        self.assertEqual(ind_bt.evaluar_semaforo(89), 'rojo')
+        self.assertEqual(ind_bt.evaluar_semaforo(106), 'rojo')
+        alertas_bt = ind_bt.alertas_estrategicas()
+        self.assertEqual(alertas_bt['verde'], '95% ≤ x ≤ 100%')
+        self.assertIn('90%', alertas_bt['amarillo'])
+        self.assertIn('105%', alertas_bt['rojo'])
+
+    def test_areas_medicion_metas_propias_racha_y_nc_independiente(self):
+        ind = Indicador.objects.create(
+            nombre='% Distribución por especialidad referida',
+            objetivo='Medir distribución por especialidad',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='Pacientes por especialidad',
+            etiqueta_denominador='Total pacientes',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('10'),
+            areas_medicion=[
+                {
+                    'nombre': 'Neurología',
+                    'meta_operador': 'gte',
+                    'meta_valor': '4',
+                    'umbral_amarillo': '2',
+                },
+                {
+                    'nombre': 'Traumatología',
+                    'meta_operador': 'gte',
+                    'meta_valor': '16',
+                    'umbral_amarillo': '12',
+                },
+                {
+                    'nombre': 'Otras',
+                    'meta_operador': '',
+                },
+            ],
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        self.assertEqual(ind.meta_display('Neurología'), '≥ 4 %')
+        self.assertEqual(ind.meta_display('Traumatología'), '≥ 16 %')
+        self.assertEqual(ind.meta_display('Otras'), '≥ 10 %')
+
+        # Mismo período (2026, mes 1) para ambas áreas sin colisión de unicidad
+        m_n, _ = registrar_medicion_periodo(
+            ind, usuario=self.user_jefe_ti, anio=2026, numero_periodo=1,
+            valor_numerador=5, valor_denominador=100, empresa='PTH', area_medicion='Neurología',
+        )
+        m_t, _ = registrar_medicion_periodo(
+            ind, usuario=self.user_jefe_ti, anio=2026, numero_periodo=1,
+            valor_numerador=5, valor_denominador=100, empresa='PTH', area_medicion='Traumatología',
+        )
+        self.assertEqual(m_n.semaforo, 'verde')  # 5 >= 4
+        self.assertEqual(m_t.semaforo, 'rojo')   # 5 < 12
+
+        # Racha de 3 rojos solo en Traumatología
+        registrar_medicion_periodo(
+            ind, usuario=self.user_jefe_ti, anio=2026, numero_periodo=2,
+            valor_numerador=8, valor_denominador=100, empresa='PTH', area_medicion='Traumatología',
+        )
+        _, racha_t = registrar_medicion_periodo(
+            ind, usuario=self.user_jefe_ti, anio=2026, numero_periodo=3,
+            valor_numerador=10, valor_denominador=100, empresa='PTH', area_medicion='Traumatología',
+        )
+        racha_n = evaluar_racha_rojos(ind, empresa='PTH', area_medicion='Neurología')
+        self.assertTrue(racha_t['en_alerta'])
+        self.assertEqual(racha_t['racha_rojos'], 3)
+        self.assertFalse(racha_n['en_alerta'])
+        self.assertEqual(racha_n['racha_rojos'], 0)
+
+        # Abrir NC específica para Traumatología
+        from documentos.models import Formato
+        Formato.objects.get_or_create(
+            codigo='SGC-FOR-010',
+            defaults={
+                'nombre': 'Plan de Acción ante No Conformidades',
+                'version': '1',
+                'edicion': '1',
+                'permite_registros': True,
+                'activo': True,
+            },
+        )
+        self.client.force_login(self.user_jefe_ti)
+        r_nc = self.client.post(
+            reverse('documentos:indicador_abrir_nc', args=[ind.uuid]),
+            {'area_medicion': 'Traumatología'},
+        )
+        self.assertEqual(r_nc.status_code, 302)
+        nc = RegistroFormato.objects.filter(formato_codigo='SGC-FOR-010', contexto_id=str(ind.uuid)).first()
+        self.assertIsNotNone(nc)
+        self.assertEqual(nc.respuestas.get('area_medicion'), 'Traumatología')
+        self.assertIn('Traumatología', nc.titulo)
+
+    def test_sgc_for_018_por_area_color_semaforo_y_consolidado_xlsx(self):
+        ind_a = Indicador.objects.create(
+            nombre='Distribución Especialidad',
+            objetivo='Obj',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('4'),
+            umbral_amarillo=Decimal('2'),
+            areas_medicion=[{'nombre': 'Neurología'}, {'nombre': 'Cardiología'}],
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        registrar_medicion_periodo(
+            ind_a, usuario=self.user_jefe_ti, anio=2026, numero_periodo=10,
+            valor_directo=2, empresa='PTH', area_medicion='Neurología',
+        )
+        registrar_medicion_periodo(
+            ind_a, usuario=self.user_jefe_ti, anio=2026, numero_periodo=10,
+            valor_directo=6, empresa='PTH', area_medicion='Cardiología',
+        )
+
+        # Export individual Neurología
+        xlsx_n = generar_sgc_for_018_xlsx(ind_a, 2026, empresa='PTH', area_medicion='Neurología')
+        ws_n = load_workbook(io.BytesIO(xlsx_n)).active
+        self.assertEqual(ws_n['I17'].value, 'FRECUENCIA')
+        self.assertEqual(ws_n['J17'].value, 'ESTADO\nNEUROLOGÍA')
+        # Octubre es fila 18 + 9 = 27
+        self.assertEqual(ws_n['J27'].value, 2)
+        self.assertIn('FEF9C3', str(ws_n['J27'].fill.fgColor.rgb or '').upper())
+
+        # Export todas las áreas de un indicador
+        self.client.force_login(self.user_jefe_ti)
+        r_todas = self.client.get(
+            reverse('documentos:indicador_descargar_for_018', args=[ind_a.uuid, 'xlsx'])
+            + '?anio=2026&todas_areas=1'
+        )
+        self.assertEqual(r_todas.status_code, 200)
+        wb_todas = load_workbook(io.BytesIO(r_todas.content))
+        self.assertEqual(len(wb_todas.sheetnames), 2)
+
+        # Export consolidado de todos los indicadores visibles
+        Indicador.objects.create(
+            nombre='Indicador Simple Extra',
+            objetivo='Simple',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('90'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        r_cons = self.client.get(reverse('documentos:indicadores_for_018_consolidado_xlsx') + '?anio=2026')
+        self.assertEqual(r_cons.status_code, 200)
+        wb_cons = load_workbook(io.BytesIO(r_cons.content))
+        self.assertGreaterEqual(len(wb_cons.sheetnames), 3)
+
+    def test_matriz_62_desglose_areas_y_mes_inicio_solo_admin(self):
+        ind_m = Indicador.objects.create(
+            nombre='Tiempo Entrega Lab',
+            objetivo='Lab',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='between',
+            meta_valor=Decimal('95'),
+            meta_valor_max=Decimal('100'),
+            areas_medicion=[
+                {'nombre': 'Hematología', 'meta_operador': 'gte', 'meta_valor': '90'},
+                {'nombre': 'Química'},
+            ],
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        registrar_medicion_periodo(
+            ind_m, usuario=self.user_jefe_ti, anio=2026, numero_periodo=10,
+            valor_directo=96.5, empresa='PTH', area_medicion='Hematología',
+        )
+        registrar_medicion_periodo(
+            ind_m, usuario=self.user_jefe_ti, anio=2027, numero_periodo=1,
+            valor_directo=98, empresa='PTH', area_medicion='Hematología',
+        )
+
+        url_mx = reverse('documentos:indicadores_matriz_objetivos')
+        # Jefe no-admin intenta cambiar mes_inicio -> debe ser ignorado
+        self.client.force_login(self.user_jefe_ti)
+        self.client.post(url_mx, {
+            'anio': '2026', 'empresa': 'PTH', 'departamento': str(self.depto_ti.id),
+            'politica_calidad': 'Política TI', 'mes_inicio': '10',
+        })
+        mx = MatrizObjetivosCalidad.objects.get(anio=2026, empresa='PTH', departamento=self.depto_ti)
+        self.assertEqual(mx.mes_inicio, 1)
+
+        # Admin cambia mes_inicio a 10 (OCT 26..SEP 27)
+        self.client.force_login(self.user_admin)
+        r_adm = self.client.post(url_mx, {
+            'anio': '2026', 'empresa': 'PTH', 'departamento': str(self.depto_ti.id),
+            'politica_calidad': 'Política TI', 'mes_inicio': '10',
+        })
+        self.assertEqual(r_adm.status_code, 302)
+        mx.refresh_from_db()
+        self.assertEqual(mx.mes_inicio, 10)
+
+        datos_mx = obtener_datos_matriz_objetivos(2026, 'PTH', departamento=self.depto_ti)
+        self.assertEqual(datos_mx['meses_cabecera'][0], 'OCT 26')
+        self.assertEqual(datos_mx['meses_cabecera'][3], 'ENE 27')
+        self.assertEqual(datos_mx['meses_cabecera'][-1], 'SEP 27')
+        filas_lab = [f for f in datos_mx['filas'] if f['indicador_id'] == ind_m.id]
+        self.assertEqual(len(filas_lab), 2)
+        self.assertEqual(filas_lab[0]['area_label'], 'Hematología')
+        self.assertEqual(filas_lab[0]['meta_display'], '≥ 90 %')
+        self.assertEqual(filas_lab[0]['meses'][0]['valor'], 96.5)
+        self.assertEqual(filas_lab[0]['meses'][3]['valor'], 98.0)
+        self.assertEqual(filas_lab[1]['area_label'], 'Química')
+        self.assertEqual(filas_lab[1]['meta_display'], '95 ≤ x ≤ 100 %')
+
+        # XLSX rotado contiene encabezado OCT 26 y etiqueta de área
+        xlsx_mx = generar_matriz_objetivos_xlsx(datos_mx)
+        ws_mx = load_workbook(io.BytesIO(xlsx_mx)).active
+        self.assertEqual(ws_mx['Q10'].value, 'OCT 26')
+        self.assertEqual(ws_mx['T10'].value, 'ENE 27')
+
+    def test_api_inline_dpr_areas_y_rango_preserva_metas_por_area(self):
+        self.client.force_login(self.user_jefe_ti)
+        r_cr = self.client.post(
+            reverse('documentos:api_indicador_crear'),
+            data=json.dumps({
+                'nombre': 'Indicador DPR Áreas',
+                'objetivo': 'Probar tags desde DPR',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Ejecutado',
+                'etiqueta_denominador': 'Total',
+                'unidad': '%',
+                'meta_operador': 'between',
+                'meta_valor': '90',
+                'meta_valor_max': '100',
+                'areas_medicion': [
+                    {'nombre': 'Neurología', 'meta_operador': 'gte', 'meta_valor': '4'},
+                    {'nombre': 'Cardiología'},
+                ],
+                'frecuencia': 'mensual',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_cr.status_code, 201)
+        ind_data = r_cr.json()['indicador']
+        self.assertEqual(Decimal(str(ind_data['meta_valor_max'])), Decimal('100'))
+        self.assertEqual(ind_data['nombres_areas'], ['Neurología', 'Cardiología'])
+
+        # Editar desde API inline DPR preservando meta específica de Neurología
+        r_ed = self.client.post(
+            reverse('documentos:api_indicador_editar', args=[ind_data['uuid']]),
+            data=json.dumps({
+                'nombre': 'Indicador DPR Áreas',
+                'objetivo': 'Objetivo actualizado',
+                'tipo_calculo': 'porcentaje',
+                'etiqueta_numerador': 'Ejecutado',
+                'etiqueta_denominador': 'Total',
+                'unidad': '%',
+                'meta_operador': 'between',
+                'meta_valor': '90',
+                'meta_valor_max': '100',
+                'areas_medicion': ind_data['areas_medicion'],
+                'frecuencia': 'mensual',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ed.status_code, 200)
+        ind_obj = Indicador.objects.get(uuid=ind_data['uuid'])
+        self.assertEqual(ind_obj.meta_display('Neurología'), '≥ 4 %')
+        self.assertEqual(ind_obj.meta_display('Cardiología'), '90 ≤ x ≤ 100 %')
+
+    def test_regresion_auditoria_deepseek_areas_meta_cero_y_dashboard_nc(self):
+        from urllib.parse import quote
+        from documentos.models import Formato
+        from documentos.services.indicadores_resultados import (
+            construir_seguimiento_indicadores_dashboard,
+            crear_nc_sgc_for_010_desde_indicador,
+        )
+
+        Formato.objects.get_or_create(
+            codigo='SGC-FOR-010',
+            defaults={
+                'nombre': 'Plan de Acción ante No Conformidades',
+                'version': '1',
+                'edicion': '1',
+                'permite_registros': True,
+                'activo': True,
+            },
+        )
+
+        # 1. Dashboard: NC activa en Área A no debe ocultar alerta crítica de Área B
+        ind_2a = Indicador.objects.create(
+            nombre='Regresión NC Por Área',
+            objetivo='Obj 2 áreas',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('80'),
+            areas_medicion=[{'nombre': 'Área A'}, {'nombre': 'Área B'}],
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        for mes in (1, 2, 3):
+            registrar_medicion_periodo(
+                ind_2a, usuario=self.user_jefe_ti, anio=2026, numero_periodo=mes,
+                valor_directo=50, empresa='PTH', area_medicion='Área A',
+            )
+            registrar_medicion_periodo(
+                ind_2a, usuario=self.user_jefe_ti, anio=2026, numero_periodo=mes,
+                valor_directo=40, empresa='PTH', area_medicion='Área B',
+            )
+        crear_nc_sgc_for_010_desde_indicador(
+            ind_2a, self.user_jefe_ti, empresa='PTH', area_medicion='Área A',
+        )
+        seg = construir_seguimiento_indicadores_dashboard(self.user_jefe_ti, self.user_jefe_ti.perfil)
+        self.assertGreaterEqual(seg['en_racha_critica'], 1)
+        item_2a = next(it for it in seg['prioritarios'] if it['uuid'] == str(ind_2a.uuid))
+        self.assertEqual(item_2a['accion_label'], 'Abrir NC')
+        self.assertIn(f"?area={quote('Área B')}", item_2a['accion_url'])
+
+        # 2. API Ficha 018 rechaza operador gte/gt/lte/lt/eq sin meta_valor
+        self.client.force_login(self.user_jefe_ti)
+        r_bad = self.client.post(
+            reverse('documentos:api_indicador_ficha_018_guardar', args=[ind_2a.uuid]),
+            data=json.dumps({
+                'areas_medicion': [
+                    {'nombre': 'Área A', 'meta_operador': 'gte', 'meta_valor': None},
+                ],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        # 3. detalle.html preserva valor 0 en data-meta-val
+        ind_cero = Indicador.objects.create(
+            nombre='Accidentes Cero',
+            objetivo='Cero accidentes',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='eq',
+            meta_valor=Decimal('0'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        r_det = self.client.get(reverse('documentos:indicador_detalle', args=[ind_cero.uuid]))
+        self.assertEqual(r_det.status_code, 200)
+        self.assertContains(r_det, 'data-meta-val="0')

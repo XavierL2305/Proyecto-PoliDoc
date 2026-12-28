@@ -493,9 +493,24 @@
           </select>
         </div>
         <div class="form-group" style="margin:0;">
-          <label class="form-label" for="m_ind_meta_val">Valor meta</label>
+          <label class="form-label" for="m_ind_meta_val" id="m_ind_meta_val_lbl">Valor meta</label>
           <input id="m_ind_meta_val" type="number" step="0.01" class="form-input">
         </div>
+      </div>
+      <div class="form-group" id="m_ind_meta_max_wrap" hidden style="margin:0;">
+        <label class="form-label" for="m_ind_meta_val_max">Valor meta máximo (rango)</label>
+        <input id="m_ind_meta_val_max" type="number" step="0.01" class="form-input" placeholder="Ej. 100">
+      </div>
+      <div class="form-group" style="margin:0; padding:.65rem .75rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg);">
+        <label class="form-label" for="m_ind_areas_input" style="font-size:.82rem;">Áreas de medición (opcional — tags)</label>
+        <div id="m_ind_areas_chips" style="display:flex; flex-wrap:wrap; gap:.35rem; margin-bottom:.45rem;"></div>
+        <div style="display:flex; gap:.4rem;">
+          <input id="m_ind_areas_input" type="text" class="form-input" placeholder="Ej. Neurología, Traumatología (Enter o coma)">
+          <button type="button" id="m_ind_areas_add" class="btn btn--ghost btn--sm" title="Agregar área"><i class="fa-solid fa-plus"></i></button>
+        </div>
+        <small style="color:var(--color-muted); display:block; margin-top:.3rem; font-size:.76rem;">
+          Opcional: si esta fórmula se mide en varias áreas o especialidades, agrégalas aquí. Luego podrás ajustar la meta de cada área en la ficha del indicador.
+        </small>
       </div>
       <div class="form-group" style="margin:0;">
         <label class="form-label" for="m_ind_resp">Responsable por defecto</label>
@@ -526,5 +541,5 @@
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/editor.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=10"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=11"></script>
 {% endblock %}

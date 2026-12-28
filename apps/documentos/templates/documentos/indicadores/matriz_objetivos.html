@@ -83,7 +83,22 @@
   {% if depto_sel %}<input type="hidden" name="departamento" value="{{ depto_sel.id }}">{% endif %}
 
   <div class="form-card" style="margin-bottom:1.15rem;">
-    <div class="form-card-header"><h3>Política de la Calidad</h3></div>
+    <div class="form-card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
+      <h3 style="margin:0;">Política de la Calidad</h3>
+      {% if es_admin %}
+      <div style="display:inline-flex; align-items:center; gap:.45rem; flex-wrap:wrap;">
+        <label for="mx_mes_inicio" style="font-size:.8rem; color:var(--color-muted); font-weight:600; margin:0;">
+          <i class="fa-solid fa-calendar-days"></i> Mes de inicio del período:
+        </label>
+        <select id="mx_mes_inicio" name="mes_inicio" class="form-input form-select" style="width:auto; padding:.28rem .55rem; font-size:.82rem;">
+          {% for m_num, m_nom in datos.meses_opciones %}
+          <option value="{{ m_num }}" {% if datos.mes_inicio == m_num %}selected{% endif %}>{{ m_nom }}</option>
+          {% endfor %}
+        </select>
+        <span style="font-size:.73rem; color:var(--color-muted);">(Solo admin · por defecto Ene–Dic)</span>
+      </div>
+      {% endif %}
+    </div>
     <div class="form-card-body">
       <textarea name="politica_calidad" rows="2" class="form-input" {% if not puede_editar_matriz %}readonly{% endif %} placeholder="Escribe la Política de la Calidad aplicable a {{ empresa_sel }}…">{{ datos.politica_calidad }}</textarea>
     </div>
@@ -118,16 +133,19 @@
             {% for f in datos.filas %}
             <tr>
               <td style="min-width:210px;">
-                <a href="{% url 'documentos:indicador_detalle' indicador_uuid=f.indicador.uuid %}?anio={{ anio_sel }}"><strong>{{ f.nombre_indicador }}</strong></a>
+                <a href="{% url 'documentos:indicador_detalle' indicador_uuid=f.indicador.uuid %}?anio={{ anio_sel }}{% if f.area_medicion %}&area={{ f.area_medicion|urlencode }}{% endif %}"><strong>{{ f.nombre_indicador }}</strong></a>
+                {% if f.area_label %}<div style="margin-top:.2rem;"><span class="badge badge--primary" style="font-size:.71rem;"><i class="fa-solid fa-tag"></i> {{ f.area_label }}</span></div>{% endif %}
                 <div style="font-size:.73rem; color:var(--color-muted); margin-top:.15rem;">{{ f.procesos|default:"—" }}</div>
                 <div style="font-size:.72rem; color:var(--color-muted);">{{ f.formula_legible }}</div>
               </td>
-              <td>
+              {% if f.es_primera_fila_indicador %}
+              <td{% if f.total_filas_indicador > 1 %} rowspan="{{ f.total_filas_indicador }}"{% endif %}>
                 <textarea name="obj_gen_{{ f.indicador_id }}" rows="2" class="form-input mx-textarea" {% if not puede_editar_matriz %}readonly{% endif %} placeholder="Objetivo general…">{{ f.objetivo_general }}</textarea>
               </td>
-              <td>
+              <td{% if f.total_filas_indicador > 1 %} rowspan="{{ f.total_filas_indicador }}"{% endif %}>
                 <textarea name="obj_esp_{{ f.indicador_id }}" rows="2" class="form-input mx-textarea" {% if not puede_editar_matriz %}readonly{% endif %} placeholder="Objetivo específico…">{{ f.objetivo_especifico }}</textarea>
               </td>
+              {% endif %}
               <td style="white-space:nowrap; text-align:center;"><strong>{{ f.meta_display|default:"—" }}</strong></td>
               <td style="white-space:nowrap; text-align:center;">{{ f.frecuencia_display }}</td>
               {% for cel in f.meses %}

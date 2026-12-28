@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import subprocess
 import tempfile
 from decimal import Decimal
@@ -27,6 +28,7 @@ from .indicadores_resultados import (
     Indicador_fmt_num,
     MESES_CORTOS,
     MESES_LARGOS,
+    _empresa_por_defecto_indicador,
     _mes_cierre_medicion,
 )
 
@@ -114,7 +116,30 @@ def _convertir_xlsx_bytes_a_pdf(xlsx_bytes: bytes) -> bytes:
                     pass
 
 
-def _obtener_historico_anual(indicador, anio: int, empresa: str = '') -> tuple[list[float | None], dict[str, Any]]:
+def _nombre_hoja_excel_unico(base: str, usados: set[str]) -> str:
+    """Devuelve un nombre de hoja Excel válido (≤31 chars, sin caracteres prohibidos) y único."""
+    limpio = re.sub(r'[\[\]:*?/\\]', ' ', str(base or '').strip())
+    limpio = ' '.join(limpio.split()) or 'SGC-FOR-018'
+    cand = limpio[:31].rstrip() or 'SGC-FOR-018'
+    if cand.lower() not in usados:
+        usados.add(cand.lower())
+        return cand
+    idx = 2
+    while True:
+        suf = f'_{idx}'
+        cand_n = f'{limpio[:31 - len(suf)].rstrip()}{suf}'
+        if cand_n.lower() not in usados:
+            usados.add(cand_n.lower())
+            return cand_n
+        idx += 1
+
+
+def _obtener_historico_anual(
+    indicador,
+    anio: int,
+    empresa: str = '',
+    area_medicion: str = '',
+) -> tuple[list[float | None], dict[str, Any]]:
     from ..models import MedicionIndicador
 
     qs = (
@@ -125,23 +150,43 @@ def _obtener_historico_anual(indicador, anio: int, empresa: str = '') -> tuple[l
     emp = (empresa or '').strip().upper()
     if emp:
         qs = qs.filter(Q(empresa=emp) | Q(empresa=''))
+    area_limpia = str(area_medicion or '').strip()
+    if area_limpia:
+        qs = qs.filter(area_medicion__iexact=area_limpia)
+    else:
+        areas_cfg = indicador.nombres_areas_medicion() if hasattr(indicador, 'nombres_areas_medicion') else []
+        if not areas_cfg:
+            qs = qs.filter(area_medicion='')
     mediciones = list(qs.order_by('periodo_fin', 'id'))
 
     valores: list[float | None] = [None] * 12
+    semaforos: list[str] = [''] * 12
     ultima = mediciones[-1] if mediciones else None
     for med in mediciones:
         idx = _mes_cierre_medicion(med, indicador) - 1
         if 0 <= idx < 12 and med.valor_calculado is not None:
             valores[idx] = float(Decimal(str(med.valor_calculado)).quantize(Decimal('0.01')))
-    return valores, {'ultima': ultima, 'total': len(mediciones)}
+            semaforos[idx] = med.semaforo or ''
+    return valores, {'ultima': ultima, 'total': len(mediciones), 'semaforos': semaforos}
 
 
-def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> bytes:
-    """Genera la ficha oficial ``SGC-FOR-018`` (Indicadores de Gestión) en XLSX."""
-    anio_int = int(anio)
-    valores_mes, info_hist = _obtener_historico_anual(indicador, anio_int, empresa=empresa)
+def _poblar_hoja_sgc_for_018(
+    ws,
+    indicador,
+    anio_int: int,
+    *,
+    empresa: str = '',
+    area_medicion: str = '',
+) -> None:
+    """Rellena una hoja Excel con el formato oficial ``SGC-FOR-018``."""
+    area_limpia = str(area_medicion or '').strip()
+    valores_mes, info_hist = _obtener_historico_anual(
+        indicador, anio_int, empresa=empresa, area_medicion=area_limpia,
+    )
+    semaforos_mes = info_hist['semaforos']
     ultima = info_hist['ultima']
-    alertas = indicador.alertas_estrategicas()
+    alertas = indicador.alertas_estrategicas(area_medicion=area_limpia)
+    cfg_meta = indicador.resolver_config_meta(area_medicion=area_limpia)
 
     uso = indicador.usos_dpr.select_related('documento', 'documento__departamento').order_by('orden', 'id').first()
     depto = getattr(indicador, 'departamento', None)
@@ -152,16 +197,15 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
     )
     depto_txt = f'{depto.codigo} — {depto.nombre}' if depto else '—'
     encabezado_proceso = f'{proceso_txt} / {depto_txt}'
+    if area_limpia:
+        encabezado_proceso = f'{encabezado_proceso} / {area_limpia}'
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = 'SGC-FOR-018'
     ws.views.sheetView[0].showGridLines = True
 
     anchos = {
         'A': 18, 'B': 18, 'C': 16, 'D': 12,
         'E': 18, 'F': 16, 'G': 16, 'H': 4,
-        'I': 14, 'J': 11, 'K': 11, 'L': 11,
+        'I': 14, 'J': 15, 'K': 11, 'L': 11,
         'M': 11, 'N': 11, 'O': 11, 'P': 11,
     }
     for col, width in anchos.items():
@@ -264,7 +308,7 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
     ws['A14'].fill = _FILL_YELLOW
     ws['A14'].font = Font(bold=True, size=9)
     ws['A14'].alignment = Alignment(horizontal='center', vertical='center')
-    ws['A15'] = _celda_segura(indicador.nombre)
+    ws['A15'] = _celda_segura(f'{indicador.nombre} ({area_limpia})' if area_limpia else indicador.nombre)
     ws['A15'].font = Font(bold=True, size=11, color='0F172A')
     ws['A15'].alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
     ws.row_dimensions[15].height = 26
@@ -310,7 +354,7 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
     ws['E17'] = _celda_segura(glosario_txt)
     ws['E17'].font = Font(size=8.5)
     ws['E17'].alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
-    for r in range(17, 21):
+    for r in range(18, 21):
         ws.row_dimensions[r].height = 21
     _aplicar_borde_rango(ws, 1, 16, 7, 20)
 
@@ -332,18 +376,21 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
         u = f' {indicador.unidad}' if indicador.unidad else ''
         estado_txt = f'{Indicador_fmt_num(ultima.valor_calculado)}{u}'
 
+    op_meta = cfg_meta['meta_operador']
+    tendencia_auto = (
+        'Mayor es mejor' if op_meta in ('gte', 'gt')
+        else ('Menor es mejor' if op_meta in ('lte', 'lt')
+              else ('Dentro de rango' if op_meta == 'between' else '—'))
+    )
     for col_l, val_txt in (
         ('A', estado_txt),
-        ('B', indicador.meta_display() or '—'),
-        ('C', indicador.rango_display() or '—'),
-        ('D', indicador.tendencia_esperada or (
-            'Mayor es mejor' if indicador.meta_operador == 'gte'
-            else ('Menor es mejor' if indicador.meta_operador == 'lte' else '—')
-        )),
+        ('B', indicador.meta_display(area_medicion=area_limpia) or '—'),
+        ('C', indicador.rango_display(area_medicion=area_limpia) or '—'),
+        ('D', indicador.tendencia_esperada or tendencia_auto),
     ):
         ws.merge_cells(f'{col_l}22:{col_l}24')
         cell = ws[f'{col_l}22']
-        cell.value = val_txt
+        cell.value = _celda_segura(val_txt)
         cell.font = Font(bold=(col_l in ('A', 'B')), size=9.5)
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
 
@@ -359,9 +406,9 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
         c_lbl.alignment = Alignment(horizontal='center', vertical='center')
         ws.merge_cells(f'F{row_a}:G{row_a}')
         c_val = ws[f'F{row_a}']
-        c_val.value = cond
+        c_val.value = _celda_segura(cond)
         c_val.font = Font(bold=True, size=9)
-        c_val.alignment = Alignment(horizontal='center', vertical='center')
+        c_val.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         ws.row_dimensions[row_a].height = 20
     _aplicar_borde_rango(ws, 1, 21, 7, 24)
 
@@ -416,13 +463,19 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
     ws['I16'].font = Font(bold=True, size=9)
     ws['I16'].alignment = Alignment(horizontal='center', vertical='center')
 
-    ws['I17'] = 'MES'
-    ws['J17'] = 'ESTADO'
+    ws['I17'] = 'FRECUENCIA'
+    ws['J17'] = _celda_segura(f'ESTADO\n{area_limpia.upper()}') if area_limpia else 'ESTADO'
     for ref in ('I17', 'J17'):
         ws[ref].fill = _FILL_YELLOW
         ws[ref].font = Font(bold=True, size=9)
-        ws[ref].alignment = Alignment(horizontal='center', vertical='center')
+        ws[ref].alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    ws.row_dimensions[17].height = 28
 
+    fills_sem = {
+        'verde': _FILL_VERDE_SUAVE,
+        'amarillo': _FILL_AMARILLO_SUAVE,
+        'rojo': _FILL_ROJO_SUAVE,
+    }
     for i, mes_nombre in enumerate(MESES_LARGOS):
         r = 18 + i
         ws[f'I{r}'] = mes_nombre.upper()
@@ -432,7 +485,10 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
         if valores_mes[i] is not None:
             c_val.value = valores_mes[i]
             c_val.number_format = '0.##'
-        c_val.font = Font(size=8.5)
+            fill_m = fills_sem.get(semaforos_mes[i])
+            if fill_m is not None:
+                c_val.fill = fill_m
+        c_val.font = Font(size=8.5, bold=(valores_mes[i] is not None))
         c_val.alignment = Alignment(horizontal='center', vertical='center')
         ws.row_dimensions[r].height = 17
     _aplicar_borde_rango(ws, 9, 16, 10, 29)
@@ -441,7 +497,11 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
     chart = BarChart()
     chart.type = 'col'
     chart.style = 10
-    chart.title = f'{indicador.nombre[:45]} ({anio_int})'
+    chart.title = (
+        f'{indicador.nombre[:36]} — {area_limpia[:18]} ({anio_int})'
+        if area_limpia
+        else f'{indicador.nombre[:45]} ({anio_int})'
+    )
     chart.y_axis.title = indicador.unidad or 'Valor'
     chart.legend = None
     data_ref = Reference(ws, min_col=10, min_row=17, max_row=29)
@@ -452,14 +512,84 @@ def generar_sgc_for_018_xlsx(indicador, anio: int, *, empresa: str = '') -> byte
     chart.height = 8.2
     ws.add_chart(chart, 'K17')
 
+
+def generar_sgc_for_018_xlsx(
+    indicador,
+    anio: int,
+    *,
+    empresa: str = '',
+    area_medicion: str = '',
+    todas_las_areas: bool = False,
+) -> bytes:
+    """Genera la ficha oficial ``SGC-FOR-018`` (Indicadores de Gestión) en XLSX."""
+    anio_int = int(anio)
+    wb = Workbook()
+    usados: set[str] = set()
+    areas = indicador.nombres_areas_medicion() if hasattr(indicador, 'nombres_areas_medicion') else []
+
+    if todas_las_areas and areas:
+        for idx, area_nom in enumerate(areas):
+            ws = wb.active if idx == 0 else wb.create_sheet()
+            ws.title = _nombre_hoja_excel_unico(area_nom, usados)
+            _poblar_hoja_sgc_for_018(ws, indicador, anio_int, empresa=empresa, area_medicion=area_nom)
+    else:
+        area_eff = str(area_medicion or '').strip()
+        if not area_eff and areas:
+            area_eff = areas[0]
+        ws = wb.active
+        ws.title = _nombre_hoja_excel_unico(area_eff or 'SGC-FOR-018', usados)
+        _poblar_hoja_sgc_for_018(ws, indicador, anio_int, empresa=empresa, area_medicion=area_eff)
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
-def generar_sgc_for_018_pdf(indicador, anio: int, *, empresa: str = '') -> bytes:
+def generar_sgc_for_018_consolidado_xlsx(
+    indicadores,
+    anio: int,
+    *,
+    empresa: str = '',
+) -> bytes:
+    """Genera un único libro XLSX con una hoja ``SGC-FOR-018`` por cada indicador y área."""
+    anio_int = int(anio)
+    wb = Workbook()
+    usados: set[str] = set()
+    hojas_creadas = 0
+
+    for ind in indicadores:
+        emp_ind = (empresa or '').strip().upper() or _empresa_por_defecto_indicador(ind)
+        areas = ind.nombres_areas_medicion() if hasattr(ind, 'nombres_areas_medicion') else []
+        for area_nom in (areas or ['']):
+            ws = wb.active if hojas_creadas == 0 else wb.create_sheet()
+            base_nombre = f'{ind.nombre[:18]} {area_nom[:11]}'.strip() if area_nom else ind.nombre[:31]
+            ws.title = _nombre_hoja_excel_unico(base_nombre, usados)
+            _poblar_hoja_sgc_for_018(
+                ws, ind, anio_int, empresa=emp_ind, area_medicion=area_nom,
+            )
+            hojas_creadas += 1
+
+    if hojas_creadas == 0:
+        ws = wb.active
+        ws.title = 'Sin indicadores'
+        ws['A1'] = f'No hay indicadores para exportar ({anio_int}).'
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def generar_sgc_for_018_pdf(
+    indicador,
+    anio: int,
+    *,
+    empresa: str = '',
+    area_medicion: str = '',
+) -> bytes:
     """Genera el PDF oficial ``SGC-FOR-018`` convirtiendo el XLSX vía LibreOffice."""
-    xlsx_bytes = generar_sgc_for_018_xlsx(indicador, anio, empresa=empresa)
+    xlsx_bytes = generar_sgc_for_018_xlsx(
+        indicador, anio, empresa=empresa, area_medicion=area_medicion,
+    )
     return _convertir_xlsx_bytes_a_pdf(xlsx_bytes)
 
 
@@ -517,12 +647,18 @@ def generar_matriz_objetivos_xlsx(datos_matriz: dict[str, Any]) -> bytes:
     ws['C4'].font = Font(bold=True, size=10, color='475569')
     ws['C4'].alignment = Alignment(horizontal='center', vertical='center')
 
+    meses_cabecera = list(datos_matriz.get('meses_cabecera') or MESES_CORTOS)
+    mes_inicio = int(datos_matriz.get('mes_inicio') or 1)
+    if mes_inicio > 1 and meses_cabecera:
+        periodo_lbl = f'{meses_cabecera[0]}–{meses_cabecera[-1]}'
+    else:
+        periodo_lbl = f'AÑO {anio}'
     meta_cells = (
         ('A6', f'Nº DE IDENTIFICACIÓN: {codigo}'),
         ('F6', 'VERSIÓN: 1'),
         ('L6', 'EDICIÓN: 1'),
         ('R6', 'FECHA DE VIGENCIA: 18/03/2025'),
-        ('Y6', f'EMPRESA: {empresa} · AÑO {anio}'),
+        ('Y6', f'EMPRESA: {empresa} · {periodo_lbl}'),
     )
     for ref, txt in meta_cells:
         ws[ref] = txt
@@ -568,7 +704,7 @@ def generar_matriz_objetivos_xlsx(datos_matriz: dict[str, Any]) -> bytes:
         c.font = Font(bold=True, size=8.5)
         c.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
 
-    for m_idx, mes_lbl in enumerate(MESES_CORTOS):
+    for m_idx, mes_lbl in enumerate(meses_cabecera):
         c = ws.cell(row=10, column=17 + m_idx, value=mes_lbl)
         c.fill = _FILL_HEADER
         c.font = Font(bold=True, size=8.5)
@@ -608,12 +744,15 @@ def generar_matriz_objetivos_xlsx(datos_matriz: dict[str, Any]) -> bytes:
         for offset, fila in enumerate(filas):
             r = 11 + offset
             ws.row_dimensions[r].height = 38
+            nombre_celda = fila.get('nombre_indicador') or ''
+            if fila.get('area_label'):
+                nombre_celda = f"{nombre_celda}\n[Área: {fila['area_label']}]"
             pares = (
                 (f'C{r}:D{r}', fila.get('objetivo_general') or ''),
                 (f'E{r}:F{r}', fila.get('objetivo_especifico') or ''),
                 (f'G{r}:H{r}', fila.get('procesos') or ''),
                 (f'I{r}:J{r}', fila.get('responsable') or ''),
-                (f'K{r}:L{r}', fila.get('nombre_indicador') or ''),
+                (f'K{r}:L{r}', nombre_celda),
                 (f'M{r}:N{r}', fila.get('formula_legible') or ''),
             )
             for rng, val in pares:

@@ -202,6 +202,7 @@ urlpatterns = [
     path('indicadores/nuevo/', views_indicadores.indicador_crear, name='indicador_crear'),
     path('indicadores/matriz-objetivos/', views_indicadores.indicadores_matriz_objetivos, name='indicadores_matriz_objetivos'),
     path('indicadores/matriz-objetivos/descargar/<str:formato>/', views_indicadores.indicadores_matriz_descargar, name='indicadores_matriz_descargar'),
+    path('indicadores/sgc-for-018/consolidado/xlsx/', views_indicadores.indicadores_descargar_for_018_consolidado, name='indicadores_for_018_consolidado_xlsx'),
     path('indicadores/<uuid:indicador_uuid>/', views_indicadores.indicador_detalle, name='indicador_detalle'),
     path('indicadores/<uuid:indicador_uuid>/editar/', views_indicadores.indicador_editar, name='indicador_editar'),
     path('indicadores/<uuid:indicador_uuid>/mediciones/guardar/', views_indicadores.api_indicador_medicion_guardar, name='api_indicador_medicion_guardar'),

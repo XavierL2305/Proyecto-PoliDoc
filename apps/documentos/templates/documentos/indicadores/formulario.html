@@ -110,9 +110,27 @@
         </select>
       </div>
       <div class="form-group" style="margin:0;">
-        <label class="form-label" for="ind_meta_val">Valor meta</label>
+        <label class="form-label" for="ind_meta_val" id="ind_meta_val_lbl">Valor meta</label>
         <input id="ind_meta_val" type="number" step="0.01" name="meta_valor" class="form-input" value="{{ valores.meta_valor|default:'' }}">
       </div>
+    </div>
+
+    <div class="form-group" id="ind_meta_max_wrap" {% if valores.meta_operador != 'between' %}hidden{% endif %} style="margin:0; max-width:280px;">
+      <label class="form-label" for="ind_meta_val_max">Valor meta máximo (rango)</label>
+      <input id="ind_meta_val_max" type="number" step="0.01" name="meta_valor_max" class="form-input" value="{{ valores.meta_valor_max|default:'' }}" placeholder="Ej. 100">
+    </div>
+
+    <div class="form-group" style="margin:0; padding:.85rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-bg);">
+      <label class="form-label" for="ind_areas_input"><i class="fa-solid fa-tags"></i> Áreas de medición (opcional — tags)</label>
+      <input type="hidden" name="areas_medicion" id="ind_areas_medicion_json" value="{{ areas_medicion_json|default:'[]' }}">
+      <div id="ind_areas_chips" style="display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:.5rem;"></div>
+      <div style="display:flex; gap:.5rem;">
+        <input id="ind_areas_input" type="text" class="form-input" placeholder="Ej. Neurología, Traumatología (Enter o coma)">
+        <button type="button" id="ind_areas_add" class="btn btn--ghost btn--sm"><i class="fa-solid fa-plus"></i> Agregar</button>
+      </div>
+      <small style="color:var(--color-muted); display:block; margin-top:.3rem;">
+        Permite llevar resultados, semáforo y metas independientes por área bajo la misma fórmula sin duplicar el indicador en el DPR.
+      </small>
     </div>
 
     <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
@@ -290,6 +308,102 @@
     }
   } catch (e) {}
   syncHidden();
+
+  // Control de meta de rango y tags de áreas de medición
+  var metaOpSel = document.getElementById('ind_meta_op');
+  var metaValLbl = document.getElementById('ind_meta_val_lbl');
+  var metaMaxWrap = document.getElementById('ind_meta_max_wrap');
+  function syncMetaMax() {
+    if (!metaOpSel) return;
+    var esRango = metaOpSel.value === 'between';
+    if (metaValLbl) metaValLbl.textContent = esRango ? 'Meta mínima' : 'Valor meta';
+    if (metaMaxWrap) metaMaxWrap.hidden = !esRango;
+  }
+  if (metaOpSel) {
+    metaOpSel.addEventListener('change', syncMetaMax);
+    syncMetaMax();
+  }
+
+  var areasHidden = document.getElementById('ind_areas_medicion_json');
+  var areasChips = document.getElementById('ind_areas_chips');
+  var areasInput = document.getElementById('ind_areas_input');
+  var areasAddBtn = document.getElementById('ind_areas_add');
+  var areasState = [];
+  if (areasHidden && areasChips) {
+    try {
+      var initAreas = JSON.parse(areasHidden.value || '[]');
+      if (Array.isArray(initAreas)) {
+        areasState = initAreas.map(function (a) {
+          return typeof a === 'string'
+            ? { nombre: a, meta_operador: '', meta_valor: null, meta_valor_max: null, umbral_amarillo: null, umbral_amarillo_max: null }
+            : Object.assign({}, a);
+        }).filter(function (a) { return a && a.nombre; });
+      }
+    } catch (e) { areasState = []; }
+
+    function syncAreasHidden() {
+      areasHidden.value = JSON.stringify(areasState);
+    }
+    function renderAreasChips() {
+      areasChips.textContent = '';
+      areasState.forEach(function (a, idx) {
+        var chip = document.createElement('span');
+        chip.className = 'badge badge--secondary';
+        chip.style.cssText = 'display:inline-flex; align-items:center; gap:.35rem; padding:.28rem .55rem; font-size:.8rem;';
+        chip.appendChild(document.createTextNode(a.nombre));
+        var rm = document.createElement('button');
+        rm.type = 'button';
+        rm.style.cssText = 'border:0; background:transparent; color:inherit; cursor:pointer; padding:0; line-height:1; font-weight:700;';
+        rm.textContent = '×';
+        rm.addEventListener('click', function () {
+          areasState.splice(idx, 1);
+          renderAreasChips();
+          syncAreasHidden();
+        });
+        chip.appendChild(rm);
+        areasChips.appendChild(chip);
+      });
+    }
+    function addAreaTag(raw) {
+      String(raw || '').split(',').forEach(function (parte) {
+        var nombre = parte.trim().slice(0, 120);
+        if (!nombre) return;
+        var dup = areasState.some(function (a) { return a.nombre.toLowerCase() === nombre.toLowerCase(); });
+        if (dup || areasState.length >= 50) return;
+        areasState.push({ nombre: nombre, meta_operador: '', meta_valor: null, meta_valor_max: null, umbral_amarillo: null, umbral_amarillo_max: null });
+      });
+      renderAreasChips();
+      syncAreasHidden();
+    }
+    if (areasAddBtn && areasInput) {
+      areasAddBtn.addEventListener('click', function () {
+        addAreaTag(areasInput.value);
+        areasInput.value = '';
+        areasInput.focus();
+      });
+    }
+    if (areasInput) {
+      areasInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ',') {
+          ev.preventDefault();
+          addAreaTag(areasInput.value);
+          areasInput.value = '';
+        }
+      });
+    }
+    var formEl = areasHidden.closest('form');
+    if (formEl) {
+      formEl.addEventListener('submit', function () {
+        if (areasInput && areasInput.value.trim()) {
+          addAreaTag(areasInput.value);
+          areasInput.value = '';
+        }
+        syncAreasHidden();
+      });
+    }
+    renderAreasChips();
+    syncAreasHidden();
+  }
 })();
 </script>
 {% endblock %}

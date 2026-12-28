@@ -53,6 +53,9 @@
     </p>
   </div>
   <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+    <a href="{% url 'documentos:indicadores_for_018_consolidado_xlsx' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="btn btn--ghost btn--sm" title="Descargar todos los indicadores filtrados en un solo archivo Excel SGC-FOR-018">
+      <i class="fa-solid fa-file-excel" style="color:#16A34A;"></i> SGC-FOR-018 XLSX (Todos)
+    </a>
     <a href="{% url 'documentos:indicadores_matriz_objetivos' %}" class="btn btn--ghost btn--sm">
       <i class="fa-solid fa-table-cells"></i> Matriz 6.2 (PTH-FOR-010 / FS-FOR-007)
     </a>
@@ -233,6 +236,7 @@
                   <tr>
                     <td>
                       <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+                      {% if ind.areas_medicion %}<span class="badge badge--secondary" style="margin-top:.2rem;"><i class="fa-solid fa-tags"></i> {{ ind.areas_medicion|length }} área{{ ind.areas_medicion|length|pluralize:"s" }}</span>{% endif %}
                       {% if ind.grupo_total_formulas > 1 %}<span class="badge badge--info" style="margin-top:.2rem;">Fórmula {{ ind.grupo_indice_formula }} de {{ ind.grupo_total_formulas }}</span>{% endif %}
                       {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
                       {% if ind.en_alerta_3_rojos %}<span class="badge badge--danger" style="margin-top:.2rem;"><i class="fa-solid fa-triangle-exclamation"></i> {{ ind.racha_rojos }} rojos · NC</span>
@@ -318,6 +322,7 @@
           <tr>
             <td>
               <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+              {% if ind.areas_medicion %}<span class="badge badge--secondary" style="margin-top:.2rem;"><i class="fa-solid fa-tags"></i> {{ ind.areas_medicion|length }} área{{ ind.areas_medicion|length|pluralize:"s" }}</span>{% endif %}
               {% if ind.grupo_total_formulas > 1 %}<span class="badge badge--info" style="margin-top:.2rem;">Fórmula {{ ind.grupo_indice_formula }} de {{ ind.grupo_total_formulas }}</span>{% endif %}
               {% if ind.departamento %}
               <div style="font-size:.75rem; color:var(--color-muted); margin-top:.15rem;">

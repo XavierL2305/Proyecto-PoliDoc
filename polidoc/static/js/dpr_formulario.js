@@ -409,9 +409,13 @@
         etiqueta_denominador: ind.etiqueta_denominador || '',
         formula_texto: ind.formula_texto || '',
         formula_legible: ind.formula_legible,
+        config_formula: ind.config_formula || {},
         unidad: ind.unidad || '',
         meta_operador: ind.meta_operador || 'none',
         meta_valor: ind.meta_valor !== undefined && ind.meta_valor !== null ? String(ind.meta_valor) : '',
+        meta_valor_max: ind.meta_valor_max !== undefined && ind.meta_valor_max !== null ? String(ind.meta_valor_max) : '',
+        areas_medicion: Array.isArray(ind.areas_medicion) ? ind.areas_medicion.slice() : [],
+        nombres_areas: Array.isArray(ind.nombres_areas) ? ind.nombres_areas.slice() : [],
         meta_display: ind.meta_display || '',
         frecuencia: ind.frecuencia || 'mensual',
         frecuencia_display: ind.frecuencia_display || 'Mensual',
@@ -676,13 +680,87 @@
       }
     }
 
+    var modalAreas = [];
+    var mAreasChips = document.getElementById('m_ind_areas_chips');
+    var mAreasInput = document.getElementById('m_ind_areas_input');
+    var mAreasAddBtn = document.getElementById('m_ind_areas_add');
+
+    function renderModalAreas() {
+      if (!mAreasChips) return;
+      mAreasChips.innerHTML = '';
+      modalAreas.forEach(function (areaObj, idx) {
+        var chip = document.createElement('span');
+        chip.className = 'badge badge--secondary';
+        chip.style.cssText = 'display:inline-flex; align-items:center; gap:.35rem; padding:.25rem .5rem; font-size:.78rem;';
+        chip.appendChild(document.createTextNode(areaObj.nombre));
+        var rm = document.createElement('button');
+        rm.type = 'button';
+        rm.setAttribute('aria-label', 'Quitar ' + areaObj.nombre);
+        rm.style.cssText = 'border:0; background:transparent; color:inherit; cursor:pointer; padding:0; line-height:1; font-weight:700;';
+        rm.textContent = '×';
+        rm.addEventListener('click', function () {
+          modalAreas.splice(idx, 1);
+          renderModalAreas();
+        });
+        chip.appendChild(rm);
+        mAreasChips.appendChild(chip);
+      });
+    }
+
+    function addModalArea(raw) {
+      String(raw || '').split(',').forEach(function (parte) {
+        var nombre = parte.trim().slice(0, 120);
+        if (!nombre) return;
+        var existe = modalAreas.some(function (a) {
+          return a.nombre.toLowerCase() === nombre.toLowerCase();
+        });
+        if (existe || modalAreas.length >= 50) return;
+        modalAreas.push({
+          nombre: nombre,
+          meta_operador: '',
+          meta_valor: null,
+          meta_valor_max: null,
+          umbral_amarillo: null,
+          umbral_amarillo_max: null,
+        });
+      });
+      renderModalAreas();
+    }
+
+    if (mAreasAddBtn && mAreasInput) {
+      mAreasAddBtn.addEventListener('click', function () {
+        addModalArea(mAreasInput.value);
+        mAreasInput.value = '';
+        mAreasInput.focus();
+      });
+    }
+    if (mAreasInput) {
+      mAreasInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ',') {
+          ev.preventDefault();
+          addModalArea(mAreasInput.value);
+          mAreasInput.value = '';
+        }
+      });
+    }
+
     function syncModalMetaInput() {
       var opEl = document.getElementById('m_ind_meta_op');
       var valEl = document.getElementById('m_ind_meta_val');
+      var lblEl = document.getElementById('m_ind_meta_val_lbl');
+      var maxWrap = document.getElementById('m_ind_meta_max_wrap');
+      var maxEl = document.getElementById('m_ind_meta_val_max');
       if (!opEl || !valEl) return;
       var sinMeta = opEl.value === 'none';
+      var esRango = opEl.value === 'between';
       valEl.disabled = sinMeta;
-      valEl.placeholder = sinMeta ? 'Sin meta' : '';
+      valEl.placeholder = sinMeta ? 'Sin meta' : (esRango ? 'Ej. 95' : '');
+      if (lblEl) lblEl.textContent = esRango ? 'Meta mínima' : 'Valor meta';
+      if (maxWrap) maxWrap.hidden = !esRango;
+      if (maxEl) {
+        maxEl.disabled = !esRango;
+        if (!esRango) maxEl.value = '';
+      }
     }
 
     function resetModalFields() {
@@ -696,6 +774,7 @@
         m_ind_unidad: '%',
         m_ind_meta_op: 'none',
         m_ind_meta_val: '',
+        m_ind_meta_val_max: '',
         m_ind_freq: 'mensual',
         m_ind_resp: '',
       };
@@ -703,6 +782,9 @@
         var fn = document.getElementById(fid);
         if (fn) fn.value = defaults[fid];
       });
+      modalAreas = [];
+      if (mAreasInput) mAreasInput.value = '';
+      renderModalAreas();
       cargarConfigFormulaModal({});
     }
 
@@ -755,8 +837,18 @@
       setVal('m_ind_unidad', item.unidad || '');
       setVal('m_ind_meta_op', item.meta_operador || 'none');
       setVal('m_ind_meta_val', item.meta_valor || '');
+      setVal('m_ind_meta_val_max', item.meta_valor_max || '');
       setVal('m_ind_freq', item.frecuencia || 'mensual');
       setVal('m_ind_resp', item.responsable_cargo || '');
+      modalAreas = Array.isArray(item.areas_medicion)
+        ? item.areas_medicion.map(function (a) {
+            return typeof a === 'string'
+              ? { nombre: a, meta_operador: '', meta_valor: null, meta_valor_max: null, umbral_amarillo: null, umbral_amarillo_max: null }
+              : Object.assign({}, a);
+          })
+        : [];
+      if (mAreasInput) mAreasInput.value = '';
+      renderModalAreas();
       cargarConfigFormulaModal(item.config_formula || {});
 
       if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
@@ -812,6 +904,10 @@
           : apiCrearUrl;
         if (!url) return;
 
+        if (mAreasInput && mAreasInput.value.trim()) {
+          addModalArea(mAreasInput.value);
+          mAreasInput.value = '';
+        }
         var payload = {
           nombre: (document.getElementById('m_ind_nombre') || {}).value || '',
           objetivo: (document.getElementById('m_ind_objetivo') || {}).value || '',
@@ -823,6 +919,8 @@
           unidad: (document.getElementById('m_ind_unidad') || {}).value || '',
           meta_operador: (document.getElementById('m_ind_meta_op') || {}).value || 'none',
           meta_valor: (document.getElementById('m_ind_meta_val') || {}).value || '',
+          meta_valor_max: (document.getElementById('m_ind_meta_val_max') || {}).value || '',
+          areas_medicion: modalAreas,
           frecuencia: (document.getElementById('m_ind_freq') || {}).value || 'mensual',
           responsable_cargo: (document.getElementById('m_ind_resp') || {}).value || '',
         };
@@ -876,9 +974,13 @@
                   etiqueta_denominador: ind.etiqueta_denominador || '',
                   formula_texto: ind.formula_texto || '',
                   formula_legible: ind.formula_legible,
+                  config_formula: ind.config_formula || {},
                   unidad: ind.unidad || '',
                   meta_operador: ind.meta_operador || 'none',
                   meta_valor: ind.meta_valor !== undefined && ind.meta_valor !== null ? String(ind.meta_valor) : '',
+                  meta_valor_max: ind.meta_valor_max !== undefined && ind.meta_valor_max !== null ? String(ind.meta_valor_max) : '',
+                  areas_medicion: Array.isArray(ind.areas_medicion) ? ind.areas_medicion.slice() : [],
+                  nombres_areas: Array.isArray(ind.nombres_areas) ? ind.nombres_areas.slice() : [],
                   meta_display: ind.meta_display || '',
                   frecuencia: ind.frecuencia || 'mensual',
                   frecuencia_display: ind.frecuencia_display || 'Mensual',

@@ -40,6 +40,48 @@
     border-bottom:1px solid var(--color-border);
     padding-bottom:0;
   }
+  .ind-areas-bar {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:.45rem;
+    margin:-.25rem 0 1rem;
+  }
+  .ind-area-pill {
+    display:inline-flex;
+    align-items:center;
+    gap:.4rem;
+    padding:.35rem .72rem;
+    border-radius:999px;
+    border:1px solid var(--color-border);
+    background:var(--color-surface);
+    color:var(--color-muted);
+    text-decoration:none;
+    font-size:.8rem;
+    font-weight:600;
+    transition:border-color .15s ease, background .15s ease, color .15s ease;
+  }
+  .ind-area-pill:hover { color:var(--color-text); border-color:var(--color-primary); text-decoration:none; }
+  .ind-area-pill.is-active {
+    background:var(--color-primary);
+    border-color:var(--color-primary);
+    color:#FFFFFF;
+  }
+  .ind-area-pill.is-active .ind-area-meta { color:rgba(255,255,255,.86); }
+  .ind-area-meta { font-size:.73rem; font-weight:500; color:var(--color-muted); }
+  .ind-area-config-row {
+    display:grid;
+    grid-template-columns:minmax(130px, 1.1fr) minmax(150px, 1.2fr) repeat(4, minmax(72px, .7fr));
+    gap:.45rem;
+    align-items:center;
+    padding:.5rem .6rem;
+    border:1px solid var(--color-border);
+    border-radius:var(--radius);
+    background:var(--color-bg);
+  }
+  @media (max-width:960px) {
+    .ind-area-config-row { grid-template-columns:1fr 1fr; }
+  }
   .ind-tab-item {
     display:flex;
     flex-direction:column;
@@ -219,8 +261,12 @@
      data-requiere-den="{% if requiere_denominador %}true{% else %}false{% endif %}"
      data-formula-compuesta="{% if es_formula_compuesta %}true{% else %}false{% endif %}"
      data-unidad="{{ indicador.unidad|default:'' }}"
-     data-meta-val="{{ indicador.meta_valor|default:'' }}"
-     data-umbral-amarillo="{{ indicador.umbral_amarillo|default:'' }}"
+     data-area-medicion="{{ area_activa }}"
+     data-meta-op="{{ config_meta_activa.meta_operador|default:'none' }}"
+     data-meta-val="{{ config_meta_activa.meta_valor|default_if_none:'' }}"
+     data-meta-val-max="{{ config_meta_activa.meta_valor_max|default_if_none:'' }}"
+     data-umbral-amarillo="{{ config_meta_activa.umbral_amarillo|default_if_none:'' }}"
+     data-umbral-amarillo-max="{{ config_meta_activa.umbral_amarillo_max|default_if_none:'' }}"
      data-api-guardar-med="{% url 'documentos:api_indicador_medicion_guardar' indicador_uuid=indicador.uuid %}"
      data-api-eliminar-med-tpl="{% url 'documentos:api_indicador_medicion_eliminar' indicador_uuid=indicador.uuid medicion_id=0 %}"
      data-api-ficha="{% url 'documentos:api_indicador_ficha_018_guardar' indicador_uuid=indicador.uuid %}">
@@ -230,15 +276,17 @@
       <h1 style="font-size:1.35rem; margin:0;">
         <i class="fa-solid fa-chart-line" style="color:var(--color-primary);"></i>
         {{ indicador.nombre }}
+        {% if area_activa %}<span class="badge badge--primary" style="vertical-align:middle; font-size:.75rem; margin-left:.35rem;">{{ area_activa }}</span>{% endif %}
       </h1>
       <p style="color:var(--color-muted); font-size:.85rem; margin:.25rem 0 0;">
         {% if es_formula_compuesta %}Fórmula multivariable{% else %}{{ indicador.get_tipo_calculo_display }}{% endif %} · Frecuencia: <strong>{{ indicador.get_frecuencia_display }}</strong>
-        {% if indicador.meta_display %} · Meta: <strong>{{ indicador.meta_display }}</strong>{% endif %}
-        {% if indicador.departamento %} · Área: <strong>{{ indicador.departamento.codigo }}</strong>{% endif %}
+        {% if meta_display_activa %} · Meta: <strong id="ind-header-meta">{{ meta_display_activa }}</strong>{% else %} · <strong id="ind-header-meta"></strong>{% endif %}
+        {% if indicador.departamento %} · Área org.: <strong>{{ indicador.departamento.codigo }}</strong>{% endif %}
       </p>
     </div>
     <div style="display:flex; gap:.45rem; flex-wrap:wrap; align-items:center;">
       <form method="get" style="display:inline-flex; gap:.35rem; align-items:center; margin:0;">
+        {% if area_activa %}<input type="hidden" name="area" value="{{ area_activa }}">{% endif %}
         <label for="ind-anio-select" style="font-size:.8rem; color:var(--color-muted); font-weight:600;">Año:</label>
         <select id="ind-anio-select" name="anio" class="form-input form-select" style="padding:.32rem .6rem; font-size:.84rem;" onchange="this.form.submit()">
           {% for y in anios_disponibles %}
@@ -246,15 +294,21 @@
           {% endfor %}
         </select>
       </form>
-      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='pdf' %}?anio={{ anio_sel }}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en PDF">
+      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='pdf' %}?anio={{ anio_sel }}{% if area_activa %}&area={{ area_activa|urlencode }}{% endif %}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en PDF">
         <i class="fa-solid fa-file-pdf" style="color:#DC2626;"></i> SGC-FOR-018 PDF
       </a>
-      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='xlsx' %}?anio={{ anio_sel }}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en Excel">
+      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='xlsx' %}?anio={{ anio_sel }}{% if area_activa %}&area={{ area_activa|urlencode }}{% endif %}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en Excel">
         <i class="fa-solid fa-file-excel" style="color:#16A34A;"></i> XLSX
       </a>
+      {% if areas_tabs|length > 1 %}
+      <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='xlsx' %}?anio={{ anio_sel }}&todas_areas=1" class="btn btn--ghost btn--sm" title="Descargar todas las áreas en un solo Excel (1 hoja por área)">
+        <i class="fa-solid fa-layer-group" style="color:#16A34A;"></i> XLSX ({{ areas_tabs|length }} áreas)
+      </a>
+      {% endif %}
       {% if puede_gestionar %}
       <form method="post" action="{% url 'documentos:indicador_abrir_nc' indicador_uuid=indicador.uuid %}" style="margin:0;">
         {% csrf_token %}
+        {% if area_activa %}<input type="hidden" name="area_medicion" value="{{ area_activa }}">{% endif %}
         <button type="submit" class="btn btn--danger btn--sm" title="Iniciar Plan de Acción ante No Conformidad (SGC-FOR-010)">
           <i class="fa-solid fa-triangle-exclamation"></i> Abrir NC (FOR-010)
         </button>
@@ -283,6 +337,22 @@
     {% endfor %}
   </nav>
 
+  {% if areas_tabs %}
+  <!-- Selector de Área de medición (tags configurados) -->
+  <nav class="ind-areas-bar" aria-label="Áreas de medición">
+    <span style="font-size:.78rem; color:var(--color-muted); font-weight:700; margin-right:.15rem;">
+      <i class="fa-solid fa-tags"></i> Área:
+    </span>
+    {% for a in areas_tabs %}
+    <a href="{{ a.url }}" class="ind-area-pill {% if a.es_actual %}is-active{% endif %}" {% if a.es_actual %}aria-current="true"{% endif %}>
+      <span class="ind-tab-dot{% if a.semaforo %} ind-tab-dot--{{ a.semaforo }}{% endif %}" aria-hidden="true"></span>
+      <span>{{ a.nombre }}</span>
+      {% if a.meta_display %}<span class="ind-area-meta">· {{ a.meta_display }}</span>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
   <!-- Banner de Alerta ISO 9001:2015 cl. 10.2 (3 revisiones consecutivas en rojo) -->
   <div id="ind-alert-3-rojos" class="ind-alert-nc" {% if not racha_info.en_alerta %}hidden{% endif %}>
     <div>
@@ -306,6 +376,7 @@
       {% elif puede_gestionar %}
       <form method="post" action="{% url 'documentos:indicador_abrir_nc' indicador_uuid=indicador.uuid %}" style="margin:0;">
         {% csrf_token %}
+        {% if area_activa %}<input type="hidden" name="area_medicion" value="{{ area_activa }}">{% endif %}
         <button type="submit" class="btn btn--danger btn--sm">
           <i class="fa-solid fa-file-circle-plus"></i> Iniciar SGC-FOR-010
         </button>
@@ -325,10 +396,10 @@
       </div>
     </div>
     <div class="ind-kpi-card">
-      <div class="ind-kpi-label">Meta / Rango</div>
+      <div class="ind-kpi-label">Meta / Rango{% if area_activa %} ({{ area_activa }}){% endif %}</div>
       <div class="ind-kpi-val" style="font-size:1.05rem;">
-        {{ indicador.meta_display|default:"Sin meta" }}
-        {% if indicador.rango_display %}<div id="ind-kpi-rango" style="font-size:.78rem; color:var(--color-muted); font-weight:500;">Rango: {{ indicador.rango_display }}</div>{% else %}<div id="ind-kpi-rango" style="font-size:.78rem; color:var(--color-muted); font-weight:500;"></div>{% endif %}
+        <span id="ind-kpi-meta">{{ meta_display_activa|default:"Sin meta" }}</span>
+        {% if rango_display_activo %}<div id="ind-kpi-rango" style="font-size:.78rem; color:var(--color-muted); font-weight:500;">Rango: {{ rango_display_activo }}</div>{% else %}<div id="ind-kpi-rango" style="font-size:.78rem; color:var(--color-muted); font-weight:500;"></div>{% endif %}
       </div>
     </div>
     <div class="ind-kpi-card">
@@ -512,8 +583,32 @@
       <div id="ind-ficha-msg" class="alert" hidden style="margin-bottom:.85rem;"></div>
       <div class="ind-ficha-grid">
         <div class="form-group" style="margin:0;">
-          <label class="form-label" for="f018_umbral">Umbral amarillo (límite de tolerancia)</label>
-          <input id="f018_umbral" type="number" step="0.01" class="form-input" value="{% if indicador.umbral_amarillo is not None %}{{ indicador.umbral_amarillo }}{% endif %}" placeholder="Ej. 90 (si la meta es ≥ 95%)">
+          <label class="form-label" for="f018_meta_op">Criterio de meta base</label>
+          <select id="f018_meta_op" class="form-input form-select">
+            {% for k, lbl in operadores_meta %}
+            <option value="{{ k }}" {% if indicador.meta_operador == k %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0; display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
+          <div>
+            <label class="form-label" for="f018_meta_val" id="f018_meta_val_lbl">{% if indicador.meta_operador == 'between' %}Meta mínima{% else %}Valor meta{% endif %}</label>
+            <input id="f018_meta_val" type="number" step="0.01" class="form-input" value="{% if indicador.meta_valor is not None %}{{ indicador.meta_valor }}{% endif %}" placeholder="Ej. 95">
+          </div>
+          <div id="f018_meta_max_wrap" {% if indicador.meta_operador != 'between' %}hidden{% endif %}>
+            <label class="form-label" for="f018_meta_val_max">Meta máxima</label>
+            <input id="f018_meta_val_max" type="number" step="0.01" class="form-input" value="{% if indicador.meta_valor_max is not None %}{{ indicador.meta_valor_max }}{% endif %}" placeholder="Ej. 100">
+          </div>
+        </div>
+        <div class="form-group" style="margin:0; display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
+          <div>
+            <label class="form-label" for="f018_umbral" id="f018_umbral_lbl">Umbral amarillo</label>
+            <input id="f018_umbral" type="number" step="0.01" class="form-input" value="{% if indicador.umbral_amarillo is not None %}{{ indicador.umbral_amarillo }}{% endif %}" placeholder="Ej. 90">
+          </div>
+          <div id="f018_umbral_max_wrap" {% if indicador.meta_operador != 'between' %}hidden{% endif %}>
+            <label class="form-label" for="f018_umbral_max">Amarillo superior</label>
+            <input id="f018_umbral_max" type="number" step="0.01" class="form-input" value="{% if indicador.umbral_amarillo_max is not None %}{{ indicador.umbral_amarillo_max }}{% endif %}" placeholder="Opcional">
+          </div>
         </div>
         <div class="form-group" style="margin:0;">
           <label class="form-label" for="f018_tendencia">Tendencia esperada</label>
@@ -546,6 +641,18 @@
         <div class="form-group" style="margin:0; grid-column:1 / -1;">
           <label class="form-label" for="f018_impacto">Impacto del resultado</label>
           <textarea id="f018_impacto" rows="2" class="form-input" placeholder="Dónde se observa el efecto del indicador…">{{ indicador.impacto_resultado }}</textarea>
+        </div>
+        <div style="grid-column:1 / -1; padding:.85rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-surface);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem; margin-bottom:.5rem;">
+            <label class="form-label" for="f018_area_input" style="margin:0;"><i class="fa-solid fa-tags"></i> Áreas de medición y Meta por Área (opcional)</label>
+            <small style="color:var(--color-muted); font-size:.76rem;">Configuración separada de la tabla de mediciones</small>
+          </div>
+          <div id="f018_areas_chips" style="display:flex; flex-wrap:wrap; gap:.35rem; margin-bottom:.5rem;"></div>
+          <div style="display:flex; gap:.45rem; margin-bottom:.7rem;">
+            <input id="f018_area_input" type="text" class="form-input" placeholder="Ej. Neurología, Traumatología (Enter o coma)">
+            <button type="button" id="f018_area_add" class="btn btn--ghost btn--sm"><i class="fa-solid fa-plus"></i> Agregar área</button>
+          </div>
+          <div id="f018_areas_metas_list" style="display:grid; gap:.45rem;"></div>
         </div>
       </div>
       <div style="display:flex; justify-content:flex-end; margin-top:1rem;">
@@ -610,8 +717,9 @@
 </div>
 
 {{ serie_grafico|json_script:"ind-serie-grafico-data" }}
+{{ areas_medicion_data|json_script:"ind-areas-medicion-data" }}
 {% endblock %}
 
 {% block extra_js %}
-<script defer src="{% static 'js/indicador_detalle.js' %}?v=3"></script>
+<script defer src="{% static 'js/indicador_detalle.js' %}?v=4"></script>
 {% endblock %}

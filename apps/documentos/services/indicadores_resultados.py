@@ -36,6 +36,56 @@ def codigo_formato_matriz(empresa_codigo: str) -> str:
     return 'FS-FOR-007' if (empresa_codigo or '').strip().upper() == 'FS' else 'PTH-FOR-010'
 
 
+def secuencia_meses_matriz(anio: int, mes_inicio: int = 1) -> list[dict[str, Any]]:
+    """Devuelve los 12 meses consecutivos desde ``mes_inicio`` (ej. ENE..DIC u OCT..SEP)."""
+    anio_int = int(anio)
+    try:
+        mi = int(mes_inicio or 1)
+    except (TypeError, ValueError):
+        mi = 1
+    mi = max(1, min(12, mi))
+    secuencia: list[dict[str, Any]] = []
+    for offset in range(12):
+        mes_total = (mi - 1) + offset
+        anio_m = anio_int + (mes_total // 12)
+        mes_m = (mes_total % 12) + 1
+        etiqueta = (
+            MESES_CORTOS[mes_m - 1]
+            if mi == 1
+            else f'{MESES_CORTOS[mes_m - 1]} {str(anio_m)[-2:]}'
+        )
+        secuencia.append({
+            'anio': anio_m,
+            'mes': mes_m,
+            'etiqueta': etiqueta,
+        })
+    return secuencia
+
+
+def _normalizar_area_para_indicador(
+    indicador,
+    area_medicion: str = '',
+    *,
+    exigir_valida: bool = False,
+) -> str:
+    """Resuelve el nombre canónico del área para ``indicador``."""
+    areas = indicador.nombres_areas_medicion() if hasattr(indicador, 'nombres_areas_medicion') else []
+    raw = str(area_medicion or '').strip()
+    if not areas:
+        if raw and exigir_valida:
+            raise ValueError('Este indicador no tiene áreas de medición configuradas.')
+        return ''
+    if not raw:
+        return '' if exigir_valida else areas[0]
+    raw_low = raw.lower()
+    for nombre in areas:
+        if nombre.lower() == raw_low:
+            return nombre
+    if exigir_valida:
+        raise ValueError(f'El área "{raw}" no está configurada para este indicador.')
+    return areas[0]
+
+
 def periodos_frecuencia(frecuencia: str, anio: int) -> list[dict[str, Any]]:
     """Lista ordenada de períodos válidos de ``anio`` según la frecuencia del indicador."""
     anio_int = int(anio)
@@ -126,7 +176,7 @@ def _es_medicion_roja(medicion) -> bool:
     return medicion.cumple_meta is False
 
 
-def evaluar_racha_rojos(indicador, *, empresa: str = '') -> dict[str, Any]:
+def evaluar_racha_rojos(indicador, *, empresa: str = '', area_medicion: str = '') -> dict[str, Any]:
     """Evalúa la racha final de revisiones consecutivas en rojo (cruza cambio de año)."""
     from ..models import MedicionIndicador, RegistroFormato
 
@@ -134,6 +184,12 @@ def evaluar_racha_rojos(indicador, *, empresa: str = '') -> dict[str, Any]:
     emp_limpia = (empresa or '').strip().upper()
     if emp_limpia:
         qs = qs.filter(empresa=emp_limpia)
+    areas_cfg = indicador.nombres_areas_medicion() if hasattr(indicador, 'nombres_areas_medicion') else []
+    area_eff = _normalizar_area_para_indicador(indicador, area_medicion) if (area_medicion or areas_cfg) else ''
+    if area_eff:
+        qs = qs.filter(area_medicion__iexact=area_eff)
+    else:
+        qs = qs.filter(area_medicion='')
     mediciones = list(qs.order_by('periodo_fin', 'id'))
 
     racha = []
@@ -154,11 +210,18 @@ def evaluar_racha_rojos(indicador, *, empresa: str = '') -> dict[str, Any]:
         .select_related('responsable', 'aprobador')
         .order_by('-creado', '-id')
     )
-    ncs_lista = list(ncs_qs[:20])
-    nc_activa = next(
-        (nc for nc in ncs_lista if nc.estado in ('borrador', 'en_revision')),
-        None,
-    )
+    area_low = area_eff.lower()
+    nc_activa = None
+    for nc in ncs_qs.filter(estado__in=('borrador', 'en_revision')).iterator():
+        if str((nc.respuestas or {}).get('area_medicion') or '').strip().lower() == area_low:
+            nc_activa = nc
+            break
+    ncs_lista = []
+    for nc in ncs_qs.iterator():
+        if str((nc.respuestas or {}).get('area_medicion') or '').strip().lower() == area_low:
+            ncs_lista.append(nc)
+            if len(ncs_lista) >= 20:
+                break
     en_alerta = len(racha) >= 3
     return {
         'racha_rojos': len(racha),
@@ -167,12 +230,15 @@ def evaluar_racha_rojos(indicador, *, empresa: str = '') -> dict[str, Any]:
         'mediciones_racha': racha,
         'nc_activa': nc_activa,
         'ncs_historial': ncs_lista,
+        'area_medicion': area_eff,
     }
 
 
-def _notificar_alerta_3_rojos(indicador, racha_info: dict[str, Any]) -> None:
+def _notificar_alerta_3_rojos(indicador, racha_info: dict[str, Any], area_medicion: str = '') -> None:
     """Envía notificación interna al jefe del departamento y a SGC (sin duplicar no leídas)."""
     try:
+        from urllib.parse import quote
+
         from django.contrib.auth.models import User
         from autenticacion.models import Notificacion
 
@@ -189,12 +255,16 @@ def _notificar_alerta_3_rojos(indicador, racha_info: dict[str, Any]) -> None:
         if not destinatarios:
             return
 
+        area_txt = str(area_medicion or '').strip()
         url_accion = reverse('documentos:indicador_detalle', args=[indicador.uuid])
+        if area_txt:
+            url_accion = f'{url_accion}?area={quote(area_txt)}'
         periodos_txt = ', '.join(
             f'{m.periodo_fin.strftime("%m/%Y")}' for m in racha_info.get('mediciones_racha', [])[-3:]
         )
+        etiqueta_ind = f'{indicador.nombre} ({area_txt})' if area_txt else indicador.nombre
         mensaje = (
-            f'Alerta ISO 9001:2015 (cl. 10.2): el indicador "{indicador.nombre}" acumula '
+            f'Alerta ISO 9001:2015 (cl. 10.2): el indicador "{etiqueta_ind}" acumula '
             f'{racha_info["racha_rojos"]} revisiones consecutivas en ROJO ({periodos_txt}). '
             'Se recomienda abrir un Plan de Acción ante No Conformidad (SGC-FOR-010).'
         )
@@ -210,7 +280,7 @@ def _notificar_alerta_3_rojos(indicador, racha_info: dict[str, Any]) -> None:
         nuevas = [
             Notificacion(
                 usuario_id=uid,
-                titulo=f'Alerta 3 rojos: {indicador.nombre}'[:180],
+                titulo=f'Alerta 3 rojos: {etiqueta_ind}'[:180],
                 mensaje=mensaje,
                 tipo='sistema',
                 url_accion=url_accion,
@@ -236,6 +306,7 @@ def registrar_medicion_periodo(
     valor_directo=None,
     valores_variables=None,
     empresa: str = '',
+    area_medicion: str = '',
     documento_dpr=None,
     observaciones: str = '',
 ):
@@ -253,6 +324,12 @@ def registrar_medicion_periodo(
         num_per_int = int(numero_periodo)
     except (TypeError, ValueError) as exc:
         raise ValueError('Número de período inválido.') from exc
+
+    area_eff = _normalizar_area_para_indicador(
+        indicador,
+        area_medicion,
+        exigir_valida=bool(str(area_medicion or '').strip()),
+    )
 
     periodos = {p['numero']: p for p in periodos_frecuencia(indicador.frecuencia, anio_int)}
     periodo_info = periodos.get(num_per_int)
@@ -306,7 +383,7 @@ def registrar_medicion_periodo(
         emp_eff = _empresa_por_defecto_indicador(indicador)
 
     obs_limpia = (str(observaciones) if observaciones is not None else '').strip()[:1500]
-    estado_previo = evaluar_racha_rojos(indicador, empresa=emp_eff)
+    estado_previo = evaluar_racha_rojos(indicador, empresa=emp_eff, area_medicion=area_eff)
 
     try:
         with transaction.atomic():
@@ -315,6 +392,7 @@ def registrar_medicion_periodo(
                 empresa=emp_eff,
                 anio=anio_int,
                 numero_periodo=num_per_int,
+                area_medicion=area_eff,
                 defaults={
                     'periodo_inicio': periodo_info['periodo_inicio'],
                     'periodo_fin': periodo_info['periodo_fin'],
@@ -329,13 +407,13 @@ def registrar_medicion_periodo(
     except InvalidOperation as exc:
         raise ValueError('El resultado calculado excede el rango numérico permitido.') from exc
 
-    racha_info = evaluar_racha_rojos(indicador, empresa=emp_eff)
+    racha_info = evaluar_racha_rojos(indicador, empresa=emp_eff, area_medicion=area_eff)
     if racha_info['requiere_nc'] and not estado_previo['en_alerta']:
-        _notificar_alerta_3_rojos(indicador, racha_info)
+        _notificar_alerta_3_rojos(indicador, racha_info, area_medicion=area_eff)
     return medicion, racha_info
 
 
-def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = ''):
+def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '', area_medicion: str = ''):
     """Crea un borrador de ``RegistroFormato`` ``SGC-FOR-010`` prellenado desde el indicador."""
     from ..models import Formato, RegistroFormato
 
@@ -346,7 +424,8 @@ def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '
             'no está cargado o activo en el sistema.'
         )
 
-    racha_info = evaluar_racha_rojos(indicador, empresa=empresa)
+    area_eff = _normalizar_area_para_indicador(indicador, area_medicion)
+    racha_info = evaluar_racha_rojos(indicador, empresa=empresa, area_medicion=area_eff)
     anio_actual = timezone.localdate().year
     prefijo = f'NC-IND-{anio_actual}-'
     with transaction.atomic():
@@ -373,9 +452,12 @@ def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '
         partes_origen.append(f'{primer_uso.documento.codigo} {primer_uso.documento.nombre}')
     if depto:
         partes_origen.append(f'{depto.codigo} — {depto.nombre}')
+    if area_eff:
+        partes_origen.append(f'Área: {area_eff}')
     proceso_origen = ' / '.join(partes_origen) if partes_origen else 'Indicadores de Gestión SGC'
 
-    meta_txt = indicador.meta_display() or 'Sin meta definida'
+    etiqueta_ind = f'{indicador.nombre} ({area_eff})' if area_eff else indicador.nombre
+    meta_txt = indicador.meta_display(area_medicion=area_eff) or 'Sin meta definida'
     if racha_info['mediciones_racha']:
         unidad = (indicador.unidad or '').strip()
         detalle_meds = '; '.join(
@@ -384,7 +466,7 @@ def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '
             for m in racha_info['mediciones_racha']
         )
         descripcion_nc = (
-            f'Incumplimiento reiterado del indicador "{indicador.nombre}" '
+            f'Incumplimiento reiterado del indicador "{etiqueta_ind}" '
             f'(Meta: {meta_txt}). Se registraron {racha_info["racha_rojos"]} revisiones '
             f'consecutivas en estado ROJO: {detalle_meds}. '
             'Corresponde análisis de causa raíz y plan de acción correctiva conforme a '
@@ -392,7 +474,7 @@ def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '
         )
     else:
         descripcion_nc = (
-            f'No conformidad asociada al desempeño del indicador "{indicador.nombre}" '
+            f'No conformidad asociada al desempeño del indicador "{etiqueta_ind}" '
             f'(Meta: {meta_txt}). Describa la desviación detectada y la evidencia de soporte.'
         )
 
@@ -403,6 +485,7 @@ def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '
         'descripcion_nc': descripcion_nc,
         'deteccion': ['otros'],
         'lider_equipo': (usuario.get_full_name() or usuario.username) if usuario else '',
+        'area_medicion': area_eff,
     }
 
     registro = RegistroFormato.objects.create(
@@ -412,7 +495,7 @@ def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '
         formato_edicion=formato.edicion or '',
         contexto_tipo='indicador',
         contexto_id=str(indicador.uuid),
-        titulo=f'NC Indicador: {indicador.nombre}'[:200],
+        titulo=f'NC Indicador: {etiqueta_ind}'[:200],
         descripcion=descripcion_nc[:500],
         fecha=timezone.localdate(),
         responsable=usuario,
@@ -496,20 +579,34 @@ def obtener_datos_matriz_objetivos(
             | Q(usos_dpr__documento__empresa=emp)
         ).distinct()
 
+    mes_inicio = (
+        matriz.mes_inicio
+        if matriz is not None and 1 <= (matriz.mes_inicio or 1) <= 12
+        else 1
+    )
+    sec_meses = secuencia_meses_matriz(anio_int, mes_inicio)
+    anios_consulta = sorted({s['anio'] for s in sec_meses})
+
     indicadores = list(qs_ind.order_by('departamento__nombre', 'nombre', 'id'))
     ind_ids = [i.id for i in indicadores]
 
-    meds_por_ind: dict[int, list[Any]] = {}
+    meds_por_clave: dict[tuple[int, str, int, int], Any] = {}
     if ind_ids:
+        q_anios = Q()
+        for ay in anios_consulta:
+            q_anios |= Q(anio=ay) | Q(anio__isnull=True, periodo_fin__year=ay)
         qs_meds = (
             MedicionIndicador.objects
             .filter(indicador_id__in=ind_ids)
-            .filter(Q(anio=anio_int) | Q(anio__isnull=True, periodo_fin__year=anio_int))
+            .filter(q_anios)
             .filter(Q(empresa=emp) | Q(empresa=''))
             .order_by('periodo_fin', 'id')
         )
         for m in qs_meds:
-            meds_por_ind.setdefault(m.indicador_id, []).append(m)
+            ay = m.anio if m.anio is not None else m.periodo_fin.year
+            mes_m = _mes_cierre_medicion(m, None)
+            area_k = (m.area_medicion or '').strip().lower()
+            meds_por_clave[(m.indicador_id, area_k, ay, mes_m)] = m
 
     filas: list[dict[str, Any]] = []
     for idx, ind in enumerate(indicadores, start=1):
@@ -523,50 +620,67 @@ def obtener_datos_matriz_objetivos(
         if not proc_parts and ind.departamento:
             proc_parts = [f'{ind.departamento.codigo} — {ind.departamento.nombre}']
 
-        meses: list[dict[str, Any]] = [
-            {'mes': m, 'etiqueta': MESES_CORTOS[m - 1], 'valor': None, 'valor_fmt': '', 'semaforo': ''}
-            for m in range(1, 13)
-        ]
-        for med in meds_por_ind.get(ind.id, []):
-            mes_idx = _mes_cierre_medicion(med, ind) - 1
-            if 0 <= mes_idx < 12:
-                meses[mes_idx] = {
-                    'mes': mes_idx + 1,
-                    'etiqueta': MESES_CORTOS[mes_idx],
-                    'valor': float(med.valor_calculado) if med.valor_calculado is not None else None,
-                    'valor_fmt': Indicador_fmt_num(med.valor_calculado),
-                    'semaforo': med.semaforo or '',
-                }
+        areas_lista = ind.nombres_areas_medicion() or ['']
+        total_areas = len(areas_lista)
+        for idx_a, area_nom in enumerate(areas_lista):
+            area_k = area_nom.strip().lower()
+            meses: list[dict[str, Any]] = []
+            for s in sec_meses:
+                med = meds_por_clave.get((ind.id, area_k, s['anio'], s['mes']))
+                if med is not None:
+                    meses.append({
+                        'mes': s['mes'],
+                        'anio': s['anio'],
+                        'etiqueta': s['etiqueta'],
+                        'valor': float(med.valor_calculado) if med.valor_calculado is not None else None,
+                        'valor_fmt': Indicador_fmt_num(med.valor_calculado),
+                        'semaforo': med.semaforo or '',
+                    })
+                else:
+                    meses.append({
+                        'mes': s['mes'],
+                        'anio': s['anio'],
+                        'etiqueta': s['etiqueta'],
+                        'valor': None,
+                        'valor_fmt': '',
+                        'semaforo': '',
+                    })
 
-        valores_serie = [cell['valor'] for cell in meses if cell['valor'] is not None]
-        filas.append({
-            'orden': fm.orden if fm else idx,
-            'indicador': ind,
-            'indicador_id': ind.id,
-            'objetivo_general': fm.objetivo_general if fm else '',
-            'objetivo_especifico': fm.objetivo_especifico if fm else '',
-            'procesos': ' / '.join(proc_parts),
-            'responsable': ind.responsable_cargo or (
-                usos[0].responsable_efectivo if usos else ''
-            ),
-            'nombre_indicador': ind.nombre,
-            'formula_legible': ind.formula_legible(),
-            'meta_display': ind.meta_display(),
-            'frecuencia_display': ind.get_frecuencia_display(),
-            'unidad': ind.unidad,
-            'meses': meses,
-            'valores_serie': valores_serie,
-        })
+            valores_serie = [cell['valor'] for cell in meses if cell['valor'] is not None]
+            filas.append({
+                'orden': fm.orden if fm else idx,
+                'indicador': ind,
+                'indicador_id': ind.id,
+                'area_medicion': area_nom,
+                'area_label': area_nom,
+                'es_primera_fila_indicador': idx_a == 0,
+                'total_filas_indicador': total_areas,
+                'objetivo_general': fm.objetivo_general if fm else '',
+                'objetivo_especifico': fm.objetivo_especifico if fm else '',
+                'procesos': ' / '.join(proc_parts),
+                'responsable': ind.responsable_cargo or (
+                    usos[0].responsable_efectivo if usos else ''
+                ),
+                'nombre_indicador': ind.nombre,
+                'formula_legible': ind.formula_legible(),
+                'meta_display': ind.meta_display(area_medicion=area_nom),
+                'frecuencia_display': ind.get_frecuencia_display(),
+                'unidad': ind.unidad,
+                'meses': meses,
+                'valores_serie': valores_serie,
+            })
 
     return {
         'codigo_formato': codigo_fmt,
         'anio': anio_int,
+        'mes_inicio': mes_inicio,
         'empresa': emp,
         'departamento': departamento,
         'matriz': matriz,
         'politica_calidad': matriz.politica_calidad if matriz else '',
         'filas': filas,
-        'meses_cabecera': MESES_CORTOS,
+        'meses_cabecera': [s['etiqueta'] for s in sec_meses],
+        'meses_opciones': [(i, MESES_LARGOS[i - 1]) for i in range(1, 13)],
     }
 
 
@@ -778,16 +892,19 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
     ):
         meds_por_ind.setdefault(med.indicador_id, []).append(med)
 
-    nc_activas_uuids: set[str] = set(
-        RegistroFormato.objects
-        .filter(
-            formato_codigo='SGC-FOR-010',
-            contexto_tipo='indicador',
-            contexto_id__in=uuids,
-            estado__in=('borrador', 'en_revision'),
+    nc_activas_claves: set[tuple[str, str]] = {
+        (str(ctx_id), str((resp or {}).get('area_medicion') or '').strip().lower())
+        for ctx_id, resp in (
+            RegistroFormato.objects
+            .filter(
+                formato_codigo='SGC-FOR-010',
+                contexto_tipo='indicador',
+                contexto_id__in=uuids,
+                estado__in=('borrador', 'en_revision'),
+            )
+            .values_list('contexto_id', 'respuestas')
         )
-        .values_list('contexto_id', flat=True)
-    )
+    }
 
     verde = amarillo = rojo = sin_medicion = 0
     en_racha_critica = pendientes_medir = fichas_incompletas = 0
@@ -825,15 +942,42 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
         else:
             sin_medicion += 1
 
-        # Racha consecutiva en rojo (sin NC activa -> crítica)
-        racha_rojos = 0
-        for m in reversed(meds_eff):
-            if _es_medicion_roja(m):
-                racha_rojos += 1
-            else:
-                break
-        tiene_nc_activa = str(ind.uuid) in nc_activas_uuids
-        racha_critica = racha_rojos >= 3 and not tiene_nc_activa
+        # Racha consecutiva en rojo (sin NC activa -> crítica). Si hay áreas, evalúa NC por área.
+        from urllib.parse import quote
+
+        areas_ind = ind.nombres_areas_medicion()
+        area_critica = ''
+        if areas_ind:
+            racha_rojos = 0
+            racha_critica_max = 0
+            meds_por_area: dict[str, list] = {}
+            for m in meds_eff:
+                meds_por_area.setdefault((m.area_medicion or '').strip().lower(), []).append(m)
+            for area_nom in areas_ind:
+                area_low = area_nom.strip().lower()
+                lista_a = meds_por_area.get(area_low, [])
+                r_a = 0
+                for m in reversed(lista_a):
+                    if _es_medicion_roja(m):
+                        r_a += 1
+                    else:
+                        break
+                if r_a > racha_rojos:
+                    racha_rojos = r_a
+                tiene_nc_area = (str(ind.uuid), area_low) in nc_activas_claves
+                if r_a >= 3 and not tiene_nc_area and r_a > racha_critica_max:
+                    racha_critica_max = r_a
+                    area_critica = area_nom
+            racha_critica = racha_critica_max >= 3
+        else:
+            racha_rojos = 0
+            for m in reversed(meds_eff):
+                if _es_medicion_roja(m):
+                    racha_rojos += 1
+                else:
+                    break
+            tiene_nc_activa = (str(ind.uuid), '') in nc_activas_claves
+            racha_critica = racha_rojos >= 3 and not tiene_nc_activa
         if racha_critica:
             en_racha_critica += 1
             uuids_racha_critica.append(str(ind.uuid))
@@ -863,7 +1007,7 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
             prioridad = (0, -racha_rojos, ind.nombre.lower())
             accion_label = 'Abrir NC'
             accion_tono = 'danger'
-            accion_url = url_det
+            accion_url = f'{url_det}?area={quote(area_critica)}' if area_critica else url_det
         elif sem_ultimo == 'rojo':
             prioridad = (1, -racha_rojos, ind.nombre.lower())
             accion_label = 'Revisar rojo'

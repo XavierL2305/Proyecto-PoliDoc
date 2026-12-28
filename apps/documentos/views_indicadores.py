@@ -214,6 +214,110 @@ def _auditar_indicador(request, ind, accion, detalles=None):
         logger.error('Auditoría indicador %s (%s): %s', accion, ind.nombre, exc)
 
 
+def _parse_decimal_opt_err(raw, etiqueta):
+    if raw in (None, ''):
+        return None, None
+    try:
+        dec = Decimal(str(raw).strip().replace(',', '.'))
+        if not dec.is_finite() or abs(dec) >= Decimal('10000000000'):
+            return None, f'{etiqueta} debe ser un número finito válido.'
+        return dec, None
+    except (InvalidOperation, ValueError, TypeError):
+        return None, f'{etiqueta} debe ser numérico.'
+
+
+def _validar_config_meta_y_umbrales(
+    meta_op,
+    meta_val,
+    meta_val_max,
+    umbral_am,
+    umbral_am_max,
+    *,
+    prefijo='',
+):
+    errores = []
+    if meta_op == 'between':
+        if meta_val is None or meta_val_max is None:
+            errores.append(f'{prefijo}Para meta de rango debes indicar mínimo y máximo.')
+        elif meta_val >= meta_val_max:
+            errores.append(f'{prefijo}El mínimo del rango debe ser menor que el máximo.')
+        if umbral_am is not None and meta_val is not None and umbral_am >= meta_val:
+            errores.append(f'{prefijo}El umbral amarillo inferior debe ser menor que el mínimo del rango.')
+        if umbral_am_max is not None and meta_val_max is not None and umbral_am_max <= meta_val_max:
+            errores.append(f'{prefijo}El umbral amarillo superior debe ser mayor que el máximo del rango.')
+    elif meta_op in ('gte', 'gt'):
+        if meta_val is None:
+            errores.append(f'{prefijo}Debes indicar el valor de la meta para el criterio seleccionado.')
+        elif umbral_am is not None and umbral_am >= meta_val:
+            op_lbl = '≥' if meta_op == 'gte' else '>'
+            errores.append(f'{prefijo}Para metas "{op_lbl}", el umbral amarillo debe ser menor que la meta.')
+    elif meta_op in ('lte', 'lt'):
+        if meta_val is None:
+            errores.append(f'{prefijo}Debes indicar el valor de la meta para el criterio seleccionado.')
+        elif umbral_am is not None and umbral_am <= meta_val:
+            op_lbl = '≤' if meta_op == 'lte' else '<'
+            errores.append(f'{prefijo}Para metas "{op_lbl}", el umbral amarillo debe ser mayor que la meta.')
+    elif meta_op == 'eq':
+        if meta_val is None:
+            errores.append(f'{prefijo}Debes indicar el valor de la meta para el criterio seleccionado.')
+        elif umbral_am is not None and umbral_am < 0:
+            errores.append(f'{prefijo}Para metas "igual (=)", la tolerancia amarilla debe ser mayor o igual a 0.')
+    return errores
+
+
+def _validar_y_extraer_areas_medicion(raw_areas):
+    """Parsea y valida ``areas_medicion`` (JSON string o lista)."""
+    errores = []
+    if raw_areas in (None, ''):
+        return [], []
+    if isinstance(raw_areas, str):
+        raw_strip = raw_areas.strip()
+        if not raw_strip:
+            return [], []
+        try:
+            raw_list = json.loads(raw_strip)
+        except (TypeError, ValueError):
+            return [], ['Las áreas de medición no tienen un formato JSON válido.']
+    elif isinstance(raw_areas, list):
+        raw_list = raw_areas
+    else:
+        return [], ['Las áreas de medición deben ser una lista.']
+
+    if not isinstance(raw_list, list):
+        return [], ['Las áreas de medición deben ser una lista.']
+
+    ops_validos = {c[0] for c in Indicador.META_OPERADOR_CHOICES}
+    # Validar errores numéricos y coherencia por área antes de normalizar
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        nombre = str(item.get('nombre') or '').strip()[:120]
+        if not nombre:
+            continue
+        meta_op = str(item.get('meta_operador') or '').strip().lower()
+        if meta_op in ('', 'inherit', 'none'):
+            continue
+        if meta_op not in ops_validos:
+            errores.append(f'Área "{nombre}": criterio de meta no válido.')
+            continue
+        mv, e1 = _parse_decimal_opt_err(item.get('meta_valor'), f'Área "{nombre}": meta')
+        mvx, e2 = _parse_decimal_opt_err(item.get('meta_valor_max'), f'Área "{nombre}": meta máxima')
+        ua, e3 = _parse_decimal_opt_err(item.get('umbral_amarillo'), f'Área "{nombre}": umbral amarillo')
+        uax, e4 = _parse_decimal_opt_err(item.get('umbral_amarillo_max'), f'Área "{nombre}": umbral amarillo superior')
+        for e in (e1, e2, e3, e4):
+            if e:
+                errores.append(e)
+        if not (e1 or e2 or e3 or e4):
+            errores.extend(
+                _validar_config_meta_y_umbrales(
+                    meta_op, mv, mvx, ua, uax, prefijo=f'Área "{nombre}": ',
+                )
+            )
+    if errores:
+        return [], errores
+    return Indicador.normalizar_areas_medicion(raw_list), []
+
+
 def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
     errores = []
     nombre = str(data.get('nombre') or '').strip()[:255]
@@ -232,16 +336,40 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
     if meta_op not in {c[0] for c in Indicador.META_OPERADOR_CHOICES}:
         meta_op = 'none'
 
-    meta_val_raw = data.get('meta_valor')
-    meta_val = None
-    if meta_val_raw not in (None, ''):
-        try:
-            meta_val = Decimal(str(meta_val_raw).strip())
-            if not meta_val.is_finite():
-                errores.append('El valor meta debe ser un número finito.')
-                meta_val = None
-        except (InvalidOperation, ValueError, TypeError):
-            errores.append('El valor meta debe ser numérico.')
+    meta_val, err_mv = _parse_decimal_opt_err(data.get('meta_valor'), 'El valor meta')
+    if err_mv:
+        errores.append(err_mv)
+    meta_val_max, err_mvx = _parse_decimal_opt_err(data.get('meta_valor_max'), 'El valor meta máximo')
+    if err_mvx:
+        errores.append(err_mvx)
+
+    tiene_umb = 'umbral_amarillo' in data
+    tiene_umb_max = 'umbral_amarillo_max' in data
+    if tiene_umb:
+        umbral_am, err_ua = _parse_decimal_opt_err(data.get('umbral_amarillo'), 'El umbral amarillo')
+        if err_ua:
+            errores.append(err_ua)
+    else:
+        umbral_am = instancia.umbral_amarillo if instancia is not None else None
+    if tiene_umb_max:
+        umbral_am_max, err_uax = _parse_decimal_opt_err(data.get('umbral_amarillo_max'), 'El umbral amarillo superior')
+        if err_uax:
+            errores.append(err_uax)
+    else:
+        umbral_am_max = instancia.umbral_amarillo_max if instancia is not None else None
+
+    if meta_op != 'none' and not (err_mv or err_mvx):
+        errores.extend(
+            _validar_config_meta_y_umbrales(
+                meta_op, meta_val, meta_val_max, umbral_am, umbral_am_max,
+            )
+        )
+
+    if 'areas_medicion' in data:
+        areas_limpias, err_areas = _validar_y_extraer_areas_medicion(data.get('areas_medicion'))
+        errores.extend(err_areas)
+    else:
+        areas_limpias = Indicador.normalizar_areas_medicion(instancia.areas_medicion) if instancia is not None else []
 
     frecuencia = str(data.get('frecuencia') or 'mensual').strip().lower()
     if frecuencia not in {c[0] for c in Indicador.FRECUENCIA_CHOICES}:
@@ -318,6 +446,10 @@ def _validar_y_extraer_indicador(data, *, instancia=None, usuario=None):
         'unidad': unidad,
         'meta_operador': meta_op,
         'meta_valor': meta_val if meta_op != 'none' else None,
+        'meta_valor_max': meta_val_max if meta_op == 'between' else None,
+        'umbral_amarillo': umbral_am if meta_op != 'none' else None,
+        'umbral_amarillo_max': umbral_am_max if meta_op == 'between' else None,
+        'areas_medicion': areas_limpias,
         'frecuencia': frecuencia,
         'responsable_cargo': responsable_cargo,
         'departamento': departamento,
@@ -333,8 +465,9 @@ def _recalcular_mediciones_indicador(ind):
             m.valor_numerador,
             m.valor_denominador,
             valores_variables=m.valores_variables,
+            area_medicion=m.area_medicion,
         )
-        nuevo_sem = ind.evaluar_semaforo(calc)
+        nuevo_sem = ind.evaluar_semaforo(calc, area_medicion=m.area_medicion)
         if m.valor_calculado != calc or m.cumple_meta != cumple or m.semaforo != nuevo_sem:
             m.valor_calculado = calc
             m.cumple_meta = cumple
@@ -605,6 +738,7 @@ def indicador_crear(request):
         'modo': 'crear',
         'valores': valores,
         'config_formula_json': valores.get('config_formula') or '{}',
+        'areas_medicion_json': valores.get('areas_medicion') or '[]',
         'es_admin': es_admin,
         'departamentos': deptos_sel,
         'tipos_calculo': Indicador.TIPO_CALCULO_CHOICES,
@@ -662,11 +796,13 @@ def indicador_editar(request, indicador_uuid):
             'unidad': ind.unidad,
             'meta_operador': ind.meta_operador,
             'meta_valor': str(ind.meta_valor) if ind.meta_valor is not None else '',
+            'meta_valor_max': str(ind.meta_valor_max) if ind.meta_valor_max is not None else '',
             'frecuencia': ind.frecuencia,
             'responsable_cargo': ind.responsable_cargo,
             'departamento': str(ind.departamento_id or ''),
             'activo': ind.activo,
             'config_formula': json.dumps(ind.config_formula or {}, ensure_ascii=False),
+            'areas_medicion': json.dumps(ind.normalizar_areas_medicion(ind.areas_medicion), ensure_ascii=False),
         }
 
     return render(request, 'documentos/indicadores/formulario.html', {
@@ -674,6 +810,7 @@ def indicador_editar(request, indicador_uuid):
         'indicador': ind,
         'valores': valores,
         'config_formula_json': valores.get('config_formula') or json.dumps(ind.config_formula or {}, ensure_ascii=False),
+        'areas_medicion_json': valores.get('areas_medicion') or json.dumps(ind.normalizar_areas_medicion(ind.areas_medicion), ensure_ascii=False),
         'es_admin': es_admin,
         'departamentos': deptos_sel,
         'tipos_calculo': Indicador.TIPO_CALCULO_CHOICES,
@@ -741,8 +878,26 @@ def indicador_detalle(request, indicador_uuid):
         else:
             mediciones_qs = mediciones_qs.filter(documento_dpr__departamento_id__in=permitidos)
 
+    from urllib.parse import quote
+
+    areas_norm = ind.normalizar_areas_medicion(ind.areas_medicion)
+    areas_nombres = [a['nombre'] for a in areas_norm]
+    raw_area = (request.GET.get('area') or '').strip()
+    area_activa = ''
+    if areas_nombres:
+        if raw_area:
+            match = next((n for n in areas_nombres if n.lower() == raw_area.lower()), None)
+            area_activa = match or areas_nombres[0]
+        else:
+            area_activa = areas_nombres[0]
+
     empresa_default = _empresa_por_defecto_indicador(ind)
-    mediciones_anio_qs = mediciones_qs.filter(
+    mediciones_area_qs = mediciones_qs
+    if area_activa:
+        mediciones_area_qs = mediciones_area_qs.filter(area_medicion__iexact=area_activa)
+    else:
+        mediciones_area_qs = mediciones_area_qs.filter(area_medicion='')
+    mediciones_anio_qs = mediciones_area_qs.filter(
         Q(anio=anio_sel) | Q(anio__isnull=True, periodo_fin__year=anio_sel)
     )
     if empresa_default:
@@ -794,7 +949,7 @@ def indicador_detalle(request, indicador_uuid):
             'semaforo': med.semaforo if med else '',
         })
 
-    racha_info = evaluar_racha_rojos(ind, empresa=empresa_default)
+    racha_info = evaluar_racha_rojos(ind, empresa=empresa_default, area_medicion=area_activa)
     if permitidos is not None and not es_propietario_depto:
         from .services.registros import registros_visibles
 
@@ -806,7 +961,36 @@ def indicador_detalle(request, indicador_uuid):
         ]
         if racha_info['nc_activa'] and racha_info['nc_activa'].id not in visibles_ids:
             racha_info['nc_activa'] = None
-    ultima_med = mediciones_qs.first()
+    ultima_med = mediciones_area_qs.first()
+
+    # Pestañas por área de medición (con último semáforo y meta propia)
+    areas_tabs = []
+    if areas_nombres:
+        ult_por_area = {}
+        qs_ult_areas = mediciones_qs
+        if empresa_default:
+            qs_ult_areas = qs_ult_areas.filter(Q(empresa=empresa_default) | Q(empresa=''))
+        for ma in qs_ult_areas.order_by('-periodo_fin', '-id'):
+            k_a = (ma.area_medicion or '').strip().lower()
+            if k_a and k_a not in ult_por_area:
+                ult_por_area[k_a] = ma
+        base_det_url = reverse('documentos:indicador_detalle', args=[ind.uuid])
+        for a_nom in areas_nombres:
+            u_a = ult_por_area.get(a_nom.lower())
+            sem_a = u_a.semaforo if u_a else ''
+            areas_tabs.append({
+                'nombre': a_nom,
+                'es_actual': a_nom.lower() == area_activa.lower(),
+                'meta_display': ind.meta_display(area_medicion=a_nom),
+                'semaforo': sem_a,
+                'url': f'{base_det_url}?anio={anio_sel}&area={quote(a_nom)}',
+            })
+
+    config_meta_activa = ind.resolver_config_meta(area_medicion=area_activa)
+    meta_display_activa = ind.meta_display(area_medicion=area_activa)
+    rango_display_activo = ind.rango_display(area_medicion=area_activa)
+    alertas_estrategicas = ind.alertas_estrategicas(area_medicion=area_activa)
+
     grupo_inds = list(
         _qs_indicadores_visibles(request.user)
         .filter(
@@ -852,17 +1036,24 @@ def indicador_detalle(request, indicador_uuid):
 
     return render(request, 'documentos/indicadores/detalle.html', {
         'indicador': ind,
+        'area_activa': area_activa,
+        'areas_tabs': areas_tabs,
+        'areas_medicion_data': areas_norm,
+        'config_meta_activa': config_meta_activa,
+        'meta_display_activa': meta_display_activa,
+        'rango_display_activo': rango_display_activo,
+        'operadores_meta': Indicador.META_OPERADOR_CHOICES,
         'formulas_grupo': formulas_grupo,
         'hermanos_mismo_nombre': hermanos_mismo_nombre,
         'variables_medicion': variables_medicion,
         'es_formula_compuesta': es_formula_compuesta,
         'usos': usos_qs.order_by('documento__codigo'),
-        'mediciones': mediciones_qs[:25],
+        'mediciones': mediciones_area_qs[:25],
         'anio_sel': anio_sel,
         'anios_disponibles': anios_disponibles,
         'periodos_grid': periodos_grid,
         'serie_grafico': serie_grafico,
-        'alertas_estrategicas': ind.alertas_estrategicas(),
+        'alertas_estrategicas': alertas_estrategicas,
         'racha_info': racha_info,
         'ultima_medicion': ultima_med,
         'empresa_default': empresa_default,
@@ -1059,6 +1250,7 @@ def api_indicador_medicion_guardar(request, indicador_uuid):
             valor_directo=payload.get('valor_directo'),
             valores_variables=payload.get('valores_variables'),
             empresa=payload.get('empresa') or '',
+            area_medicion=payload.get('area_medicion') or '',
             observaciones=payload.get('observaciones') or '',
         )
     except ValueError as exc:
@@ -1070,6 +1262,7 @@ def api_indicador_medicion_guardar(request, indicador_uuid):
             'medicion_id': med.id,
             'anio': med.anio,
             'numero_periodo': med.numero_periodo,
+            'area_medicion': med.area_medicion,
             'valor_calculado': str(med.valor_calculado),
             'semaforo': med.semaforo,
         },
@@ -1080,6 +1273,7 @@ def api_indicador_medicion_guardar(request, indicador_uuid):
             'id': med.id,
             'anio': med.anio,
             'numero_periodo': med.numero_periodo,
+            'area_medicion': med.area_medicion,
             'valor_numerador': str(med.valor_numerador) if med.valor_numerador is not None else '',
             'valor_denominador': str(med.valor_denominador) if med.valor_denominador is not None else '',
             'valores_variables': med.valores_variables or {},
@@ -1107,16 +1301,30 @@ def api_indicador_medicion_eliminar(request, indicador_uuid, medicion_id):
         return JsonResponse({'ok': False, 'error': 'Solo puedes modificar indicadores de tu departamento.'}, status=403)
 
     med = get_object_or_404(MedicionIndicador, pk=medicion_id, indicador=ind)
-    detalles = {'medicion_id': med.id, 'anio': med.anio, 'numero_periodo': med.numero_periodo}
+    area_med = med.area_medicion
+    emp_med = med.empresa
+    detalles = {
+        'medicion_id': med.id,
+        'anio': med.anio,
+        'numero_periodo': med.numero_periodo,
+        'area_medicion': area_med,
+    }
     med.delete()
     _auditar_indicador(request, ind, 'indicador_medicion_eliminada', detalles=detalles)
-    return JsonResponse({'ok': True, 'racha': _serializar_racha_info(evaluar_racha_rojos(ind))})
+    return JsonResponse({
+        'ok': True,
+        'racha': _serializar_racha_info(
+            evaluar_racha_rojos(ind, empresa=emp_med, area_medicion=area_med)
+        ),
+    })
 
 
 @login_required(login_url='/login/')
 @require_POST
 def api_indicador_ficha_018_guardar(request, indicador_uuid):
-    """Actualiza los metadatos técnicos de SGC-FOR-018 y el umbral amarillo del indicador."""
+    """Actualiza metadatos técnicos SGC-FOR-018, metas/rango, áreas y semáforo."""
+    from django.db import transaction
+
     if not puede_gestionar_indicadores(request.user):
         return JsonResponse({'ok': False, 'error': 'Sin permisos.'}, status=403)
 
@@ -1128,53 +1336,100 @@ def api_indicador_ficha_018_guardar(request, indicador_uuid):
     if err_parse:
         return JsonResponse({'ok': False, 'error': err_parse}, status=400)
 
-    raw_umbral = payload.get('umbral_amarillo')
-    if raw_umbral in (None, ''):
-        umbral_dec = None
+    ops_validos = {c[0] for c in Indicador.META_OPERADOR_CHOICES}
+    if 'meta_operador' in payload:
+        meta_op = str(payload.get('meta_operador') or 'none').strip().lower()
+        if meta_op not in ops_validos:
+            return JsonResponse({'ok': False, 'error': 'Criterio de meta no válido.'}, status=400)
     else:
-        try:
-            umbral_dec = Decimal(str(raw_umbral).strip().replace(',', '.'))
-            if not umbral_dec.is_finite() or abs(umbral_dec) >= Decimal('10000000000'):
-                raise InvalidOperation()
-        except (InvalidOperation, ValueError, TypeError):
-            return JsonResponse({'ok': False, 'error': 'El umbral amarillo debe ser un número válido.'}, status=400)
+        meta_op = ind.meta_operador
 
-    if umbral_dec is not None and ind.meta_valor is not None and ind.meta_operador != 'none':
-        if ind.meta_operador == 'gte' and umbral_dec >= ind.meta_valor:
-            return JsonResponse(
-                {'ok': False, 'error': 'Para metas "mayor o igual (≥)", el umbral amarillo debe ser menor que la meta.'},
-                status=400,
-            )
-        if ind.meta_operador == 'lte' and umbral_dec <= ind.meta_valor:
-            return JsonResponse(
-                {'ok': False, 'error': 'Para metas "menor o igual (≤)", el umbral amarillo debe ser mayor que la meta.'},
-                status=400,
-            )
-        if ind.meta_operador == 'eq' and umbral_dec < 0:
-            return JsonResponse(
-                {'ok': False, 'error': 'Para metas "igual (=)", la tolerancia amarilla debe ser mayor o igual a 0.'},
-                status=400,
-            )
+    if 'meta_valor' in payload:
+        meta_val, err_mv = _parse_decimal_opt_err(payload.get('meta_valor'), 'El valor meta')
+        if err_mv:
+            return JsonResponse({'ok': False, 'error': err_mv}, status=400)
+    else:
+        meta_val = ind.meta_valor
+
+    if 'meta_valor_max' in payload:
+        meta_val_max, err_mvx = _parse_decimal_opt_err(payload.get('meta_valor_max'), 'El valor meta máximo')
+        if err_mvx:
+            return JsonResponse({'ok': False, 'error': err_mvx}, status=400)
+    else:
+        meta_val_max = ind.meta_valor_max
+
+    if 'umbral_amarillo' in payload:
+        umbral_dec, err_ua = _parse_decimal_opt_err(payload.get('umbral_amarillo'), 'El umbral amarillo')
+        if err_ua:
+            return JsonResponse({'ok': False, 'error': err_ua}, status=400)
+    else:
+        umbral_dec = ind.umbral_amarillo
+
+    if 'umbral_amarillo_max' in payload:
+        umbral_max_dec, err_uax = _parse_decimal_opt_err(payload.get('umbral_amarillo_max'), 'El umbral amarillo superior')
+        if err_uax:
+            return JsonResponse({'ok': False, 'error': err_uax}, status=400)
+    else:
+        umbral_max_dec = ind.umbral_amarillo_max
+
+    errores_meta = _validar_config_meta_y_umbrales(
+        meta_op, meta_val, meta_val_max, umbral_dec, umbral_max_dec,
+    )
+    if errores_meta:
+        return JsonResponse({'ok': False, 'error': errores_meta[0]}, status=400)
+
+    areas_actualizadas = None
+    if 'areas_medicion' in payload:
+        areas_actualizadas, err_areas = _validar_y_extraer_areas_medicion(payload.get('areas_medicion'))
+        if err_areas:
+            return JsonResponse({'ok': False, 'error': err_areas[0]}, status=400)
+
+    renombres = payload.get('renombres_areas') if isinstance(payload.get('renombres_areas'), dict) else {}
 
     from .services.indicadores_resultados import (
         _empresa_por_defecto_indicador,
+        _normalizar_area_para_indicador,
         evaluar_completitud_ficha_018,
         evaluar_racha_rojos,
     )
 
-    ind.umbral_amarillo = umbral_dec
-    ind.objetivo_que = str(payload.get('objetivo_que') or '').strip()[:2000]
-    ind.objetivo_como = str(payload.get('objetivo_como') or '').strip()[:2000]
-    ind.objetivo_para_que = str(payload.get('objetivo_para_que') or '').strip()[:2000]
-    ind.glosario = str(payload.get('glosario') or '').strip()[:3000]
-    ind.fuente_datos = str(payload.get('fuente_datos') or '').strip()[:300]
-    ind.impacto_resultado = str(payload.get('impacto_resultado') or '').strip()[:2000]
-    ind.tendencia_esperada = str(payload.get('tendencia_esperada') or '').strip()[:250]
-    ind.responsable_planes_accion = str(payload.get('responsable_planes_accion') or '').strip()[:200]
-    ind.save()
+    with transaction.atomic():
+        ind.meta_operador = meta_op
+        ind.meta_valor = meta_val if meta_op != 'none' else None
+        ind.meta_valor_max = meta_val_max if meta_op == 'between' else None
+        ind.umbral_amarillo = umbral_dec if meta_op != 'none' else None
+        ind.umbral_amarillo_max = umbral_max_dec if meta_op == 'between' else None
+        if areas_actualizadas is not None:
+            ind.areas_medicion = areas_actualizadas
+            nombres_nuevos = {a['nombre'].lower(): a['nombre'] for a in areas_actualizadas}
+            for viejo_raw, nuevo_raw in renombres.items():
+                viejo = str(viejo_raw or '').strip()
+                nuevo = str(nuevo_raw or '').strip()
+                if not viejo or not nuevo or viejo.lower() == nuevo.lower():
+                    continue
+                canon = nombres_nuevos.get(nuevo.lower())
+                if not canon:
+                    continue
+                if MedicionIndicador.objects.filter(indicador=ind, area_medicion__iexact=canon).exists():
+                    continue
+                MedicionIndicador.objects.filter(
+                    indicador=ind, area_medicion__iexact=viejo,
+                ).update(area_medicion=canon)
 
-    _recalcular_mediciones_indicador(ind)
+        ind.objetivo_que = str(payload.get('objetivo_que') or '').strip()[:2000]
+        ind.objetivo_como = str(payload.get('objetivo_como') or '').strip()[:2000]
+        ind.objetivo_para_que = str(payload.get('objetivo_para_que') or '').strip()[:2000]
+        ind.glosario = str(payload.get('glosario') or '').strip()[:3000]
+        ind.fuente_datos = str(payload.get('fuente_datos') or '').strip()[:300]
+        ind.impacto_resultado = str(payload.get('impacto_resultado') or '').strip()[:2000]
+        ind.tendencia_esperada = str(payload.get('tendencia_esperada') or '').strip()[:250]
+        ind.responsable_planes_accion = str(payload.get('responsable_planes_accion') or '').strip()[:200]
+        ind.save()
+
+        _recalcular_mediciones_indicador(ind)
+
     emp_eff = str(payload.get('empresa') or '').strip().upper() or _empresa_por_defecto_indicador(ind)
+    area_eff = _normalizar_area_para_indicador(ind, payload.get('area_medicion') or '')
     try:
         anio_req = int(payload.get('anio') or timezone.localdate().year)
     except (TypeError, ValueError):
@@ -1184,6 +1439,10 @@ def api_indicador_ficha_018_guardar(request, indicador_uuid):
     ).filter(Q(anio=anio_req) | Q(anio__isnull=True, periodo_fin__year=anio_req))
     if emp_eff:
         meds_sem_qs = meds_sem_qs.filter(Q(empresa=emp_eff) | Q(empresa=''))
+    if area_eff:
+        meds_sem_qs = meds_sem_qs.filter(area_medicion__iexact=area_eff)
+    else:
+        meds_sem_qs = meds_sem_qs.filter(area_medicion='')
     mediciones_semaforo = {
         str(m.numero_periodo or m.periodo_fin.month): m.semaforo
         for m in meds_sem_qs
@@ -1192,10 +1451,15 @@ def api_indicador_ficha_018_guardar(request, indicador_uuid):
     _auditar_indicador(request, ind, 'indicador_ficha_018_actualizada')
     return JsonResponse({
         'ok': True,
-        'rango_display': ind.rango_display(),
-        'alertas': ind.alertas_estrategicas(),
+        'meta_display': ind.meta_display(area_medicion=area_eff),
+        'rango_display': ind.rango_display(area_medicion=area_eff),
+        'alertas': ind.alertas_estrategicas(area_medicion=area_eff),
         'mediciones_semaforo': mediciones_semaforo,
-        'racha': _serializar_racha_info(evaluar_racha_rojos(ind, empresa=emp_eff)),
+        'areas_medicion': ind.normalizar_areas_medicion(ind.areas_medicion),
+        'area_activa': area_eff,
+        'racha': _serializar_racha_info(
+            evaluar_racha_rojos(ind, empresa=emp_eff, area_medicion=area_eff)
+        ),
         'ficha_018': evaluar_completitud_ficha_018(ind),
     })
 
@@ -1204,6 +1468,7 @@ def api_indicador_ficha_018_guardar(request, indicador_uuid):
 @require_GET
 def indicador_descargar_for_018(request, indicador_uuid, formato):
     """Genera y descarga la ficha oficial SGC-FOR-018 en XLSX o PDF."""
+    import re
     from .services.indicadores_export import generar_sgc_for_018_pdf, generar_sgc_for_018_xlsx
 
     if not puede_acceder_indicadores(request.user):
@@ -1225,24 +1490,148 @@ def indicador_descargar_for_018(request, indicador_uuid, formato):
     except (TypeError, ValueError):
         anio = timezone.localdate().year
 
-    from .services.indicadores_resultados import _empresa_por_defecto_indicador
+    from .services.indicadores_resultados import (
+        _empresa_por_defecto_indicador,
+        _normalizar_area_para_indicador,
+    )
 
     emp_eff = _empresa_por_defecto_indicador(ind)
+    todas_areas = request.GET.get('todas_areas') in ('1', 'true', 'si')
+    area_req = (request.GET.get('area') or '').strip()
+    area_eff = '' if todas_areas else _normalizar_area_para_indicador(ind, area_req)
     try:
         if fmt == 'xlsx':
-            contenido = generar_sgc_for_018_xlsx(ind, anio, empresa=emp_eff)
+            contenido = generar_sgc_for_018_xlsx(
+                ind, anio, empresa=emp_eff, area_medicion=area_eff, todas_las_areas=todas_areas,
+            )
             ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         else:
-            contenido = generar_sgc_for_018_pdf(ind, anio, empresa=emp_eff)
+            contenido = generar_sgc_for_018_pdf(
+                ind, anio, empresa=emp_eff, area_medicion=area_eff,
+            )
             ctype = 'application/pdf'
     except Exception as exc:  # noqa: BLE001
         logger.error('Error exportando SGC-FOR-018 (%s) de %s: %s', fmt, ind.uuid, exc)
         messages.error(request, f'No se pudo generar SGC-FOR-018 en {fmt.upper()}.')
         return redirect('documentos:indicador_detalle', indicador_uuid=ind.uuid)
 
-    _auditar_indicador(request, ind, f'indicador_export_for_018_{fmt}', detalles={'anio': anio})
+    _auditar_indicador(
+        request, ind, f'indicador_export_for_018_{fmt}',
+        detalles={'anio': anio, 'area': area_eff, 'todas_areas': todas_areas},
+    )
+    if todas_areas and fmt == 'xlsx':
+        fname = f'SGC-FOR-018_{ind.uuid}_{anio}_todas_areas.xlsx'
+    elif area_eff:
+        slug_area = re.sub(r'[^A-Za-z0-9_-]+', '_', area_eff).strip('_')[:30]
+        fname = f'SGC-FOR-018_{ind.uuid}_{slug_area}_{anio}.{fmt}'
+    else:
+        fname = f'SGC-FOR-018_{ind.uuid}_{anio}.{fmt}'
     resp = HttpResponse(contenido, content_type=ctype)
-    resp['Content-Disposition'] = f'attachment; filename="SGC-FOR-018_{ind.uuid}_{anio}.{fmt}"'
+    resp['Content-Disposition'] = f'attachment; filename="{fname}"'
+    return resp
+
+
+@login_required(login_url='/login/')
+@require_GET
+def indicadores_descargar_for_018_consolidado(request):
+    """Exporta en un solo XLSX todas las fichas SGC-FOR-018 visibles (con sus áreas)."""
+    from .services.indicadores_export import generar_sgc_for_018_consolidado_xlsx
+    from .services.indicadores_resultados import q_ficha_018_incompleta
+
+    if not puede_acceder_indicadores(request.user):
+        messages.error(request, 'Solo los jefes de departamento pueden acceder a SGC-FOR-018.')
+        return redirect('documentos:mis_documentos')
+
+    ve_todos_deptos = _es_admin(request.user) or _es_jefe_gg(request.user)
+    empresas_list = list(empresas_activas()) if ve_todos_deptos else []
+    q = (request.GET.get('q') or '').strip()
+    frecuencia_f = (request.GET.get('frecuencia') or '').strip()
+    tipo_f = (request.GET.get('tipo_calculo') or '').strip()
+    estado_f = (request.GET.get('estado') or 'activos').strip()
+    ficha_f = (request.GET.get('ficha') or '').strip().lower()
+    empresa_f = (request.GET.get('empresa') or '').strip() if ve_todos_deptos else ''
+    depto_f = (request.GET.get('departamento') or '').strip() if ve_todos_deptos else ''
+
+    try:
+        anio = int(request.GET.get('anio') or timezone.localdate().year)
+        if anio < 2020 or anio > 2100:
+            anio = timezone.localdate().year
+    except (TypeError, ValueError):
+        anio = timezone.localdate().year
+
+    qs = (
+        _qs_indicadores_visibles(request.user)
+        .select_related('departamento', 'departamento__empresa')
+        .prefetch_related('usos_dpr__documento')
+    )
+    if estado_f == 'activos':
+        qs = qs.filter(activo=True)
+    elif estado_f == 'inactivos':
+        qs = qs.filter(activo=False)
+    if ficha_f == 'incompleta':
+        qs = qs.filter(q_ficha_018_incompleta())
+    elif ficha_f == 'completa':
+        qs = qs.exclude(q_ficha_018_incompleta())
+    if q:
+        qs = qs.filter(
+            Q(nombre__icontains=q)
+            | Q(objetivo__icontains=q)
+            | Q(responsable_cargo__icontains=q)
+            | Q(etiqueta_numerador__icontains=q)
+            | Q(etiqueta_denominador__icontains=q)
+            | Q(formula_texto__icontains=q)
+            | Q(usos_dpr__documento__codigo__icontains=q)
+            | Q(departamento__codigo__icontains=q)
+            | Q(departamento__nombre__icontains=q)
+            | Q(departamento__empresa__codigo__icontains=q)
+            | Q(departamento__empresa__nombre__icontains=q)
+        ).distinct()
+    if frecuencia_f:
+        qs = qs.filter(frecuencia=frecuencia_f)
+    if tipo_f:
+        qs = qs.filter(tipo_calculo=tipo_f)
+    if ve_todos_deptos and empresa_f:
+        if empresa_f == 'sin_empresa':
+            qs = qs.filter(
+                Q(departamento__isnull=True) | Q(departamento__empresa__isnull=True)
+            )
+        elif empresa_f.isdigit():
+            emp_id_int = int(empresa_f)
+            emp_obj = next((e for e in empresas_list if e.id == emp_id_int), None)
+            if emp_obj is not None:
+                qs = qs.filter(
+                    Q(departamento__empresa_id=emp_id_int)
+                    | (
+                        Q(departamento__isnull=True)
+                        & Q(usos_dpr__documento__empresa=emp_obj.codigo)
+                    )
+                ).distinct()
+            else:
+                qs = qs.filter(departamento__empresa_id=emp_id_int)
+    if ve_todos_deptos and depto_f.isdigit():
+        depto_id_int = int(depto_f)
+        qs = qs.filter(
+            Q(departamento_id=depto_id_int)
+            | Q(usos_dpr__documento__departamento_id=depto_id_int)
+        ).distinct()
+
+    indicadores = list(qs.order_by('departamento__empresa__orden', 'departamento__nombre', 'nombre', 'id'))
+    if not indicadores:
+        messages.warning(request, 'No hay indicadores para exportar con los filtros seleccionados.')
+        return redirect('documentos:indicadores_lista')
+
+    try:
+        contenido = generar_sgc_for_018_consolidado_xlsx(indicadores, anio)
+    except Exception as exc:  # noqa: BLE001
+        logger.error('Error exportando SGC-FOR-018 consolidado: %s', exc)
+        messages.error(request, 'No se pudo generar el archivo consolidado SGC-FOR-018.')
+        return redirect('documentos:indicadores_lista')
+
+    resp = HttpResponse(
+        contenido,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    resp['Content-Disposition'] = f'attachment; filename="SGC-FOR-018_consolidado_{anio}.xlsx"'
     return resp
 
 
@@ -1264,9 +1653,13 @@ def indicador_abrir_nc(request, indicador_uuid):
         messages.error(request, 'Solo puedes abrir No Conformidades para indicadores de tu departamento.')
         return redirect('documentos:indicadores_lista')
 
+    area_req = (request.POST.get('area_medicion') or request.GET.get('area') or '').strip()
     try:
         registro = crear_nc_sgc_for_010_desde_indicador(
-            ind, request.user, empresa=_empresa_por_defecto_indicador(ind),
+            ind,
+            request.user,
+            empresa=_empresa_por_defecto_indicador(ind),
+            area_medicion=area_req,
         )
     except ValueError as exc:
         messages.error(request, str(exc))
@@ -1274,7 +1667,11 @@ def indicador_abrir_nc(request, indicador_uuid):
 
     _auditar_indicador(
         request, ind, 'indicador_nc_abierta',
-        detalles={'registro_uuid': str(registro.uuid), 'nc_numero': (registro.respuestas or {}).get('nc_numero', '')},
+        detalles={
+            'registro_uuid': str(registro.uuid),
+            'nc_numero': (registro.respuestas or {}).get('nc_numero', ''),
+            'area_medicion': (registro.respuestas or {}).get('area_medicion', ''),
+        },
     )
     messages.success(
         request,
@@ -1349,7 +1746,17 @@ def indicadores_matriz_objetivos(request):
         )
         matriz.politica_calidad = (request.POST.get('politica_calidad') or '').strip()[:4000]
         matriz.actualizado_por = request.user
-        matriz.save(update_fields=['politica_calidad', 'actualizado_por', 'actualizado'])
+        update_fields = ['politica_calidad', 'actualizado_por', 'actualizado']
+        if _es_admin(request.user) and 'mes_inicio' in request.POST:
+            raw_mi = (request.POST.get('mes_inicio') or '').strip()
+            try:
+                mi_int = int(raw_mi)
+                if 1 <= mi_int <= 12:
+                    matriz.mes_inicio = mi_int
+                    update_fields.append('mes_inicio')
+            except (TypeError, ValueError):
+                pass
+        matriz.save(update_fields=update_fields)
 
         datos_alcance = obtener_datos_matriz_objetivos(anio, emp, departamento=depto_sel)
         ids_permitidos = {f['indicador_id'] for f in datos_alcance['filas']}
@@ -1385,6 +1792,7 @@ def indicadores_matriz_objetivos(request):
         'anios_disponibles': anios_disp,
         'empresa_sel': emp,
         'depto_sel': depto_sel,
+        'es_admin': _es_admin(request.user),
         've_todos_deptos': ve_todos,
         'empresas_disponibles': empresas_disp,
         'departamentos_visibles': deptos_visibles,
