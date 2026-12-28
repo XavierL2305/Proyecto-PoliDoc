@@ -65,7 +65,13 @@
 }
 
 .btn--primary:hover {
-  background-color: var(--color-primary);
+  background-color: #004375;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .btn--primary:hover {
+  background-color: #1D4ED8;
+  color: #FFFFFF;
 }
 
 .btn--secondary {
@@ -75,6 +81,7 @@
 
 .btn--secondary:hover {
   background-color: var(--color-secondary-hover);
+  color: #FFFFFF;
 }
 
 .btn--danger {
@@ -84,6 +91,7 @@
 
 .btn--danger:hover {
   background-color: #DC2626;
+  color: #FFFFFF;
 }
 
 .btn--success {
@@ -93,6 +101,7 @@
 
 .btn--success:hover {
   background-color: #059669;
+  color: #FFFFFF;
 }
 
 .btn--ghost {
@@ -104,6 +113,7 @@
 .btn--ghost:hover {
   background-color: var(--color-bg);
   border-color: var(--color-muted);
+  color: var(--color-text);
 }
 
 .btn--outline {
