@@ -37,6 +37,9 @@
   .dpr-modal-head { display:flex; justify-content:space-between; align-items:center; padding:1rem 1.25rem; border-bottom:1px solid var(--color-border); }
   .dpr-modal-body { padding:1.15rem 1.25rem; display:grid; gap:.85rem; }
   .dpr-modal-foot { display:flex; justify-content:flex-end; gap:.5rem; padding:.85rem 1.25rem; border-top:1px solid var(--color-border); }
+  .dpr-area-meta-row { display:grid; grid-template-columns:minmax(110px, 1.1fr) minmax(145px, 1.15fr) minmax(80px, .85fr) auto; gap:.35rem; align-items:center; padding:.4rem .5rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-surface); }
+  .dpr-area-meta-row.is-rango { grid-template-columns:minmax(110px, 1.1fr) minmax(145px, 1.15fr) minmax(72px, .7fr) minmax(72px, .7fr) auto; }
+  @media (max-width:640px) { .dpr-area-meta-row, .dpr-area-meta-row.is-rango { grid-template-columns:1fr 1fr; } }
   .depto-tags { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; }
   .depto-tag { display:inline-flex; align-items:center; gap:.375rem; padding:.375rem .75rem; font-size:.8125rem; font-weight:500; background:var(--color-primary-light); color:var(--color-primary); border-radius:50px; transition:all var(--transition); }
   .depto-tag-remove { display:flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:50%; background:none; border:none; cursor:pointer; color:inherit; font-size:.75rem; transition:background var(--transition); }
@@ -508,8 +511,9 @@
           <input id="m_ind_areas_input" type="text" class="form-input" placeholder="Ej. Neurología, Traumatología (Enter o coma)">
           <button type="button" id="m_ind_areas_add" class="btn btn--ghost btn--sm" title="Agregar área"><i class="fa-solid fa-plus"></i></button>
         </div>
+        <div id="m_ind_areas_metas" style="display:grid; gap:.4rem; margin-top:.55rem;"></div>
         <small style="color:var(--color-muted); display:block; margin-top:.3rem; font-size:.76rem;">
-          Opcional: si esta fórmula se mide en varias áreas o especialidades, agrégalas aquí. Luego podrás ajustar la meta de cada área en la ficha del indicador.
+          Opcional: agrega cada área o especialidad y, si su meta cambia, ajusta su criterio y valor aquí mismo (si lo dejas en «Heredar meta base», usará la meta general).
         </small>
       </div>
       <div class="form-group" style="margin:0;">
@@ -541,5 +545,5 @@
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/editor.js' %}?v=5"></script>
 <script defer src="{% static 'js/organigrama/app.js' %}?v=6"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=11"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=13"></script>
 {% endblock %}

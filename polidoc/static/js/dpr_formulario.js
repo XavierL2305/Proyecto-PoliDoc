@@ -684,26 +684,108 @@
     var mAreasChips = document.getElementById('m_ind_areas_chips');
     var mAreasInput = document.getElementById('m_ind_areas_input');
     var mAreasAddBtn = document.getElementById('m_ind_areas_add');
+    var mAreasMetas = document.getElementById('m_ind_areas_metas');
+    var OPS_MODAL_AREA = [
+      ['', 'Heredar meta base'],
+      ['gte', 'Mayor o igual (≥)'],
+      ['gt', 'Mayor que (>)'],
+      ['lte', 'Menor o igual (≤)'],
+      ['lt', 'Menor que (<)'],
+      ['eq', 'Igual (=)'],
+      ['between', 'Rango (mín ≤ x ≤ máx)'],
+      ['none', 'Sin meta'],
+    ];
 
     function renderModalAreas() {
-      if (!mAreasChips) return;
-      mAreasChips.innerHTML = '';
+      if (mAreasChips) {
+        mAreasChips.innerHTML = '';
+        mAreasChips.style.display = mAreasMetas ? 'none' : 'flex';
+      }
+      if (!mAreasMetas) return;
+      mAreasMetas.innerHTML = '';
       modalAreas.forEach(function (areaObj, idx) {
-        var chip = document.createElement('span');
-        chip.className = 'badge badge--secondary';
-        chip.style.cssText = 'display:inline-flex; align-items:center; gap:.35rem; padding:.25rem .5rem; font-size:.78rem;';
-        chip.appendChild(document.createTextNode(areaObj.nombre));
+        var op = areaObj.meta_operador || '';
+        var disBase = !op || op === 'none';
+        var esRango = op === 'between';
+
+        var row = document.createElement('div');
+        row.className = esRango ? 'dpr-area-meta-row is-rango' : 'dpr-area-meta-row';
+
+        var nameEl = document.createElement('strong');
+        nameEl.style.cssText = 'font-size:.8rem; overflow-wrap:anywhere;';
+        nameEl.textContent = areaObj.nombre;
+        row.appendChild(nameEl);
+
+        var sel = document.createElement('select');
+        sel.className = 'form-input form-select';
+        sel.style.cssText = 'padding:.28rem .4rem; font-size:.78rem;';
+        sel.setAttribute('aria-label', 'Criterio de meta para ' + areaObj.nombre);
+        OPS_MODAL_AREA.forEach(function (pair) {
+          var opt = document.createElement('option');
+          opt.value = pair[0];
+          opt.textContent = pair[1];
+          if (op === pair[0]) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.addEventListener('change', function () {
+          modalAreas[idx].meta_operador = sel.value;
+          if (!sel.value || sel.value === 'none') {
+            modalAreas[idx].meta_valor = null;
+            modalAreas[idx].meta_valor_max = null;
+            modalAreas[idx].umbral_amarillo = null;
+            modalAreas[idx].umbral_amarillo_max = null;
+          } else if (sel.value !== 'between') {
+            modalAreas[idx].meta_valor_max = null;
+            modalAreas[idx].umbral_amarillo_max = null;
+          }
+          renderModalAreas();
+        });
+        row.appendChild(sel);
+
+        var inpMeta = document.createElement('input');
+        inpMeta.type = 'number';
+        inpMeta.step = '0.01';
+        inpMeta.className = 'form-input';
+        inpMeta.style.cssText = 'padding:.28rem .4rem; font-size:.78rem;';
+        inpMeta.placeholder = esRango ? 'Mín.' : 'Meta';
+        inpMeta.disabled = disBase;
+        inpMeta.value = (areaObj.meta_valor !== null && areaObj.meta_valor !== undefined) ? String(areaObj.meta_valor) : '';
+        inpMeta.setAttribute('aria-label', (esRango ? 'Meta mínima para ' : 'Meta para ') + areaObj.nombre);
+        inpMeta.addEventListener('input', function () {
+          var v = inpMeta.value.trim();
+          modalAreas[idx].meta_valor = v === '' ? null : v;
+        });
+        row.appendChild(inpMeta);
+
+        var inpMax = document.createElement('input');
+        inpMax.type = 'number';
+        inpMax.step = '0.01';
+        inpMax.className = 'form-input';
+        inpMax.style.cssText = 'padding:.28rem .4rem; font-size:.78rem;';
+        inpMax.placeholder = 'Máx.';
+        inpMax.hidden = !esRango;
+        inpMax.disabled = !esRango;
+        inpMax.value = (areaObj.meta_valor_max !== null && areaObj.meta_valor_max !== undefined) ? String(areaObj.meta_valor_max) : '';
+        inpMax.setAttribute('aria-label', 'Meta máxima para ' + areaObj.nombre);
+        inpMax.addEventListener('input', function () {
+          var v = inpMax.value.trim();
+          modalAreas[idx].meta_valor_max = v === '' ? null : v;
+        });
+        row.appendChild(inpMax);
+
         var rm = document.createElement('button');
         rm.type = 'button';
+        rm.className = 'btn btn--ghost btn--xs';
         rm.setAttribute('aria-label', 'Quitar ' + areaObj.nombre);
-        rm.style.cssText = 'border:0; background:transparent; color:inherit; cursor:pointer; padding:0; line-height:1; font-weight:700;';
+        rm.title = 'Quitar ' + areaObj.nombre;
         rm.textContent = '×';
         rm.addEventListener('click', function () {
           modalAreas.splice(idx, 1);
           renderModalAreas();
         });
-        chip.appendChild(rm);
-        mAreasChips.appendChild(chip);
+        row.appendChild(rm);
+
+        mAreasMetas.appendChild(row);
       });
     }
 

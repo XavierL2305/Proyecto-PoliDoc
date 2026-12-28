@@ -128,8 +128,9 @@
         <input id="ind_areas_input" type="text" class="form-input" placeholder="Ej. Neurología, Traumatología (Enter o coma)">
         <button type="button" id="ind_areas_add" class="btn btn--ghost btn--sm"><i class="fa-solid fa-plus"></i> Agregar</button>
       </div>
+      <div id="ind_areas_metas" style="display:grid; gap:.45rem; margin-top:.6rem;"></div>
       <small style="color:var(--color-muted); display:block; margin-top:.3rem;">
-        Permite llevar resultados, semáforo y metas independientes por área bajo la misma fórmula sin duplicar el indicador en el DPR.
+        Agrega cada área o especialidad y, si su meta cambia, ajusta su criterio y valor aquí mismo (si lo dejas en «Heredar meta base», usará la meta general) sin duplicar el indicador en el DPR.
       </small>
     </div>
 
@@ -328,6 +329,17 @@
   var areasChips = document.getElementById('ind_areas_chips');
   var areasInput = document.getElementById('ind_areas_input');
   var areasAddBtn = document.getElementById('ind_areas_add');
+  var areasMetas = document.getElementById('ind_areas_metas');
+  var OPS_AREA = [
+    ['', 'Heredar meta base'],
+    ['gte', 'Mayor o igual (≥)'],
+    ['gt', 'Mayor que (>)'],
+    ['lte', 'Menor o igual (≤)'],
+    ['lt', 'Menor que (<)'],
+    ['eq', 'Igual (=)'],
+    ['between', 'Rango (mín ≤ x ≤ máx)'],
+    ['none', 'Sin meta'],
+  ];
   var areasState = [];
   if (areasHidden && areasChips) {
     try {
@@ -346,22 +358,99 @@
     }
     function renderAreasChips() {
       areasChips.textContent = '';
+      if (!areasMetas) return;
+      areasChips.style.display = 'none';
+      areasMetas.textContent = '';
       areasState.forEach(function (a, idx) {
-        var chip = document.createElement('span');
-        chip.className = 'badge badge--secondary';
-        chip.style.cssText = 'display:inline-flex; align-items:center; gap:.35rem; padding:.28rem .55rem; font-size:.8rem;';
-        chip.appendChild(document.createTextNode(a.nombre));
+        var op = a.meta_operador || '';
+        var disBase = !op || op === 'none';
+        var esRango = op === 'between';
+        var cols = esRango
+          ? 'minmax(130px, 1.1fr) minmax(160px, 1.15fr) minmax(80px, .7fr) minmax(80px, .7fr) auto'
+          : 'minmax(130px, 1.1fr) minmax(160px, 1.15fr) minmax(90px, .85fr) auto';
+
+        var row = document.createElement('div');
+        row.style.cssText = 'display:grid; grid-template-columns:' + cols + '; gap:.45rem; align-items:center; padding:.45rem .55rem; border:1px solid var(--color-border); border-radius:var(--radius); background:var(--color-surface);';
+
+        var nameEl = document.createElement('strong');
+        nameEl.style.cssText = 'font-size:.82rem; overflow-wrap:anywhere;';
+        nameEl.textContent = a.nombre;
+        row.appendChild(nameEl);
+
+        var sel = document.createElement('select');
+        sel.className = 'form-input form-select';
+        sel.style.cssText = 'padding:.3rem .45rem; font-size:.8rem;';
+        sel.setAttribute('aria-label', 'Criterio de meta para ' + a.nombre);
+        OPS_AREA.forEach(function (pair) {
+          var opt = document.createElement('option');
+          opt.value = pair[0];
+          opt.textContent = pair[1];
+          if (op === pair[0]) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.addEventListener('change', function () {
+          areasState[idx].meta_operador = sel.value;
+          if (!sel.value || sel.value === 'none') {
+            areasState[idx].meta_valor = null;
+            areasState[idx].meta_valor_max = null;
+            areasState[idx].umbral_amarillo = null;
+            areasState[idx].umbral_amarillo_max = null;
+          } else if (sel.value !== 'between') {
+            areasState[idx].meta_valor_max = null;
+            areasState[idx].umbral_amarillo_max = null;
+          }
+          renderAreasChips();
+          syncAreasHidden();
+        });
+        row.appendChild(sel);
+
+        var inpMeta = document.createElement('input');
+        inpMeta.type = 'number';
+        inpMeta.step = '0.01';
+        inpMeta.className = 'form-input';
+        inpMeta.style.cssText = 'padding:.3rem .45rem; font-size:.8rem;';
+        inpMeta.placeholder = esRango ? 'Mín.' : 'Meta';
+        inpMeta.disabled = disBase;
+        inpMeta.value = (a.meta_valor !== null && a.meta_valor !== undefined) ? String(a.meta_valor) : '';
+        inpMeta.setAttribute('aria-label', (esRango ? 'Meta mínima para ' : 'Meta para ') + a.nombre);
+        inpMeta.addEventListener('input', function () {
+          var v = inpMeta.value.trim();
+          areasState[idx].meta_valor = v === '' ? null : v;
+          syncAreasHidden();
+        });
+        row.appendChild(inpMeta);
+
+        var inpMax = document.createElement('input');
+        inpMax.type = 'number';
+        inpMax.step = '0.01';
+        inpMax.className = 'form-input';
+        inpMax.style.cssText = 'padding:.3rem .45rem; font-size:.8rem;';
+        inpMax.placeholder = 'Máx.';
+        inpMax.hidden = !esRango;
+        inpMax.disabled = !esRango;
+        inpMax.value = (a.meta_valor_max !== null && a.meta_valor_max !== undefined) ? String(a.meta_valor_max) : '';
+        inpMax.setAttribute('aria-label', 'Meta máxima para ' + a.nombre);
+        inpMax.addEventListener('input', function () {
+          var v = inpMax.value.trim();
+          areasState[idx].meta_valor_max = v === '' ? null : v;
+          syncAreasHidden();
+        });
+        row.appendChild(inpMax);
+
         var rm = document.createElement('button');
         rm.type = 'button';
-        rm.style.cssText = 'border:0; background:transparent; color:inherit; cursor:pointer; padding:0; line-height:1; font-weight:700;';
+        rm.className = 'btn btn--ghost btn--xs';
+        rm.setAttribute('aria-label', 'Quitar ' + a.nombre);
+        rm.title = 'Quitar ' + a.nombre;
         rm.textContent = '×';
         rm.addEventListener('click', function () {
           areasState.splice(idx, 1);
           renderAreasChips();
           syncAreasHidden();
         });
-        chip.appendChild(rm);
-        areasChips.appendChild(chip);
+        row.appendChild(rm);
+
+        areasMetas.appendChild(row);
       });
     }
     function addAreaTag(raw) {
