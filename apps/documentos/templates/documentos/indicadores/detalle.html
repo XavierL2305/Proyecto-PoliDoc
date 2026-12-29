@@ -294,6 +294,7 @@
           {% endfor %}
         </select>
       </form>
+      {% if tiene_dpr_aprobado %}
       <a href="{% url 'documentos:indicador_descargar_for_018' indicador_uuid=indicador.uuid formato='pdf' %}?anio={{ anio_sel }}{% if area_activa %}&area={{ area_activa|urlencode }}{% endif %}" class="btn btn--ghost btn--sm" title="Descargar ficha SGC-FOR-018 en PDF">
         <i class="fa-solid fa-file-pdf" style="color:#DC2626;"></i> SGC-FOR-018 PDF
       </a>
@@ -305,7 +306,9 @@
         <i class="fa-solid fa-layer-group" style="color:#16A34A;"></i> XLSX ({{ areas_tabs|length }} áreas)
       </a>
       {% endif %}
+      {% endif %}
       {% if puede_gestionar %}
+      {% if tiene_dpr_aprobado %}
       <form method="post" action="{% url 'documentos:indicador_abrir_nc' indicador_uuid=indicador.uuid %}" style="margin:0;">
         {% csrf_token %}
         {% if area_activa %}<input type="hidden" name="area_medicion" value="{{ area_activa }}">{% endif %}
@@ -313,6 +316,7 @@
           <i class="fa-solid fa-triangle-exclamation"></i> Abrir NC (FOR-010)
         </button>
       </form>
+      {% endif %}
       <a href="{% url 'documentos:indicador_editar' indicador_uuid=indicador.uuid %}" class="btn btn--primary btn--sm">
         <i class="fa-solid fa-pen"></i> Editar
       </a>
@@ -384,6 +388,13 @@
       {% endif %}
     </div>
   </div>
+
+  {% if not tiene_dpr_aprobado %}
+  <div class="alert alert--warning" style="margin-bottom:1rem; display:flex; align-items:flex-start; gap:.6rem;">
+    <i class="fa-solid fa-lock" style="margin-top:.15rem;"></i>
+    <div><strong>Medición y exportación bloqueadas:</strong> {{ motivo_bloqueo_dpr }}</div>
+  </div>
+  {% endif %}
 
   <!-- KPIs rápidos -->
   <div class="ind-kpi-grid">
@@ -465,6 +476,15 @@
                 <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}">
                   <strong>{{ u.documento.codigo }}</strong> — {{ u.documento.nombre }}
                 </a>
+                {% if u.documento.estado == 'activo' %}
+                  <span class="badge badge--success" style="margin-left:.3rem;">{{ u.documento.get_estado_display }}</span>
+                {% elif u.documento.estado == 'borrador' %}
+                  <span class="badge badge--warning" style="margin-left:.3rem;">{{ u.documento.get_estado_display }}</span>
+                {% elif u.documento.estado == 'en_revision' %}
+                  <span class="badge badge--info" style="margin-left:.3rem;">{{ u.documento.get_estado_display }}</span>
+                {% else %}
+                  <span class="badge badge--secondary" style="margin-left:.3rem;">{{ u.documento.get_estado_display }}</span>
+                {% endif %}
               </td>
               <td>{{ u.frecuencia_efectiva_display }}</td>
               <td>{{ u.responsable_efectivo|default:"—" }}</td>
@@ -491,6 +511,22 @@
     </div>
   </div>
 
+  {% if tiene_dpr_aprobado and estado_carga and estado_carga.pendiente %}
+  <div class="alert {% if estado_carga.estado == 'atrasado' %}alert--danger{% else %}alert--warning{% endif %}" style="margin-bottom:.85rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.65rem;">
+    <div style="font-size:.86rem;">
+      <i class="fa-solid {% if estado_carga.estado == 'atrasado' %}fa-triangle-exclamation{% else %}fa-calendar-day{% endif %}"></i>
+      <strong>{{ estado_carga.label }}</strong> — Período cerrado <strong>{{ estado_carga.periodo.etiqueta }}</strong>
+      (fecha límite: <strong>{{ estado_carga.periodo.fecha_limite|date:"d/m/Y" }}</strong>){% if estado_carga.areas_faltantes %}.
+      Áreas pendientes: <strong>{{ estado_carga.areas_faltantes|join:", " }}</strong>{% endif %}.
+    </div>
+    {% if estado_carga.periodo.anio != anio_sel %}
+    <a href="?anio={{ estado_carga.periodo.anio }}{% if area_activa %}&area={{ area_activa|urlencode }}{% endif %}" class="btn btn--ghost btn--sm" style="white-space:nowrap;">
+      Ir a {{ estado_carga.periodo.anio }} <i class="fa-solid fa-arrow-right"></i>
+    </a>
+    {% endif %}
+  </div>
+  {% endif %}
+
   <!-- Captura periódica de mediciones -->
   <div class="form-card" style="margin-bottom:1.15rem;">
     <div class="form-card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem;">
@@ -509,7 +545,7 @@
               <th>Resultado</th>
               <th>Semáforo</th>
               <th>Observaciones</th>
-              {% if puede_gestionar %}<th></th>{% endif %}
+              {% if puede_medir %}<th></th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -521,7 +557,7 @@
               </td>
               {% for cv in p.celdas_vars %}
               <td>
-                {% if puede_gestionar %}
+                {% if puede_medir %}
                 <input type="number" step="any"
                        class="form-input ind-med-input js-var-input{% if not es_formula_compuesta and cv.clave == 'A' %} js-num{% elif not es_formula_compuesta and cv.clave == 'B' %} js-den{% endif %}"
                        data-var-clave="{{ cv.clave }}"
@@ -543,13 +579,13 @@
                 {% else %}<span class="ind-sem-badge ind-sem-vacio">—</span>{% endif %}
               </td>
               <td>
-                {% if puede_gestionar %}
+                {% if puede_medir %}
                 <input type="text" class="form-input ind-obs-input js-obs" value="{% if p.medicion %}{{ p.medicion.observaciones }}{% endif %}" placeholder="Nota opcional">
                 {% else %}
                 {{ p.medicion.observaciones|default:"—" }}
                 {% endif %}
               </td>
-              {% if puede_gestionar %}
+              {% if puede_medir %}
               <td style="white-space:nowrap; text-align:right;">
                 <button type="button" class="btn btn--primary btn--sm js-btn-save-med">
                   <i class="fa-solid fa-floppy-disk"></i> Guardar

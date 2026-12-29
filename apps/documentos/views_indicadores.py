@@ -479,19 +479,23 @@ def _recalcular_mediciones_indicador(ind):
 
 def _marcar_permisos_edicion(indicadores, editables):
     from .services.indicadores_resultados import (
+        EMPRESAS_VALIDAS,
         evaluar_completitud_ficha_018,
+        evaluar_estado_carga_indicador,
         evaluar_racha_rojos,
     )
 
     ids = [ind.id for ind in indicadores]
     ultimas_por_ind = {}
+    meds_por_ind = {}
     if ids:
         for med in (
             MedicionIndicador.objects
             .filter(indicador_id__in=ids)
-            .order_by('indicador_id', '-periodo_fin', '-id')
+            .order_by('indicador_id', 'periodo_fin', 'id')
         ):
-            ultimas_por_ind.setdefault(med.indicador_id, med)
+            meds_por_ind.setdefault(med.indicador_id, []).append(med)
+            ultimas_por_ind[med.indicador_id] = med
 
     deptos_ids = {ind.departamento_id for ind in indicadores if ind.departamento_id is not None}
     tiene_global = any(ind.departamento_id is None for ind in indicadores)
@@ -511,6 +515,12 @@ def _marcar_permisos_edicion(indicadores, editables):
             grupos_miembros.setdefault(clave, []).append(gid)
 
     for ind in indicadores:
+        usos_ind = list(ind.usos_dpr.all())
+        ind.tiene_dprs_vinculados = bool(usos_ind)
+        ind.tiene_dpr_aprobado = any(
+            getattr(u, 'documento', None) is not None and u.documento.estado == 'activo'
+            for u in usos_ind
+        )
         ind.puede_editar_usuario = (
             editables is None or ind.departamento_id in editables
         )
@@ -526,7 +536,22 @@ def _marcar_permisos_edicion(indicadores, editables):
         ult = ultimas_por_ind.get(ind.id)
         ind.ultima_medicion = ult
         ind.ultimo_semaforo = ult.semaforo if ult else ''
-        if ult and (ult.semaforo == 'rojo' or (not ult.semaforo and ult.cumple_meta is False)):
+        if ind.tiene_dpr_aprobado:
+            depto = getattr(ind, 'departamento', None)
+            emp_cod = ''
+            if depto is not None and getattr(depto, 'empresa_id', None) and getattr(depto, 'empresa', None):
+                cod = (depto.empresa.codigo or '').strip().upper()
+                if cod in EMPRESAS_VALIDAS:
+                    emp_cod = cod
+            meds_ind = meds_por_ind.get(ind.id, [])
+            meds_eff = (
+                [m for m in meds_ind if (m.empresa or '').upper() in (emp_cod, '')]
+                if emp_cod else meds_ind
+            )
+            ind.estado_carga = evaluar_estado_carga_indicador(ind, meds_eff)
+        else:
+            ind.estado_carga = None
+        if ind.tiene_dpr_aprobado and ult and (ult.semaforo == 'rojo' or (not ult.semaforo and ult.cumple_meta is False)):
             racha_info = evaluar_racha_rojos(ind)
             ind.en_alerta_3_rojos = racha_info['en_alerta']
             ind.racha_rojos = racha_info['racha_rojos']
@@ -538,7 +563,10 @@ def _marcar_permisos_edicion(indicadores, editables):
 @login_required(login_url='/login/')
 def indicadores_lista(request):
     """Catálogo de Indicadores agrupado ``Empresa -> Departamento`` (seguimiento global para GG)."""
-    from .services.indicadores_resultados import q_ficha_018_incompleta
+    from .services.indicadores_resultados import (
+        q_ficha_018_incompleta,
+        q_indicador_con_dpr_aprobado,
+    )
 
     if not puede_acceder_indicadores(request.user):
         messages.error(
@@ -562,6 +590,9 @@ def indicadores_lista(request):
     ficha_f = (request.GET.get('ficha') or '').strip().lower()
     if ficha_f not in ('incompleta', 'completa'):
         ficha_f = ''
+    carga_f = (request.GET.get('carga') or '').strip().lower()
+    if carga_f not in ('pendiente', 'por_vencer', 'atrasado', 'al_dia'):
+        carga_f = ''
     empresa_f = (request.GET.get('empresa') or '').strip() if ve_todos_deptos else ''
     depto_f = (request.GET.get('departamento') or '').strip() if ve_todos_deptos else ''
     vista = (request.GET.get('vista') or 'agrupado').strip().lower()
@@ -570,7 +601,11 @@ def indicadores_lista(request):
 
     base_qs = _qs_indicadores_visibles(request.user)
     total_fichas_incompletas = (
-        base_qs.filter(activo=True).filter(q_ficha_018_incompleta()).count()
+        base_qs.filter(activo=True)
+        .filter(q_indicador_con_dpr_aprobado())
+        .filter(q_ficha_018_incompleta())
+        .distinct()
+        .count()
     )
     qs = base_qs.select_related(
         'departamento', 'departamento__empresa', 'creado_por',
@@ -635,15 +670,37 @@ def indicadores_lista(request):
 
     editables = departamentos_editables_indicadores(request.user)
     hay_filtros = bool(
-        q or frecuencia_f or tipo_f or empresa_f or depto_f or ficha_f or estado_f != 'activos'
+        q or frecuencia_f or tipo_f or empresa_f or depto_f or ficha_f or carga_f or estado_f != 'activos'
     )
+
+    def _cumple_filtro_carga(ind):
+        est = getattr(ind, 'estado_carga', None)
+        if not est:
+            return False
+        if carga_f == 'pendiente':
+            return bool(est.get('pendiente'))
+        if carga_f == 'por_vencer':
+            return est.get('estado') in ('por_vencer', 'vence_hoy')
+        if carga_f == 'atrasado':
+            return est.get('estado') == 'atrasado'
+        if carga_f == 'al_dia':
+            return est.get('estado') == 'al_dia'
+        return True
 
     if vista == 'tabla':
         qs = qs.order_by('-usos_count', 'nombre')
-        paginator = Paginator(qs, 20)
-        page_obj = paginator.get_page(request.GET.get('page'))
-        indicadores = list(page_obj.object_list)
-        _marcar_permisos_edicion(indicadores, editables)
+        if carga_f:
+            todos = list(qs)
+            _marcar_permisos_edicion(todos, editables)
+            filtrados = [ind for ind in todos if _cumple_filtro_carga(ind)]
+            paginator = Paginator(filtrados, 20)
+            page_obj = paginator.get_page(request.GET.get('page'))
+            indicadores = list(page_obj.object_list)
+        else:
+            paginator = Paginator(qs, 20)
+            page_obj = paginator.get_page(request.GET.get('page'))
+            indicadores = list(page_obj.object_list)
+            _marcar_permisos_edicion(indicadores, editables)
         grupos_empresas = []
         auto_expandir = False
         total_resultados = page_obj.paginator.count
@@ -656,6 +713,8 @@ def indicadores_lista(request):
         )
         indicadores = list(qs)
         _marcar_permisos_edicion(indicadores, editables)
+        if carga_f:
+            indicadores = [ind for ind in indicadores if _cumple_filtro_carga(ind)]
         grupos_empresas = agrupar_indicadores_por_empresa_y_depto(
             indicadores, empresas_por_codigo,
         )
@@ -676,6 +735,7 @@ def indicadores_lista(request):
         'tipo_filter': tipo_f,
         'estado_filter': estado_f,
         'ficha_filter': ficha_f,
+        'carga_filter': carga_f,
         'total_fichas_incompletas': total_fichas_incompletas,
         'empresa_filter': empresa_f,
         'depto_filter': depto_f,
@@ -826,7 +886,10 @@ def indicador_detalle(request, indicador_uuid):
         Indicador_fmt_num,
         _empresa_por_defecto_indicador,
         evaluar_completitud_ficha_018,
+        evaluar_estado_carga_indicador,
         evaluar_racha_rojos,
+        indicador_tiene_dpr_aprobado,
+        motivo_bloqueo_indicador_dpr,
         periodos_frecuencia,
     )
 
@@ -1034,6 +1097,21 @@ def indicador_detalle(request, indicador_uuid):
         })
     hermanos_mismo_nombre = [f['indicador'] for f in formulas_grupo if not f['es_actual']]
 
+    tiene_dpr_aprobado = indicador_tiene_dpr_aprobado(ind)
+    motivo_bloqueo_dpr = motivo_bloqueo_indicador_dpr(ind)
+    puede_gestionar_ind = puede_editar_indicador(request.user, ind)
+    estado_carga = None
+    if tiene_dpr_aprobado:
+        meds_carga_qs = mediciones_qs
+        if empresa_default:
+            meds_carga_qs = meds_carga_qs.filter(Q(empresa=empresa_default) | Q(empresa=''))
+        estado_carga = evaluar_estado_carga_indicador(
+            ind, list(meds_carga_qs.order_by('periodo_fin', 'id')),
+        )
+    if not tiene_dpr_aprobado:
+        racha_info['en_alerta'] = False
+        racha_info['requiere_nc'] = False
+
     return render(request, 'documentos/indicadores/detalle.html', {
         'indicador': ind,
         'area_activa': area_activa,
@@ -1058,7 +1136,11 @@ def indicador_detalle(request, indicador_uuid):
         'ultima_medicion': ultima_med,
         'empresa_default': empresa_default,
         'requiere_denominador': ind.tipo_calculo in ('porcentaje', 'ratio'),
-        'puede_gestionar': puede_editar_indicador(request.user, ind),
+        'puede_gestionar': puede_gestionar_ind,
+        'tiene_dpr_aprobado': tiene_dpr_aprobado,
+        'motivo_bloqueo_dpr': motivo_bloqueo_dpr,
+        'puede_medir': bool(puede_gestionar_ind and tiene_dpr_aprobado),
+        'estado_carga': estado_carga,
         'ficha_018_info': evaluar_completitud_ficha_018(ind),
     })
 
@@ -1291,7 +1373,11 @@ def api_indicador_medicion_guardar(request, indicador_uuid):
 @require_POST
 def api_indicador_medicion_eliminar(request, indicador_uuid, medicion_id):
     """Elimina una medición registrada del indicador."""
-    from .services.indicadores_resultados import evaluar_racha_rojos
+    from .services.indicadores_resultados import (
+        evaluar_racha_rojos,
+        indicador_tiene_dpr_aprobado,
+        motivo_bloqueo_indicador_dpr,
+    )
 
     if not puede_gestionar_indicadores(request.user):
         return JsonResponse({'ok': False, 'error': 'Sin permisos.'}, status=403)
@@ -1299,6 +1385,9 @@ def api_indicador_medicion_eliminar(request, indicador_uuid, medicion_id):
     ind = get_object_or_404(Indicador, uuid=indicador_uuid)
     if not puede_editar_indicador(request.user, ind):
         return JsonResponse({'ok': False, 'error': 'Solo puedes modificar indicadores de tu departamento.'}, status=403)
+
+    if not indicador_tiene_dpr_aprobado(ind):
+        return JsonResponse({'ok': False, 'error': motivo_bloqueo_indicador_dpr(ind)}, status=400)
 
     med = get_object_or_404(MedicionIndicador, pk=medicion_id, indicador=ind)
     area_med = med.area_medicion
@@ -1493,7 +1582,13 @@ def indicador_descargar_for_018(request, indicador_uuid, formato):
     from .services.indicadores_resultados import (
         _empresa_por_defecto_indicador,
         _normalizar_area_para_indicador,
+        indicador_tiene_dpr_aprobado,
+        motivo_bloqueo_indicador_dpr,
     )
+
+    if not indicador_tiene_dpr_aprobado(ind):
+        messages.warning(request, motivo_bloqueo_indicador_dpr(ind))
+        return redirect('documentos:indicador_detalle', indicador_uuid=ind.uuid)
 
     emp_eff = _empresa_por_defecto_indicador(ind)
     todas_areas = request.GET.get('todas_areas') in ('1', 'true', 'si')
@@ -1536,7 +1631,10 @@ def indicador_descargar_for_018(request, indicador_uuid, formato):
 def indicadores_descargar_for_018_consolidado(request):
     """Exporta en un solo XLSX todas las fichas SGC-FOR-018 visibles (con sus áreas)."""
     from .services.indicadores_export import generar_sgc_for_018_consolidado_xlsx
-    from .services.indicadores_resultados import q_ficha_018_incompleta
+    from .services.indicadores_resultados import (
+        q_ficha_018_incompleta,
+        q_indicador_con_dpr_aprobado,
+    )
 
     if not puede_acceder_indicadores(request.user):
         messages.error(request, 'Solo los jefes de departamento pueden acceder a SGC-FOR-018.')
@@ -1561,6 +1659,8 @@ def indicadores_descargar_for_018_consolidado(request):
 
     qs = (
         _qs_indicadores_visibles(request.user)
+        .filter(q_indicador_con_dpr_aprobado())
+        .distinct()
         .select_related('departamento', 'departamento__empresa')
         .prefetch_related('usos_dpr__documento')
     )
@@ -1617,7 +1717,10 @@ def indicadores_descargar_for_018_consolidado(request):
 
     indicadores = list(qs.order_by('departamento__empresa__orden', 'departamento__nombre', 'nombre', 'id'))
     if not indicadores:
-        messages.warning(request, 'No hay indicadores para exportar con los filtros seleccionados.')
+        messages.warning(
+            request,
+            'No hay indicadores con DPR aprobado por Gerencia General para exportar con los filtros seleccionados.',
+        )
         return redirect('documentos:indicadores_lista')
 
     try:

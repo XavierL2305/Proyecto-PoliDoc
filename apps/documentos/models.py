@@ -4838,6 +4838,13 @@ class MedicionIndicador(models.Model):
                 self.valor_calculado,
                 area_medicion=self.area_medicion,
             )
+        if kwargs.get('update_fields') is not None:
+            merged_fields = set(kwargs['update_fields'])
+            deferred = self.get_deferred_fields()
+            for field_name in ('anio', 'area_medicion', 'valor_calculado', 'cumple_meta', 'semaforo'):
+                if field_name not in deferred:
+                    merged_fields.add(field_name)
+            kwargs['update_fields'] = merged_fields
         super().save(*args, **kwargs)
 
     def __str__(self):

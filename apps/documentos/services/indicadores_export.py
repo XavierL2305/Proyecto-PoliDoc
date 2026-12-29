@@ -21,6 +21,7 @@ from django.db.models import Q
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, Reference
 from openpyxl.drawing.image import Image as XLImage
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -188,7 +189,17 @@ def _poblar_hoja_sgc_for_018(
     alertas = indicador.alertas_estrategicas(area_medicion=area_limpia)
     cfg_meta = indicador.resolver_config_meta(area_medicion=area_limpia)
 
-    uso = indicador.usos_dpr.select_related('documento', 'documento__departamento').order_by('orden', 'id').first()
+    uso = (
+        indicador.usos_dpr
+        .filter(documento__estado='activo')
+        .select_related('documento', 'documento__departamento')
+        .order_by('orden', 'id')
+        .first()
+        or indicador.usos_dpr
+        .select_related('documento', 'documento__departamento')
+        .order_by('orden', 'id')
+        .first()
+    )
     depto = getattr(indicador, 'departamento', None)
     proceso_txt = (
         f'{uso.documento.codigo} — {uso.documento.nombre}'
@@ -205,8 +216,8 @@ def _poblar_hoja_sgc_for_018(
     anchos = {
         'A': 18, 'B': 18, 'C': 16, 'D': 12,
         'E': 18, 'F': 16, 'G': 16, 'H': 4,
-        'I': 14, 'J': 15, 'K': 11, 'L': 11,
-        'M': 11, 'N': 11, 'O': 11, 'P': 11,
+        'I': 14, 'J': 15, 'K': 12.5, 'L': 12.5,
+        'M': 12.5, 'N': 12.5, 'O': 12.5, 'P': 12.5,
     }
     for col, width in anchos.items():
         ws.column_dimensions[col].width = width
@@ -493,6 +504,11 @@ def _poblar_hoja_sgc_for_018(
         ws.row_dimensions[r].height = 17
     _aplicar_borde_rango(ws, 9, 16, 10, 29)
     _aplicar_borde_rango(ws, 9, 16, 16, 16)
+    for r in range(17, 29):
+        ws.cell(row=r, column=16).border = Border(right=_THIN)
+    for c in range(11, 16):
+        ws.cell(row=29, column=c).border = Border(bottom=_THIN)
+    ws.cell(row=29, column=16).border = Border(right=_THIN, bottom=_THIN)
 
     chart = BarChart()
     chart.type = 'col'
@@ -508,9 +524,12 @@ def _poblar_hoja_sgc_for_018(
     cats_ref = Reference(ws, min_col=9, min_row=18, max_row=29)
     chart.add_data(data_ref, titles_from_data=True)
     chart.set_categories(cats_ref)
-    chart.width = 16
-    chart.height = 8.2
-    ws.add_chart(chart, 'K17')
+    anchor_chart = TwoCellAnchor(
+        editAs='twoCell',
+        _from=AnchorMarker(col=10, colOff=38100, row=16, rowOff=38100),
+        to=AnchorMarker(col=16, colOff=0, row=29, rowOff=0),
+    )
+    ws.add_chart(chart, anchor_chart)
 
 
 def generar_sgc_for_018_xlsx(

@@ -569,6 +569,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'autenticacion.tasks.sincronizar_cargos_rrhh',
         'schedule': crontab(hour=3, minute=59),
     },
+    'notificar-recordatorios-indicadores-diario': {
+        # TIME_ZONE es UTC: 12:00 UTC = 08:00 AM en Venezuela (UTC-4).
+        'task': 'documentos.tasks.notificar_recordatorios_indicadores',
+        'schedule': crontab(hour=12, minute=0),
+    },
 }
 
 # =============================================================================

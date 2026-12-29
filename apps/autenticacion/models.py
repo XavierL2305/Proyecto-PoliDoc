@@ -286,6 +286,9 @@ class Notificacion(models.Model):
         ('desincorporacion_pendiente', 'Desincorporación Pendiente'),
         ('desincorporacion_aplicada', 'Desincorporación Aplicada'),
         ('documento_personal_aviso', 'Aviso de Documentos Personales'),
+        ('indicador_recordatorio', 'Recordatorio de Indicador'),
+        ('indicador_vencimiento', 'Carga de Indicador Hoy'),
+        ('indicador_escalado_gg', 'Indicador Atrasado (GG)'),
         ('sistema', 'Sistema'),
     ]
 

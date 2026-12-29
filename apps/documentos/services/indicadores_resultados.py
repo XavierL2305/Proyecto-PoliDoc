@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import calendar
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,58 @@ def periodos_frecuencia(frecuencia: str, anio: int) -> list[dict[str, Any]]:
     return resultado
 
 
+def q_indicador_con_dpr_aprobado() -> Q:
+    """Filtro ORM para indicadores con al menos un DPR aprobado por GG (``estado='activo'``)."""
+    return Q(usos_dpr__documento__estado='activo')
+
+
+def indicador_tiene_dpr_aprobado(indicador) -> bool:
+    """Devuelve ``True`` si el indicador está vinculado a al menos un DPR en estado ``activo``."""
+    if indicador is None or not getattr(indicador, 'pk', None):
+        return False
+    usos_cache = getattr(indicador, '_prefetched_objects_cache', {}).get('usos_dpr')
+    if usos_cache is not None:
+        return any(
+            getattr(u, 'documento', None) is not None and u.documento.estado == 'activo'
+            for u in usos_cache
+        )
+    return indicador.usos_dpr.filter(documento__estado='activo').exists()
+
+
+def motivo_bloqueo_indicador_dpr(indicador) -> str:
+    """Mensaje legible explicando por qué un indicador no puede medirse ni exportarse."""
+    if indicador_tiene_dpr_aprobado(indicador):
+        return ''
+    if indicador is None or not getattr(indicador, 'pk', None):
+        return (
+            'No se pueden registrar mediciones ni exportar este indicador porque aún no '
+            'está vinculado a un DPR aprobado por Gerencia General.'
+        )
+    usos_cache = getattr(indicador, '_prefetched_objects_cache', {}).get('usos_dpr')
+    if usos_cache is not None:
+        usos = sorted(
+            (u for u in usos_cache if getattr(u, 'documento', None) is not None),
+            key=lambda u: (u.documento.codigo or ''),
+        )
+    else:
+        usos = list(
+            indicador.usos_dpr.select_related('documento').order_by('documento__codigo', 'id')
+        )
+    if not usos:
+        return (
+            'No se pueden registrar mediciones ni exportar este indicador porque aún no '
+            'está vinculado a un DPR aprobado por Gerencia General.'
+        )
+    pendientes = [
+        f'{u.documento.codigo} ({u.documento.get_estado_display()})'
+        for u in usos[:3]
+    ]
+    return (
+        'No se pueden registrar mediciones ni exportar este indicador hasta que su DPR '
+        f'sea aprobado por Gerencia General (pendiente: {", ".join(pendientes)}).'
+    )
+
+
 def _empresa_por_defecto_indicador(indicador) -> str:
     depto = getattr(indicador, 'departamento', None)
     if depto is not None and getattr(depto, 'empresa_id', None) and getattr(depto, 'empresa', None):
@@ -146,6 +199,11 @@ def _empresa_por_defecto_indicador(indicador) -> str:
             return cod
     uso = (
         indicador.usos_dpr
+        .filter(documento__estado='activo')
+        .select_related('documento')
+        .order_by('orden', 'id')
+        .first()
+        or indicador.usos_dpr
         .select_related('documento')
         .order_by('orden', 'id')
         .first()
@@ -313,6 +371,9 @@ def registrar_medicion_periodo(
     """Registra o actualiza la medición de un período y evalúa alerta de 3 rojos."""
     from ..models import MedicionIndicador
 
+    if not indicador_tiene_dpr_aprobado(indicador):
+        raise ValueError(motivo_bloqueo_indicador_dpr(indicador))
+
     try:
         anio_int = int(anio)
     except (TypeError, ValueError) as exc:
@@ -410,12 +471,16 @@ def registrar_medicion_periodo(
     racha_info = evaluar_racha_rojos(indicador, empresa=emp_eff, area_medicion=area_eff)
     if racha_info['requiere_nc'] and not estado_previo['en_alerta']:
         _notificar_alerta_3_rojos(indicador, racha_info, area_medicion=area_eff)
+    _auto_marcar_notifs_carga_leidas(indicador, empresa=emp_eff)
     return medicion, racha_info
 
 
 def crear_nc_sgc_for_010_desde_indicador(indicador, usuario, *, empresa: str = '', area_medicion: str = ''):
     """Crea un borrador de ``RegistroFormato`` ``SGC-FOR-010`` prellenado desde el indicador."""
     from ..models import Formato, RegistroFormato
+
+    if not indicador_tiene_dpr_aprobado(indicador):
+        raise ValueError(motivo_bloqueo_indicador_dpr(indicador))
 
     formato = Formato.objects.filter(codigo='SGC-FOR-010', activo=True).first()
     if formato is None:
@@ -565,6 +630,7 @@ def obtener_datos_matriz_objetivos(
     qs_ind = (
         Indicador.objects
         .filter(activo=True)
+        .filter(q_indicador_con_dpr_aprobado())
         .select_related('departamento', 'departamento__empresa')
         .prefetch_related('usos_dpr__documento')
     )
@@ -615,7 +681,7 @@ def obtener_datos_matriz_objetivos(
         proc_parts = sorted({
             f'{u.documento.codigo} — {u.documento.nombre}'
             for u in usos
-            if getattr(u, 'documento', None)
+            if getattr(u, 'documento', None) and u.documento.estado == 'activo'
         })
         if not proc_parts and ind.departamento:
             proc_parts = [f'{ind.departamento.codigo} — {ind.departamento.nombre}']
@@ -782,6 +848,494 @@ def periodo_actual_frecuencia(frecuencia: str, fecha_ref: date | None = None) ->
     return anteriores[-1] if anteriores else periodos[0]
 
 
+def ajustar_a_lunes_si_fin_de_semana(fecha: date) -> date:
+    """Si ``fecha`` cae sábado (+2) o domingo (+1), la traslada al lunes siguiente."""
+    wd = fecha.weekday()
+    if wd == 5:
+        return fecha + timedelta(days=2)
+    if wd == 6:
+        return fecha + timedelta(days=1)
+    return fecha
+
+
+def fecha_limite_carga_periodo(periodo_fin: date) -> date:
+    """Día 5 del mes siguiente al cierre (ajustado al lunes si cae fin de semana)."""
+    return ajustar_a_lunes_si_fin_de_semana(periodo_fin + timedelta(days=5))
+
+
+def ultimo_periodo_cerrado_frecuencia(frecuencia: str, fecha_ref: date | None = None) -> dict[str, Any]:
+    """Devuelve el último período ya cerrado (``periodo_fin < fecha_ref``) con fechas límite."""
+    ref = fecha_ref or timezone.localdate()
+    candidatos = (
+        periodos_frecuencia(frecuencia, ref.year - 1)
+        + periodos_frecuencia(frecuencia, ref.year)
+    )
+    cerrados = [p for p in candidatos if p['periodo_fin'] < ref]
+    base = dict(max(cerrados, key=lambda p: p['periodo_fin']) if cerrados else candidatos[0])
+    anio_p = base['periodo_fin'].year
+    fl = fecha_limite_carga_periodo(base['periodo_fin'])
+    etq_corta = base['etiqueta_corta']
+    etq_periodo = f'Anual {anio_p}' if str(etq_corta) == str(anio_p) else f'{etq_corta} {anio_p}'
+    base.update({
+        'anio': anio_p,
+        'fecha_apertura': base['periodo_fin'] + timedelta(days=1),
+        'fecha_limite': fl,
+        'fecha_aviso_previo': fl - timedelta(days=3),
+        'fecha_escalado_gg': fl + timedelta(days=3),
+        'etiqueta_periodo': etq_periodo,
+    })
+    return base
+
+
+def _medicion_cubre_periodo(med, periodo: dict[str, Any]) -> bool:
+    if med.anio is not None and med.numero_periodo is not None:
+        return med.anio == periodo['anio'] and med.numero_periodo == periodo['numero']
+    return periodo['periodo_inicio'] <= med.periodo_fin <= periodo['periodo_fin']
+
+
+def evaluar_estado_carga_indicador(
+    indicador,
+    mediciones_ind: list,
+    fecha_ref: date | None = None,
+) -> dict[str, Any]:
+    """Evalúa si el último período cerrado del indicador está cargado, próximo o atrasado."""
+    ref = fecha_ref or timezone.localdate()
+    per = ultimo_periodo_cerrado_frecuencia(indicador.frecuencia, ref)
+    creado_dt = getattr(indicador, 'fecha_creacion', None)
+    if creado_dt is not None:
+        creado_fecha = (
+            timezone.localtime(creado_dt).date() if timezone.is_aware(creado_dt) else creado_dt.date()
+        )
+        if creado_fecha > per['periodo_fin']:
+            return {
+                'estado': 'al_dia',
+                'pendiente': False,
+                'no_aplica_aun': True,
+                'dias_restantes': 0,
+                'dias_atraso': 0,
+                'escalado_gg': False,
+                'areas_faltantes': [],
+                'periodo': per,
+                'label': 'Al día',
+                'tono': 'success',
+            }
+
+    areas = indicador.nombres_areas_medicion() if hasattr(indicador, 'nombres_areas_medicion') else []
+    if areas:
+        cubiertas = {
+            (m.area_medicion or '').strip().lower()
+            for m in mediciones_ind
+            if _medicion_cubre_periodo(m, per)
+        }
+        areas_faltantes = [a for a in areas if a.strip().lower() not in cubiertas]
+        cargado = not areas_faltantes
+    else:
+        areas_faltantes = []
+        cargado = any(_medicion_cubre_periodo(m, per) for m in mediciones_ind)
+
+    if cargado:
+        return {
+            'estado': 'al_dia',
+            'pendiente': False,
+            'no_aplica_aun': False,
+            'dias_restantes': 0,
+            'dias_atraso': 0,
+            'escalado_gg': False,
+            'areas_faltantes': [],
+            'periodo': per,
+            'label': 'Al día',
+            'tono': 'success',
+        }
+
+    fl = per['fecha_limite']
+    etq_corta = per['etiqueta_corta']
+    if ref < per['fecha_aviso_previo']:
+        dias_rest = (fl - ref).days
+        return {
+            'estado': 'en_ventana',
+            'pendiente': True,
+            'no_aplica_aun': False,
+            'dias_restantes': dias_rest,
+            'dias_atraso': 0,
+            'escalado_gg': False,
+            'areas_faltantes': areas_faltantes,
+            'periodo': per,
+            'label': f"Cargar {etq_corta} (hasta {fl.strftime('%d/%m')})",
+            'tono': 'info',
+        }
+    if ref < fl:
+        dias_rest = (fl - ref).days
+        lbl = (
+            f'Mañana vence · {etq_corta}'
+            if dias_rest == 1
+            else f'Faltan {dias_rest} d · {etq_corta}'
+        )
+        return {
+            'estado': 'por_vencer',
+            'pendiente': True,
+            'no_aplica_aun': False,
+            'dias_restantes': dias_rest,
+            'dias_atraso': 0,
+            'escalado_gg': False,
+            'areas_faltantes': areas_faltantes,
+            'periodo': per,
+            'label': lbl,
+            'tono': 'warning',
+        }
+    if ref == fl:
+        return {
+            'estado': 'vence_hoy',
+            'pendiente': True,
+            'no_aplica_aun': False,
+            'dias_restantes': 0,
+            'dias_atraso': 0,
+            'escalado_gg': False,
+            'areas_faltantes': areas_faltantes,
+            'periodo': per,
+            'label': f'Vence hoy · {etq_corta}',
+            'tono': 'warning',
+        }
+    dias_atraso = (ref - fl).days
+    return {
+        'estado': 'atrasado',
+        'pendiente': True,
+        'no_aplica_aun': False,
+        'dias_restantes': 0,
+        'dias_atraso': dias_atraso,
+        'escalado_gg': dias_atraso >= 3,
+        'areas_faltantes': areas_faltantes,
+        'periodo': per,
+        'label': f'Atrasado {dias_atraso} d · {etq_corta}',
+        'tono': 'danger',
+    }
+
+
+def _destinatarios_jefe_departamento(depto, hoy: date) -> list:
+    """Jefe natural activo del departamento + delegados temporales vigentes activos."""
+    from ..models import DelegacionJefatura
+
+    if depto is None or not getattr(depto, 'jefe_id', None):
+        return []
+    usuarios: dict[int, Any] = {}
+    jefe = getattr(depto, 'jefe', None)
+    if jefe is not None and jefe.is_active:
+        usuarios[jefe.id] = jefe
+    for delg in (
+        DelegacionJefatura.objects
+        .filter(
+            jefe_id=depto.jefe_id,
+            activa=True,
+            fecha_inicio__lte=hoy,
+            fecha_fin__gte=hoy,
+        )
+        .select_related('delegado')
+    ):
+        if delg.delegado is not None and delg.delegado.is_active:
+            usuarios[delg.delegado.id] = delg.delegado
+    return list(usuarios.values())
+
+
+def _destinatarios_gg(hoy: date) -> list:
+    """Jefe natural activo de Gerencia General + sus delegados temporales vigentes."""
+    from ..models import DelegacionJefatura
+    from .cambios_estado import jefe_gerencia_general
+
+    jefe_gg = jefe_gerencia_general()
+    if jefe_gg is None:
+        return []
+    usuarios: dict[int, Any] = {}
+    if jefe_gg.is_active:
+        usuarios[jefe_gg.id] = jefe_gg
+    for delg in (
+        DelegacionJefatura.objects
+        .filter(
+            jefe_id=jefe_gg.id,
+            activa=True,
+            fecha_inicio__lte=hoy,
+            fecha_fin__gte=hoy,
+        )
+        .select_related('delegado')
+    ):
+        if delg.delegado is not None and delg.delegado.is_active:
+            usuarios[delg.delegado.id] = delg.delegado
+    return list(usuarios.values())
+
+
+def _auto_marcar_notifs_carga_leidas(indicador, *, empresa: str = '') -> None:
+    """Marca como leídas las alertas de carga al completar el período cerrado."""
+    try:
+        from autenticacion.models import Notificacion
+        from ..models import Indicador, MedicionIndicador
+
+        hoy = timezone.localdate()
+        meds_ind = list(MedicionIndicador.objects.filter(indicador=indicador))
+        if empresa:
+            meds_eff = [m for m in meds_ind if (m.empresa or '').upper() in (empresa, '')]
+        else:
+            meds_eff = meds_ind
+        est = evaluar_estado_carga_indicador(indicador, meds_eff, fecha_ref=hoy)
+        if est['pendiente']:
+            return
+
+        Notificacion.objects.filter(
+            leida=False,
+            tipo__in=('indicador_recordatorio', 'indicador_vencimiento'),
+            url_accion__contains=str(indicador.uuid),
+        ).update(leida=True)
+
+        if not indicador.departamento_id:
+            return
+        etq_per = est['periodo']['etiqueta_periodo']
+        inds_depto = list(
+            Indicador.objects
+            .filter(activo=True, departamento_id=indicador.departamento_id)
+            .filter(q_indicador_con_dpr_aprobado())
+            .distinct()
+        )
+        if not inds_depto:
+            return
+        meds_depto: dict[int, list] = {}
+        emp_filtro = (empresa or '').strip().upper()
+        qs_meds_depto = MedicionIndicador.objects.filter(
+            indicador_id__in=[i.id for i in inds_depto],
+        )
+        if emp_filtro:
+            qs_meds_depto = qs_meds_depto.filter(Q(empresa=emp_filtro) | Q(empresa=''))
+        for m in qs_meds_depto:
+            meds_depto.setdefault(m.indicador_id, []).append(m)
+        estados_mismo_per = []
+        for i in inds_depto:
+            est_i = evaluar_estado_carga_indicador(i, meds_depto.get(i.id, []), fecha_ref=hoy)
+            if est_i['periodo']['etiqueta_periodo'] == etq_per:
+                estados_mismo_per.append(est_i)
+        todos_al_dia = bool(estados_mismo_per) and all(not e['pendiente'] for e in estados_mismo_per)
+        if todos_al_dia:
+            Notificacion.objects.filter(
+                leida=False,
+                tipo__in=('indicador_recordatorio', 'indicador_vencimiento'),
+                departamento_id=indicador.departamento_id,
+                titulo__contains=etq_per,
+            ).update(leida=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('No se pudieron limpiar notificaciones de carga para %s: %s', indicador.uuid, exc)
+
+
+def _enviar_correo_vencimiento_indicadores(destinatario, depto, etq_per: str, items: list[tuple[Any, dict]]) -> bool:
+    """Envía 1 correo electrónico consolidado el día límite de carga."""
+    email = (getattr(destinatario, 'email', '') or '').strip()
+    if not email:
+        return False
+    from .canales import CanalCorreo
+
+    depto_txt = f'{depto.codigo} — {depto.nombre}' if depto else 'Sin departamento'
+    fl = items[0][1]['periodo']['fecha_limite']
+    fl_txt = fl.strftime('%d/%m/%Y')
+    asunto = f'[POLIDOC] Carga de indicadores — {depto.codigo if depto else "SGC"} ({etq_per})'
+
+    lineas_txt = [
+        f'Hola {destinatario.get_full_name() or destinatario.username},',
+        '',
+        f'Corresponde cargar los resultados del período {etq_per} (fecha límite: {fl_txt}) '
+        f'para el departamento {depto_txt}:',
+        '',
+    ]
+    items_html = []
+    for ind, est in items:
+        areas_txt = (
+            f" — áreas pendientes: {', '.join(est['areas_faltantes'])}"
+            if est.get('areas_faltantes') else ''
+        )
+        lineas_txt.append(f'- {ind.nombre} ({ind.get_frecuencia_display()}){areas_txt}')
+        items_html.append(
+            f'<li><strong>{escape(ind.nombre)}</strong> ({escape(ind.get_frecuencia_display())})'
+            f'{escape(areas_txt)}</li>'
+        )
+    url_rel = (
+        f"{reverse('documentos:indicador_detalle', args=[items[0][0].uuid])}?anio={items[0][1]['periodo']['anio']}"
+        if len(items) == 1
+        else f"{reverse('documentos:indicadores_lista')}?carga=pendiente"
+    )
+    lineas_txt += [
+        '',
+        f'Ingresa en POLIDOC ({url_rel}) para registrar las mediciones.',
+        '',
+        '— POLIDOC · Gestión de la Calidad',
+    ]
+    cuerpo = '\n'.join(lineas_txt)
+    html = (
+        f'<p>Hola <strong>{escape(destinatario.get_full_name() or destinatario.username)}</strong>,</p>'
+        f'<p>Corresponde cargar los resultados del período <strong>{escape(etq_per)}</strong> '
+        f'(fecha límite: <strong>{escape(fl_txt)}</strong>) para <strong>{escape(depto_txt)}</strong>:</p>'
+        f'<ul>{"".join(items_html)}</ul>'
+        f'<p>Ingresa en POLIDOC en la ruta <code>{escape(url_rel)}</code> para registrar las mediciones.</p>'
+        '<p style="color:#64748B; font-size:12px;">— POLIDOC · Gestión de la Calidad</p>'
+    )
+    ok, _ = CanalCorreo().enviar(destinatario=email, asunto=asunto, cuerpo=cuerpo, html=html)
+    return ok
+
+
+def procesar_recordatorios_carga_indicadores(fecha_ref: date | None = None) -> dict[str, int]:
+    """Emite notificaciones consolidadas de carga (3d antes, día límite + correo, +3d escalado GG)."""
+    from autenticacion.models import Notificacion
+    from ..models import Indicador, MedicionIndicador
+
+    hoy = fecha_ref or timezone.localdate()
+    resumen = {'recordatorios': 0, 'vencimientos': 0, 'correos': 0, 'escalados_gg': 0}
+
+    indicadores = list(
+        Indicador.objects
+        .filter(activo=True)
+        .filter(q_indicador_con_dpr_aprobado())
+        .distinct()
+        .select_related('departamento', 'departamento__empresa', 'departamento__jefe')
+        .order_by('departamento__codigo', 'nombre', 'id')
+    )
+    if not indicadores:
+        return resumen
+
+    meds_por_ind: dict[int, list] = {}
+    for med in (
+        MedicionIndicador.objects
+        .filter(indicador_id__in=[i.id for i in indicadores])
+        .order_by('indicador_id', 'periodo_fin', 'id')
+    ):
+        meds_por_ind.setdefault(med.indicador_id, []).append(med)
+
+    grupo_previo: dict[tuple[int | None, str], list[tuple[Any, dict]]] = {}
+    grupo_vencimiento: dict[tuple[int | None, str], list[tuple[Any, dict]]] = {}
+    grupo_escalado_gg: dict[str, dict[str, list[tuple[Any, dict]]]] = {}
+    deptos_map: dict[int, Any] = {}
+
+    for ind in indicadores:
+        depto = getattr(ind, 'departamento', None)
+        if depto is not None:
+            deptos_map[depto.id] = depto
+        emp_cod = ''
+        if depto is not None and getattr(depto, 'empresa_id', None) and getattr(depto, 'empresa', None):
+            cod = (depto.empresa.codigo or '').strip().upper()
+            if cod in EMPRESAS_VALIDAS:
+                emp_cod = cod
+        meds_ind = meds_por_ind.get(ind.id, [])
+        meds_eff = (
+            [m for m in meds_ind if (m.empresa or '').upper() in (emp_cod, '')]
+            if emp_cod else meds_ind
+        )
+        est = evaluar_estado_carga_indicador(ind, meds_eff, fecha_ref=hoy)
+        if not est['pendiente']:
+            continue
+
+        etq_per = est['periodo']['etiqueta_periodo']
+        depto_id = depto.id if depto is not None else None
+        if est['estado'] == 'por_vencer':
+            grupo_previo.setdefault((depto_id, etq_per), []).append((ind, est))
+        elif est['estado'] in ('vence_hoy', 'atrasado'):
+            grupo_vencimiento.setdefault((depto_id, etq_per), []).append((ind, est))
+        if est['escalado_gg']:
+            depto_lbl = depto.codigo if depto is not None else 'Sin depto.'
+            grupo_escalado_gg.setdefault(etq_per, {}).setdefault(depto_lbl, []).append((ind, est))
+
+    def _emitir_consolidado_depto(grupos, tipo_notif: str, es_vencimiento: bool):
+        for (depto_id, etq_per), items in grupos.items():
+            depto = deptos_map.get(depto_id) if depto_id is not None else None
+            destinatarios = _destinatarios_jefe_departamento(depto, hoy)
+            if not destinatarios:
+                continue
+            per = items[0][1]['periodo']
+            fl_txt = per['fecha_limite'].strftime('%d/%m/%Y')
+            dias_rest = items[0][1]['dias_restantes']
+            if len(items) == 1:
+                ind0, est0 = items[0]
+                pref = 'Carga de hoy' if es_vencimiento else 'Recordatorio'
+                titulo = f'{pref} ({etq_per}): {ind0.nombre}'[:180]
+                url_accion = f"{reverse('documentos:indicador_detalle', args=[ind0.uuid])}?anio={per['anio']}"
+            else:
+                depto_pref = f'{depto.codigo} · ' if depto is not None else ''
+                if es_vencimiento:
+                    titulo = f'Carga de indicadores ({depto_pref}{etq_per}): {len(items)} pendientes'[:180]
+                else:
+                    titulo = f'Recordatorio de indicadores ({depto_pref}{etq_per}): faltan {dias_rest} días'[:180]
+                url_accion = f"{reverse('documentos:indicadores_lista')}?carga=pendiente"
+
+            nombres_lista = ', '.join(
+                f"{ind.nombre} (faltan: {', '.join(est['areas_faltantes'])})"
+                if est.get('areas_faltantes') else ind.nombre
+                for ind, est in items
+            )
+            if es_vencimiento:
+                mensaje = (
+                    f'Corresponde cargar los resultados de {etq_per} (fecha límite: {fl_txt}) '
+                    f'para: {nombres_lista}.'
+                )
+            else:
+                mensaje = (
+                    f'Faltan {dias_rest} día(s) para el cierre de carga de {etq_per} '
+                    f'(límite: {fl_txt}). Pendientes: {nombres_lista}.'
+                )
+
+            for user in destinatarios:
+                ya_enviada = Notificacion.objects.filter(
+                    usuario_id=user.id,
+                    tipo=tipo_notif,
+                    departamento_id=depto_id,
+                    titulo__contains=etq_per,
+                    fecha_creacion__date__gte=per['periodo_fin'],
+                ).exists()
+                if ya_enviada:
+                    continue
+                Notificacion.objects.create(
+                    usuario=user,
+                    titulo=titulo,
+                    mensaje=mensaje,
+                    tipo=tipo_notif,
+                    url_accion=url_accion,
+                    departamento=depto,
+                )
+                if es_vencimiento:
+                    resumen['vencimientos'] += 1
+                    if _enviar_correo_vencimiento_indicadores(user, depto, etq_per, items):
+                        resumen['correos'] += 1
+                else:
+                    resumen['recordatorios'] += 1
+
+    _emitir_consolidado_depto(grupo_previo, 'indicador_recordatorio', False)
+    _emitir_consolidado_depto(grupo_vencimiento, 'indicador_vencimiento', True)
+
+    if grupo_escalado_gg:
+        destinatarios_gg = _destinatarios_gg(hoy)
+        for etq_per, por_depto in grupo_escalado_gg.items():
+            primer_item = next(iter(por_depto.values()))[0]
+            per = primer_item[1]['periodo']
+            partes = [
+                f"{d_cod} ({len(lista)}): {', '.join(i.nombre for i, _ in lista)}"
+                for d_cod, lista in sorted(por_depto.items())
+            ]
+            titulo_gg = f'Seguimiento GG: indicadores atrasados ({etq_per})'[:180]
+            mensaje_gg = (
+                f'Han transcurrido 3 o más días desde la fecha límite ({per["fecha_limite"].strftime("%d/%m/%Y")}) '
+                f'sin cargar resultados de {etq_per}: ' + ' | '.join(partes) + '.'
+            )
+            url_gg = f"{reverse('documentos:indicadores_lista')}?carga=atrasado"
+            for user_gg in destinatarios_gg:
+                ya_env = Notificacion.objects.filter(
+                    usuario_id=user_gg.id,
+                    tipo='indicador_escalado_gg',
+                    titulo__contains=etq_per,
+                    fecha_creacion__date__gte=per['periodo_fin'],
+                ).exists()
+                if ya_env:
+                    continue
+                Notificacion.objects.create(
+                    usuario=user_gg,
+                    titulo=titulo_gg,
+                    mensaje=mensaje_gg,
+                    tipo='indicador_escalado_gg',
+                    url_accion=url_gg,
+                )
+                resumen['escalados_gg'] += 1
+
+    return resumen
+
+
 def _color_sparkline_semaforo(semaforo: str) -> str:
     if semaforo == 'verde':
         return '#16A34A'
@@ -851,6 +1405,8 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
     indicadores = list(
         _qs_indicadores_visibles(usuario)
         .filter(activo=True)
+        .filter(q_indicador_con_dpr_aprobado())
+        .distinct()
         .select_related('departamento', 'departamento__empresa')
         .order_by('nombre')
     )
@@ -871,10 +1427,12 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
             'pct_sin_medicion': 0,
             'en_racha_critica': 0,
             'pendientes_medir': 0,
+            'atrasados_carga': 0,
             'fichas_incompletas': 0,
             'prioritarios': [],
             'url': url_lista,
             'url_lista': url_lista,
+            'url_pendientes_carga': f'{url_lista}?carga=pendiente',
             'url_incompletas': url_incompletas,
             'url_racha_o_lista': url_lista,
             'url_matriz': url_matriz,
@@ -907,7 +1465,7 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
     }
 
     verde = amarillo = rojo = sin_medicion = 0
-    en_racha_critica = pendientes_medir = fichas_incompletas = 0
+    en_racha_critica = pendientes_medir = atrasados_carga = fichas_incompletas = 0
     uuids_racha_critica: list[str] = []
     candidatos: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
     es_global = bool(perfil and perfil.es_administrador)
@@ -982,18 +1540,13 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
             en_racha_critica += 1
             uuids_racha_critica.append(str(ind.uuid))
 
-        # Pendiente por medir en el período vigente
-        per_actual = periodo_actual_frecuencia(ind.frecuencia, ref)
-        ya_medido_actual = any(
-            (m.anio == ref.year and m.numero_periodo == per_actual['numero'])
-            or (
-                m.anio is None
-                and per_actual['periodo_inicio'] <= m.periodo_fin <= per_actual['periodo_fin']
-            )
-            for m in meds_eff
-        )
-        if not ya_medido_actual:
+        # Estado de carga del último período cerrado (día 5 mes siguiente, ajuste a lunes)
+        estado_carga = evaluar_estado_carga_indicador(ind, meds_eff, fecha_ref=ref)
+        ya_medido_actual = not estado_carga['pendiente']
+        if estado_carga['pendiente']:
             pendientes_medir += 1
+            if estado_carga['estado'] == 'atrasado':
+                atrasados_carga += 1
 
         # Completitud Ficha SGC-FOR-018
         ficha_info = evaluar_completitud_ficha_018(ind)
@@ -1002,6 +1555,8 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
 
         # Determinar prioridad de acción rápida
         url_det = reverse('documentos:indicador_detalle', args=[ind.uuid])
+        anio_per = estado_carga['periodo']['anio']
+        etq_corta = estado_carga['periodo']['etiqueta_corta']
         prioridad = None
         if racha_critica:
             prioridad = (0, -racha_rojos, ind.nombre.lower())
@@ -1013,18 +1568,28 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
             accion_label = 'Revisar rojo'
             accion_tono = 'danger'
             accion_url = url_det
+        elif estado_carga['estado'] == 'atrasado':
+            prioridad = (2, -estado_carga['dias_atraso'], ind.nombre.lower())
+            accion_label = f'Atrasado {etq_corta}'
+            accion_tono = 'danger'
+            accion_url = f'{url_det}?anio={anio_per}'
+        elif estado_carga['pendiente']:
+            prioridad = (3, estado_carga['dias_restantes'], ind.nombre.lower())
+            if estado_carga['estado'] == 'vence_hoy':
+                accion_label = f'Cargar {etq_corta} hoy'
+            elif estado_carga['estado'] == 'por_vencer':
+                accion_label = f"Cargar {etq_corta} ({estado_carga['dias_restantes']}d)"
+            else:
+                accion_label = f'Cargar {etq_corta}'
+            accion_tono = 'warning'
+            accion_url = f'{url_det}?anio={anio_per}'
         elif sem_ultimo == 'amarillo':
-            prioridad = (2, 0, ind.nombre.lower())
+            prioridad = (4, 0, ind.nombre.lower())
             accion_label = 'En alerta'
             accion_tono = 'warning'
             accion_url = url_det
-        elif not ya_medido_actual:
-            prioridad = (3, 0, ind.nombre.lower())
-            accion_label = f'Medir {per_actual["etiqueta_corta"]}'
-            accion_tono = 'warning'
-            accion_url = url_det
         elif not ficha_info['completa']:
-            prioridad = (4, -ficha_info['total_faltantes'], ind.nombre.lower())
+            prioridad = (5, -ficha_info['total_faltantes'], ind.nombre.lower())
             accion_label = 'Completar ficha'
             accion_tono = 'info'
             accion_url = f'{url_det}#sec-ficha-018'
@@ -1084,10 +1649,12 @@ def construir_seguimiento_indicadores_dashboard(usuario, perfil) -> dict[str, An
         'pct_sin_medicion': pct_sin_medicion,
         'en_racha_critica': en_racha_critica,
         'pendientes_medir': pendientes_medir,
+        'atrasados_carga': atrasados_carga,
         'fichas_incompletas': fichas_incompletas,
         'prioritarios': prioritarios,
         'url': url_lista,
         'url_lista': url_lista,
+        'url_pendientes_carga': f'{url_lista}?carga=pendiente',
         'url_incompletas': url_incompletas,
         'url_racha_o_lista': url_racha_o_lista,
         'url_matriz': url_matriz,

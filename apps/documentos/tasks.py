@@ -716,3 +716,17 @@ def generar_for_006_lista(self, registro_id=None, forzar=True):
     except Exception as exc:  # noqa: BLE001
         logger.error('Error generando FOR-006: %s', exc)
         return {'success': False, 'error': str(exc)}
+
+
+@shared_task(bind=True, max_retries=1)
+def notificar_recordatorios_indicadores(self):
+    """Tarea diaria: envía recordatorios consolidados de carga de indicadores y escalado a GG."""
+    from .services.indicadores_resultados import procesar_recordatorios_carga_indicadores
+
+    try:
+        resumen = procesar_recordatorios_carga_indicadores()
+        logger.info('Recordatorios de indicadores: %s', resumen)
+        return resumen
+    except Exception as exc:  # noqa: BLE001
+        logger.error('Error en recordatorios de indicadores: %s', exc)
+        return {'error': str(exc)}

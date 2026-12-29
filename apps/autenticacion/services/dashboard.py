@@ -155,13 +155,21 @@ def _construir_pendientes_atencion(
                 'url': seguimiento_indicadores['url_racha_o_lista'],
             })
         if seguimiento_indicadores.get('pendientes_medir'):
+            hay_atrasados = bool(seguimiento_indicadores.get('atrasados_carga'))
             items.append({
                 'clave': 'ind_pendientes_medir',
-                'label': 'Indicadores pendientes por medir',
+                'label': (
+                    'Indicadores con carga atrasada o pendiente'
+                    if hay_atrasados
+                    else 'Indicadores pendientes por cargar'
+                ),
                 'count': seguimiento_indicadores['pendientes_medir'],
                 'icono': 'fa-calendar-xmark',
-                'tono': 'warning',
-                'url': seguimiento_indicadores['url_lista'],
+                'tono': 'danger' if hay_atrasados else 'warning',
+                'url': (
+                    seguimiento_indicadores.get('url_pendientes_carga')
+                    or seguimiento_indicadores['url_lista']
+                ),
             })
     return items
 

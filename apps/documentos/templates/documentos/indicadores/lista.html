@@ -53,7 +53,7 @@
     </p>
   </div>
   <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
-    <a href="{% url 'documentos:indicadores_for_018_consolidado_xlsx' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="btn btn--ghost btn--sm" title="Descargar todos los indicadores filtrados en un solo archivo Excel SGC-FOR-018">
+    <a href="{% url 'documentos:indicadores_for_018_consolidado_xlsx' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="btn btn--ghost btn--sm" title="Descargar todos los indicadores con DPR aprobado en un solo archivo Excel SGC-FOR-018">
       <i class="fa-solid fa-file-excel" style="color:#16A34A;"></i> SGC-FOR-018 XLSX (Todos)
     </a>
     <a href="{% url 'documentos:indicadores_matriz_objetivos' %}" class="btn btn--ghost btn--sm">
@@ -128,6 +128,16 @@
       <option value="completa" {% if ficha_filter == 'completa' %}selected{% endif %}>Completas</option>
     </select>
   </div>
+  <div class="form-group" style="margin:0; flex:0 1 165px;">
+    <label class="form-label" for="id_carga">Estado de carga</label>
+    <select id="id_carga" name="carga" class="form-input form-select">
+      <option value="" {% if not carga_filter %}selected{% endif %}>Todos</option>
+      <option value="pendiente" {% if carga_filter == 'pendiente' %}selected{% endif %}>Pendientes de cargar</option>
+      <option value="por_vencer" {% if carga_filter == 'por_vencer' %}selected{% endif %}>Por vencer / Hoy</option>
+      <option value="atrasado" {% if carga_filter == 'atrasado' %}selected{% endif %}>Atrasados</option>
+      <option value="al_dia" {% if carga_filter == 'al_dia' %}selected{% endif %}>Al día</option>
+    </select>
+  </div>
   <button type="submit" class="btn btn--primary btn--sm"><i class="fa-solid fa-filter"></i> Filtrar</button>
   {% if hay_filtros %}
   <a href="{% url 'documentos:indicadores_lista' %}?vista={{ vista }}" class="btn btn--ghost btn--sm">Limpiar</a>
@@ -163,11 +173,11 @@
     </button>
     {% endif %}
     <a class="btn btn--sm {% if vista == 'agrupado' %}btn--primary{% else %}btn--ghost{% endif %}"
-       href="?vista=agrupado&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">
+       href="?vista=agrupado&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}&carga={{ carga_filter|urlencode }}">
       <i class="fa-solid fa-sitemap"></i> Agrupado
     </a>
     <a class="btn btn--sm {% if vista == 'tabla' %}btn--primary{% else %}btn--ghost{% endif %}"
-       href="?vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">
+       href="?vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}&carga={{ carga_filter|urlencode }}">
       <i class="fa-solid fa-table-list"></i> Tabla plana
     </a>
   </div>
@@ -236,6 +246,15 @@
                   <tr>
                     <td>
                       <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+                      {% if not ind.tiene_dpr_aprobado %}
+                        {% if ind.tiene_dprs_vinculados %}
+                        <span class="badge badge--warning" style="margin-top:.2rem;" title="Requiere aprobación de GG en su DPR para medir y exportar"><i class="fa-solid fa-clock"></i> DPR pendiente de aprobación</span>
+                        {% else %}
+                        <span class="badge badge--secondary" style="margin-top:.2rem;" title="Vincúlalo a un DPR aprobado por GG para medir y exportar"><i class="fa-solid fa-link-slash"></i> Sin DPR aprobado</span>
+                        {% endif %}
+                      {% elif ind.estado_carga %}
+                        <span class="badge badge--{{ ind.estado_carga.tono }}" style="margin-top:.2rem;" title="Período {{ ind.estado_carga.periodo.etiqueta_periodo }} · Fecha límite: {{ ind.estado_carga.periodo.fecha_limite|date:'d/m/Y' }}">{{ ind.estado_carga.label }}</span>
+                      {% endif %}
                       {% if ind.areas_medicion %}<span class="badge badge--secondary" style="margin-top:.2rem;"><i class="fa-solid fa-tags"></i> {{ ind.areas_medicion|length }} área{{ ind.areas_medicion|length|pluralize:"s" }}</span>{% endif %}
                       {% if ind.grupo_total_formulas > 1 %}<span class="badge badge--info" style="margin-top:.2rem;">Fórmula {{ ind.grupo_indice_formula }} de {{ ind.grupo_total_formulas }}</span>{% endif %}
                       {% if not ind.activo %}<span class="badge badge--secondary" style="margin-top:.2rem;">Inactivo</span>{% endif %}
@@ -259,7 +278,11 @@
                         {% if usos %}
                           <div style="display:flex; flex-wrap:wrap; gap:.3rem;">
                             {% for u in usos %}
+                            {% if u.documento.estado == 'activo' %}
                             <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--info" style="text-decoration:none;">{{ u.documento.codigo }}</a>
+                            {% else %}
+                            <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--warning" style="text-decoration:none;" title="DPR pendiente de aprobación por GG ({{ u.documento.get_estado_display }})">{{ u.documento.codigo }} ({{ u.documento.get_estado_display }})</a>
+                            {% endif %}
                             {% endfor %}
                           </div>
                         {% else %}
@@ -322,6 +345,15 @@
           <tr>
             <td>
               <a href="{% url 'documentos:indicador_detalle' indicador_uuid=ind.uuid %}" class="ind-name">{{ ind.nombre }}</a>
+              {% if not ind.tiene_dpr_aprobado %}
+                {% if ind.tiene_dprs_vinculados %}
+                <span class="badge badge--warning" style="margin-top:.2rem;" title="Requiere aprobación de GG en su DPR para medir y exportar"><i class="fa-solid fa-clock"></i> DPR pendiente de aprobación</span>
+                {% else %}
+                <span class="badge badge--secondary" style="margin-top:.2rem;" title="Vincúlalo a un DPR aprobado por GG para medir y exportar"><i class="fa-solid fa-link-slash"></i> Sin DPR aprobado</span>
+                {% endif %}
+              {% elif ind.estado_carga %}
+                <span class="badge badge--{{ ind.estado_carga.tono }}" style="margin-top:.2rem;" title="Período {{ ind.estado_carga.periodo.etiqueta_periodo }} · Fecha límite: {{ ind.estado_carga.periodo.fecha_limite|date:'d/m/Y' }}">{{ ind.estado_carga.label }}</span>
+              {% endif %}
               {% if ind.areas_medicion %}<span class="badge badge--secondary" style="margin-top:.2rem;"><i class="fa-solid fa-tags"></i> {{ ind.areas_medicion|length }} área{{ ind.areas_medicion|length|pluralize:"s" }}</span>{% endif %}
               {% if ind.grupo_total_formulas > 1 %}<span class="badge badge--info" style="margin-top:.2rem;">Fórmula {{ ind.grupo_indice_formula }} de {{ ind.grupo_total_formulas }}</span>{% endif %}
               {% if ind.departamento %}
@@ -350,7 +382,11 @@
                 {% if usos %}
                   <div style="display:flex; flex-wrap:wrap; gap:.3rem;">
                     {% for u in usos %}
+                    {% if u.documento.estado == 'activo' %}
                     <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--info" style="text-decoration:none;">{{ u.documento.codigo }}</a>
+                    {% else %}
+                    <a href="{% url 'documentos:detalle' tipo=u.documento.tipo_id documento_id=u.documento.uuid %}" class="badge badge--warning" style="text-decoration:none;" title="DPR pendiente de aprobación por GG ({{ u.documento.get_estado_display }})">{{ u.documento.codigo }} ({{ u.documento.get_estado_display }})</a>
+                    {% endif %}
                     {% endfor %}
                   </div>
                 {% else %}
@@ -382,11 +418,11 @@
   {% if page_obj.has_other_pages %}
   <div style="display:flex; justify-content:center; gap:.5rem; margin-top:1rem;">
     {% if page_obj.has_previous %}
-    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">Anterior</a>
+    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.previous_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}&carga={{ carga_filter|urlencode }}">Anterior</a>
     {% endif %}
     <span style="align-self:center; font-size:.85rem; color:var(--color-muted);">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
     {% if page_obj.has_next %}
-    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}">Siguiente</a>
+    <a class="btn btn--ghost btn--sm" href="?page={{ page_obj.next_page_number }}&vista=tabla&q={{ q|urlencode }}&empresa={{ empresa_filter|urlencode }}&departamento={{ depto_filter|urlencode }}&frecuencia={{ frecuencia_filter|urlencode }}&tipo_calculo={{ tipo_filter|urlencode }}&estado={{ estado_filter|urlencode }}&ficha={{ ficha_filter|urlencode }}&carga={{ carga_filter|urlencode }}">Siguiente</a>
     {% endif %}
   </div>
   {% endif %}

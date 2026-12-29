@@ -190,8 +190,14 @@ class IndicadoresResultadosISO9001Test(BaseDocumentosTest):
         self.assertEqual(r_upd.json()['medicion']['semaforo'], 'verde')
         self.assertEqual(MedicionIndicador.objects.filter(indicador=self.ind_gte).count(), 1)
 
-        # Eliminar medición
+        # Verificar persistencia real en BD tras upsert (update_or_create en Django 6)
         med_id = r_upd.json()['medicion']['id']
+        med_db = MedicionIndicador.objects.get(pk=med_id)
+        self.assertEqual(med_db.valor_calculado, Decimal('96.0000'))
+        self.assertIs(med_db.cumple_meta, True)
+        self.assertEqual(med_db.semaforo, 'verde')
+
+        # Eliminar medición
         r_del = self.client.post(
             reverse('documentos:api_indicador_medicion_eliminar', args=[self.ind_gte.uuid, med_id]),
         )
@@ -248,6 +254,75 @@ class IndicadoresResultadosISO9001Test(BaseDocumentosTest):
         self.assertFalse(racha_verde['en_alerta'])
         self.assertEqual(racha_verde['racha_rojos'], 0)
 
+    def test_actualizar_medicion_persiste_calculo_semaforo_y_racha_en_bd(self):
+        # 1) Crear medición verde (98%) y actualizar mismo período a roja (80%)
+        med, racha_ini = registrar_medicion_periodo(
+            self.ind_gte, usuario=self.user_jefe_ti,
+            anio=2026, numero_periodo=1, valor_numerador=98, valor_denominador=100, empresa='PTH',
+        )
+        self.assertEqual(racha_ini['racha_rojos'], 0)
+
+        med_rojo, racha_rojo = registrar_medicion_periodo(
+            self.ind_gte, usuario=self.user_jefe_ti,
+            anio=2026, numero_periodo=1, valor_numerador=80, valor_denominador=100, empresa='PTH',
+        )
+        self.assertEqual(med_rojo.id, med.id)
+        self.assertEqual(racha_rojo['racha_rojos'], 1)
+        med_db = MedicionIndicador.objects.get(pk=med.id)
+        self.assertEqual(med_db.valor_calculado, Decimal('80.0000'))
+        self.assertIs(med_db.cumple_meta, False)
+        self.assertEqual(med_db.semaforo, 'rojo')
+
+        # 2) Actualizar de vuelta a verde (96%) y verificar en BD y racha
+        _, racha_verde = registrar_medicion_periodo(
+            self.ind_gte, usuario=self.user_jefe_ti,
+            anio=2026, numero_periodo=1, valor_numerador=96, valor_denominador=100, empresa='PTH',
+        )
+        self.assertEqual(racha_verde['racha_rojos'], 0)
+        med_db.refresh_from_db()
+        self.assertEqual(med_db.valor_calculado, Decimal('96.0000'))
+        self.assertIs(med_db.cumple_meta, True)
+        self.assertEqual(med_db.semaforo, 'verde')
+
+        # 3) Fórmula compuesta (config_formula): crear y actualizar valores_variables
+        ind_comp = Indicador.objects.create(
+            nombre='Índice Compuesto Regresión',
+            objetivo='Validar persistencia de fórmula compuesta al actualizar',
+            tipo_calculo='formula_libre',
+            config_formula={
+                'expresion': '(A / B) * 100',
+                'variables': [
+                    {'clave': 'A', 'etiqueta': 'Cumplidos'},
+                    {'clave': 'B', 'etiqueta': 'Totales'},
+                ],
+            },
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('90.00'),
+            umbral_amarillo=Decimal('80.00'),
+            frecuencia='anual',
+            responsable_cargo='Jefe de TI',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        IndicadorDPR.objects.create(documento=self.dpr_ti, indicador=ind_comp, orden=1)
+        mc1, _ = registrar_medicion_periodo(
+            ind_comp, usuario=self.user_jefe_ti,
+            anio=2026, numero_periodo=1, valores_variables={'A': '95', 'B': '100'}, empresa='PTH',
+        )
+        mc1_db = MedicionIndicador.objects.get(pk=mc1.id)
+        self.assertEqual(mc1_db.valor_calculado, Decimal('95.0000'))
+        self.assertEqual(mc1_db.semaforo, 'verde')
+
+        registrar_medicion_periodo(
+            ind_comp, usuario=self.user_jefe_ti,
+            anio=2026, numero_periodo=1, valores_variables={'A': '70', 'B': '100'}, empresa='PTH',
+        )
+        mc1_db.refresh_from_db()
+        self.assertEqual(mc1_db.valor_calculado, Decimal('70.0000'))
+        self.assertIs(mc1_db.cumple_meta, False)
+        self.assertEqual(mc1_db.semaforo, 'rojo')
+
     def test_exportaciones_sgc_for_018_pth_for_010_y_fs_for_007(self):
         registrar_medicion_periodo(
             self.ind_gte, usuario=self.user_jefe_ti,
@@ -297,6 +372,17 @@ class IndicadoresResultadosISO9001Test(BaseDocumentosTest):
             frecuencia='trimestral',
             departamento=depto_fs,
         )
+        dpr_fs = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Operaciones FS',
+            codigo='FS-DPR-701',
+            empresa='FS',
+            estado='activo',
+            propietario=self.user_admin,
+            departamento=depto_fs,
+            version_actual='1',
+        )
+        IndicadorDPR.objects.create(documento=dpr_fs, indicador=ind_fs, orden=0)
         registrar_medicion_periodo(
             ind_fs, usuario=self.user_admin,
             anio=2026, numero_periodo=1, valor_numerador=92, valor_denominador=100, empresa='FS',
@@ -438,6 +524,42 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_th,
             creado_por=self.user_jefe_th,
         )
+        self.tipo_dpr, _ = TipoDocumento.objects.get_or_create(
+            key='descripcion_procesos',
+            defaults={'nombre': 'Descripción de Procesos', 'codigo': 'DPR', 'activo': True},
+        )
+        self.dpr_ti = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Soporte TI Vigente',
+            codigo='PTH-DPR-801',
+            empresa='PTH',
+            estado='activo',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            version_actual='1',
+        )
+        self.dpr_th = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Gestión TH Vigente',
+            codigo='PTH-DPR-802',
+            empresa='PTH',
+            estado='activo',
+            propietario=self.user_jefe_th,
+            departamento=self.depto_th,
+            version_actual='1',
+        )
+        self._vincular_dpr_activo(self.ind_incompleto, self.dpr_ti)
+        self._vincular_dpr_activo(self.ind_completo, self.dpr_ti)
+        self._vincular_dpr_activo(self.ind_ajeno, self.dpr_th)
+
+    def _vincular_dpr_activo(self, indicador, dpr=None):
+        doc = dpr or self.dpr_ti
+        orden = IndicadorDPR.objects.filter(documento=doc).count()
+        IndicadorDPR.objects.get_or_create(
+            documento=doc,
+            indicador=indicador,
+            defaults={'orden': orden},
+        )
 
     def test_evaluar_completitud_y_api_ficha_018(self):
         from documentos.services.indicadores_resultados import evaluar_completitud_ficha_018
@@ -513,9 +635,14 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
         self.assertNotContains(r_comp, self.ind_ajeno.nombre)
 
     def test_dashboard_inicio_jefe_y_trabajador(self):
+        from datetime import timedelta
         from django.utils import timezone
 
         hoy = timezone.localdate()
+        # Simular que ind_incompleto existía antes del cierre del período anterior
+        Indicador.objects.filter(pk=self.ind_incompleto.pk).update(
+            fecha_creacion=timezone.now() - timedelta(days=90),
+        )
         # Crear racha de 3 rojos en ind_incompleto (meses previos o año anterior para no chocar)
         anio_prev = hoy.year - 1
         for mes, val in ((10, 80), (11, 78), (12, 75)):
@@ -607,6 +734,8 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind_f1)
+        self._vincular_dpr_activo(ind_f2)
 
         # Detalle enlaza a fórmula hermana
         self.client.force_login(self.user_jefe_ti)
@@ -715,6 +844,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
         )
         self.assertEqual(r_api_cr.status_code, 201)
         ind_mv = Indicador.objects.get(uuid=r_api_cr.json()['indicador']['uuid'])
+        self._vincular_dpr_activo(ind_mv)
         self.assertTrue(ind_mv.tiene_formula_compuesta)
 
         # Medición válida: (200 - 180) / 200 * 100 = 10% (verde <= 12)
@@ -773,6 +903,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind_3v)
         med_3v, _ = registrar_medicion_periodo(
             ind_3v,
             usuario=self.user_jefe_ti,
@@ -964,6 +1095,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind)
         self.assertEqual(ind.meta_display('Neurología'), '≥ 4 %')
         self.assertEqual(ind.meta_display('Traumatología'), '≥ 16 %')
         self.assertEqual(ind.meta_display('Otras'), '≥ 10 %')
@@ -1031,6 +1163,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind_a)
         registrar_medicion_periodo(
             ind_a, usuario=self.user_jefe_ti, anio=2026, numero_periodo=10,
             valor_directo=2, empresa='PTH', area_medicion='Neurología',
@@ -1060,7 +1193,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
         self.assertEqual(len(wb_todas.sheetnames), 2)
 
         # Export consolidado de todos los indicadores visibles
-        Indicador.objects.create(
+        ind_extra = Indicador.objects.create(
             nombre='Indicador Simple Extra',
             objetivo='Simple',
             tipo_calculo='valor_directo',
@@ -1070,6 +1203,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind_extra)
         r_cons = self.client.get(reverse('documentos:indicadores_for_018_consolidado_xlsx') + '?anio=2026')
         self.assertEqual(r_cons.status_code, 200)
         wb_cons = load_workbook(io.BytesIO(r_cons.content))
@@ -1091,6 +1225,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind_m)
         registrar_medicion_periodo(
             ind_m, usuario=self.user_jefe_ti, anio=2026, numero_periodo=10,
             valor_directo=96.5, empresa='PTH', area_medicion='Hematología',
@@ -1220,6 +1355,7 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
             departamento=self.depto_ti,
             creado_por=self.user_jefe_ti,
         )
+        self._vincular_dpr_activo(ind_2a)
         for mes in (1, 2, 3):
             registrar_medicion_periodo(
                 ind_2a, usuario=self.user_jefe_ti, anio=2026, numero_periodo=mes,
@@ -1265,3 +1401,315 @@ class IndicadoresSeguimientoYFicha018Tests(BaseDocumentosTest):
         r_det = self.client.get(reverse('documentos:indicador_detalle', args=[ind_cero.uuid]))
         self.assertEqual(r_det.status_code, 200)
         self.assertContains(r_det, 'data-meta-val="0')
+
+    def test_indicador_sin_dpr_aprobado_bloquea_medicion_export_matriz_y_dashboard(self):
+        from openpyxl.drawing.spreadsheet_drawing import TwoCellAnchor
+        from documentos.services.indicadores_resultados import (
+            construir_seguimiento_indicadores_dashboard,
+        )
+
+        # DPR en borrador (ej. PTH-DPR-006)
+        dpr_borr = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Provisión de ambiente',
+            codigo='PTH-DPR-006',
+            empresa='PTH',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            version_actual='1',
+        )
+        ind_borr = Indicador.objects.create(
+            nombre='Ind Borrador DPR006',
+            objetivo='Solo en borrador',
+            tipo_calculo='porcentaje',
+            etiqueta_numerador='A',
+            etiqueta_denominador='B',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('90'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        IndicadorDPR.objects.create(documento=dpr_borr, indicador=ind_borr, orden=0)
+
+        # Indicador suelto sin ningún DPR vinculado
+        ind_suelto = Indicador.objects.create(
+            nombre='Ind Suelto Sin DPR',
+            objetivo='Sin DPR',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('80'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+
+        # DPR en revisión
+        dpr_rev = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='Proceso En Revisión',
+            codigo='PTH-DPR-099',
+            empresa='PTH',
+            estado='en_revision',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            version_actual='1',
+        )
+        ind_rev = Indicador.objects.create(
+            nombre='Ind En Revision',
+            objetivo='En revisión',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('85'),
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        IndicadorDPR.objects.create(documento=dpr_rev, indicador=ind_rev, orden=0)
+
+        self.client.force_login(self.user_jefe_ti)
+
+        # 1. Listado los muestra con sus badges respectivos
+        r_lista = self.client.get(reverse('documentos:indicadores_lista'))
+        self.assertEqual(r_lista.status_code, 200)
+        self.assertContains(r_lista, ind_borr.nombre)
+        self.assertContains(r_lista, 'DPR pendiente de aprobación')
+        self.assertContains(r_lista, ind_suelto.nombre)
+        self.assertContains(r_lista, 'Sin DPR aprobado')
+
+        # 2. Detalle muestra bloqueo y oculta controles de medición y descarga SGC-FOR-018
+        for ind_bloq in (ind_borr, ind_suelto, ind_rev):
+            r_det = self.client.get(reverse('documentos:indicador_detalle', args=[ind_bloq.uuid]))
+            self.assertEqual(r_det.status_code, 200)
+            self.assertContains(r_det, 'Medición y exportación bloqueadas')
+            self.assertNotContains(r_det, 'js-btn-save-med')
+            self.assertNotContains(r_det, 'SGC-FOR-018 PDF')
+
+            # 3. Bloquea medición en servicio y API
+            with self.assertRaises(ValueError):
+                registrar_medicion_periodo(
+                    ind_bloq,
+                    usuario=self.user_jefe_ti,
+                    anio=2026,
+                    numero_periodo=1,
+                    valor_numerador=95,
+                    valor_denominador=100,
+                    valor_directo=95,
+                    empresa='PTH',
+                )
+            r_api = self.client.post(
+                reverse('documentos:api_indicador_medicion_guardar', args=[ind_bloq.uuid]),
+                data=json.dumps({'anio': 2026, 'numero_periodo': 1, 'valor_numerador': 95, 'valor_denominador': 100, 'valor_directo': 95}),
+                content_type='application/json',
+            )
+            self.assertEqual(r_api.status_code, 400)
+
+            # 4. Bloquea descargas individuales SGC-FOR-018 (xlsx y pdf)
+            for fmt in ('xlsx', 'pdf'):
+                r_dl = self.client.get(reverse('documentos:indicador_descargar_for_018', args=[ind_bloq.uuid, fmt]))
+                self.assertEqual(r_dl.status_code, 302)
+
+        # 5. Consolidado XLSX excluye los bloqueados e incluye los activos
+        r_cons = self.client.get(reverse('documentos:indicadores_for_018_consolidado_xlsx') + '?anio=2026')
+        self.assertEqual(r_cons.status_code, 200)
+        wb_cons = load_workbook(io.BytesIO(r_cons.content))
+        titulos_hojas = ' '.join(wb_cons.sheetnames)
+        self.assertNotIn('Ind Borrador', titulos_hojas)
+        self.assertNotIn('Ind Suelto', titulos_hojas)
+        self.assertNotIn('Ind En Revision', titulos_hojas)
+        self.assertGreaterEqual(len(wb_cons.sheetnames), 2)
+
+        # 6. Matriz 6.2 y dashboard /inicio/ los excluyen
+        datos_mx = obtener_datos_matriz_objetivos(2026, 'PTH', departamento=self.depto_ti)
+        ids_mx = {f['indicador_id'] for f in datos_mx['filas']}
+        self.assertIn(self.ind_completo.id, ids_mx)
+        self.assertNotIn(ind_borr.id, ids_mx)
+        self.assertNotIn(ind_suelto.id, ids_mx)
+        self.assertNotIn(ind_rev.id, ids_mx)
+
+        seg = construir_seguimiento_indicadores_dashboard(self.user_jefe_ti, self.user_jefe_ti.perfil)
+        uuids_dash = {it['uuid'] for it in seg['prioritarios']}
+        self.assertNotIn(str(ind_borr.uuid), uuids_dash)
+        self.assertNotIn(str(ind_suelto.uuid), uuids_dash)
+        self.assertNotIn(str(ind_rev.uuid), uuids_dash)
+
+        # 7. Al aprobar el DPR (activo), se habilita todo
+        dpr_borr.estado = 'activo'
+        dpr_borr.save(update_fields=['estado'])
+        med_ok, _ = registrar_medicion_periodo(
+            ind_borr,
+            usuario=self.user_jefe_ti,
+            anio=2026,
+            numero_periodo=1,
+            valor_numerador=92,
+            valor_denominador=100,
+            empresa='PTH',
+        )
+        self.assertEqual(med_ok.valor_calculado, Decimal('92.0000'))
+        r_dl_ok = self.client.get(reverse('documentos:indicador_descargar_for_018', args=[ind_borr.uuid, 'xlsx']) + '?anio=2026')
+        self.assertEqual(r_dl_ok.status_code, 200)
+        wb_ok = load_workbook(io.BytesIO(r_dl_ok.content))
+        ws_ok = wb_ok.active
+        self.assertEqual(ws_ok.print_area, "'SGC-FOR-018'!$A$1:$P$29")
+        self.assertEqual(len(ws_ok._charts), 1)
+        anchor = ws_ok._charts[0].anchor
+        self.assertIsInstance(anchor, TwoCellAnchor)
+        self.assertEqual(anchor._from.col, 10)
+        self.assertEqual(anchor._from.row, 16)
+        self.assertEqual(anchor.to.col, 16)
+        self.assertEqual(anchor.to.row, 29)
+
+        datos_mx_post = obtener_datos_matriz_objetivos(2026, 'PTH', departamento=self.depto_ti)
+        self.assertIn(ind_borr.id, {f['indicador_id'] for f in datos_mx_post['filas']})
+
+    def test_calendario_recordatorios_correo_escalado_gg_y_filtro_carga(self):
+        from datetime import date, datetime, timezone as dt_tz
+        from unittest.mock import patch
+
+        from autenticacion.models import Notificacion
+        from documentos.services.indicadores_resultados import (
+            fecha_limite_carga_periodo,
+            procesar_recordatorios_carga_indicadores,
+        )
+
+        # 1. Regla día 5 del mes siguiente + ajuste sábado/domingo -> lunes
+        self.assertEqual(fecha_limite_carga_periodo(date(2026, 1, 31)), date(2026, 2, 5))   # jue 5 feb
+        self.assertEqual(fecha_limite_carga_periodo(date(2026, 3, 31)), date(2026, 4, 6))   # dom 5 abr -> lun 6
+        self.assertEqual(fecha_limite_carga_periodo(date(2026, 8, 31)), date(2026, 9, 7))   # sáb 5 sep -> lun 7
+        self.assertEqual(fecha_limite_carga_periodo(date(2026, 12, 31)), date(2027, 1, 5))  # mar 5 ene
+
+        # Preparar 2 indicadores mensuales activos (creados en 2025) + 1 de DPR borrador
+        fecha_2025 = datetime(2025, 11, 15, 12, 0, tzinfo=dt_tz.utc)
+        self.user_jefe_ti.email = 'jefe.ti@policlinica.test'
+        self.user_jefe_ti.save(update_fields=['email'])
+        Indicador.objects.filter(pk__in=[self.ind_incompleto.pk, self.ind_completo.pk]).update(
+            fecha_creacion=fecha_2025,
+        )
+        # Asegurar que no haya otros indicadores mensuales activos de TI interfiriendo
+        Indicador.objects.filter(pk=self.ind_ajeno.pk).update(fecha_creacion=fecha_2025)
+
+        dpr_borr = Documento.objects.create(
+            tipo=self.tipo_dpr,
+            nombre='DPR Borrador Recordatorio',
+            codigo='PTH-DPR-006',
+            empresa='PTH',
+            estado='borrador',
+            propietario=self.user_jefe_ti,
+            departamento=self.depto_ti,
+            version_actual='1',
+        )
+        ind_borr = Indicador.objects.create(
+            nombre='Ind Borrador No Notificar',
+            objetivo='Borrador',
+            tipo_calculo='valor_directo',
+            unidad='%',
+            meta_operador='gte',
+            meta_valor=Decimal('90'),
+            frecuencia='mensual',
+            departamento=self.depto_ti,
+            creado_por=self.user_jefe_ti,
+        )
+        IndicadorDPR.objects.create(documento=dpr_borr, indicador=ind_borr, orden=0)
+        Indicador.objects.filter(pk=ind_borr.pk).update(fecha_creacion=fecha_2025)
+
+        # 2. Hito 3 días antes (2026-02-02): 1 notificación consolidada, 0 correos, sin borrador
+        with patch('documentos.services.canales.CanalCorreo.enviar', return_value=(True, '')) as mock_mail:
+            r1 = procesar_recordatorios_carga_indicadores(fecha_ref=date(2026, 2, 2))
+            self.assertEqual(r1['recordatorios'], 2)  # jefe TI + jefe TH
+            self.assertEqual(r1['vencimientos'], 0)
+            self.assertEqual(r1['correos'], 0)
+            self.assertEqual(mock_mail.call_count, 0)
+
+        notif_ti = Notificacion.objects.get(usuario=self.user_jefe_ti, tipo='indicador_recordatorio')
+        self.assertIn('ENE 2026', notif_ti.titulo)
+        self.assertIn(self.ind_incompleto.nombre, notif_ti.mensaje)
+        self.assertIn(self.ind_completo.nombre, notif_ti.mensaje)
+        self.assertNotIn(ind_borr.nombre, notif_ti.mensaje)
+
+        # Marcar leída y re-ejecutar al día siguiente -> NO duplica
+        notif_ti.marcar_como_leida()
+        with patch('documentos.services.canales.CanalCorreo.enviar', return_value=(True, '')) as mock_mail:
+            r2 = procesar_recordatorios_carga_indicadores(fecha_ref=date(2026, 2, 3))
+            self.assertEqual(r2['recordatorios'], 0)
+            self.assertEqual(mock_mail.call_count, 0)
+
+        # 3. Hito día límite (2026-02-05): 1 notif vencimiento + 1 correo consolidado por jefe
+        with patch('documentos.services.canales.CanalCorreo.enviar', return_value=(True, '')) as mock_mail:
+            r3 = procesar_recordatorios_carga_indicadores(fecha_ref=date(2026, 2, 5))
+            self.assertEqual(r3['vencimientos'], 2)
+            self.assertEqual(r3['correos'], 1)  # solo jefe_ti tiene email configurado arriba
+            self.assertEqual(mock_mail.call_count, 1)
+            kw_mail = mock_mail.call_args.kwargs
+            self.assertEqual(kw_mail['destinatario'], 'jefe.ti@policlinica.test')
+            self.assertIn(self.ind_incompleto.nombre, kw_mail['cuerpo'])
+            self.assertIn(self.ind_completo.nombre, kw_mail['cuerpo'])
+            self.assertNotIn(ind_borr.nombre, kw_mail['cuerpo'])
+
+        # Re-ejecutar el mismo día -> 0 duplicados y 0 correos extra
+        with patch('documentos.services.canales.CanalCorreo.enviar', return_value=(True, '')) as mock_mail:
+            r4 = procesar_recordatorios_carga_indicadores(fecha_ref=date(2026, 2, 5))
+            self.assertEqual(r4['vencimientos'], 0)
+            self.assertEqual(r4['correos'], 0)
+            self.assertEqual(mock_mail.call_count, 0)
+
+        # 4. Hito 3 días de atraso (2026-02-08): 1 notificación consolidada a Gerencia General
+        with patch('documentos.services.canales.CanalCorreo.enviar', return_value=(True, '')):
+            r5 = procesar_recordatorios_carga_indicadores(fecha_ref=date(2026, 2, 8))
+            self.assertEqual(r5['escalados_gg'], 1)
+        notif_gg = Notificacion.objects.get(usuario=self.user_jefe_gg, tipo='indicador_escalado_gg')
+        self.assertIn('(ENE 2026)', notif_gg.titulo)
+        self.assertIn('TI (2)', notif_gg.mensaje)
+        self.assertIn('TH (1)', notif_gg.mensaje)
+
+        # Re-ejecutar al día siguiente -> NO duplica escalado GG
+        with patch('documentos.services.canales.CanalCorreo.enviar', return_value=(True, '')):
+            r6 = procesar_recordatorios_carga_indicadores(fecha_ref=date(2026, 2, 9))
+            self.assertEqual(r6['escalados_gg'], 0)
+
+        # 5. Auto-limpieza de notificación de vencimiento al cargar ambos indicadores del depto TI
+        #    (usando un período real cerrado con timezone.now() mockeado a 2026-02-06)
+        notif_venc_ti = Notificacion.objects.get(usuario=self.user_jefe_ti, tipo='indicador_vencimiento')
+        self.assertFalse(notif_venc_ti.leida)
+        # Medición en otra empresa (FS) no debe cerrar el pendiente consolidado de PTH
+        MedicionIndicador.objects.create(
+            indicador=self.ind_completo,
+            empresa='FS',
+            anio=2026,
+            numero_periodo=1,
+            periodo_inicio=date(2026, 1, 1),
+            periodo_fin=date(2026, 1, 31),
+            valor_numerador=Decimal('15'),
+        )
+        with patch('django.utils.timezone.localdate', return_value=date(2026, 2, 6)):
+            registrar_medicion_periodo(
+                self.ind_incompleto, usuario=self.user_jefe_ti,
+                anio=2026, numero_periodo=1, valor_numerador=99, valor_denominador=100, empresa='PTH',
+            )
+            notif_venc_ti.refresh_from_db()
+            self.assertFalse(notif_venc_ti.leida)  # todavía falta ind_completo
+            registrar_medicion_periodo(
+                self.ind_completo, usuario=self.user_jefe_ti,
+                anio=2026, numero_periodo=1, valor_directo=15, empresa='PTH',
+            )
+            notif_venc_ti.refresh_from_db()
+            self.assertTrue(notif_venc_ti.leida)
+
+        # 6. Filtro ?carga=pendiente / ?carga=atrasado / ?carga=al_dia en /documentos/indicadores/
+        self.client.force_login(self.user_jefe_ti)
+        with patch('django.utils.timezone.localdate', return_value=date(2026, 2, 8)):
+            r_al_dia = self.client.get(reverse('documentos:indicadores_lista'), {'carga': 'al_dia'})
+            self.assertEqual(r_al_dia.status_code, 200)
+            self.assertContains(r_al_dia, self.ind_incompleto.nombre)
+            self.assertContains(r_al_dia, self.ind_completo.nombre)
+
+            r_atr = self.client.get(reverse('documentos:indicadores_lista'), {'carga': 'atrasado'})
+            self.assertEqual(r_atr.status_code, 200)
+            self.assertNotContains(r_atr, self.ind_incompleto.nombre)
+
+            # Verificar aviso en detalle para otro jefe con indicador atrasado (TH)
+            self.client.force_login(self.user_jefe_th)
+            r_det_th = self.client.get(reverse('documentos:indicador_detalle', args=[self.ind_ajeno.uuid]))
+            self.assertEqual(r_det_th.status_code, 200)
+            self.assertContains(r_det_th, 'Atrasado 3 d')
+            self.assertContains(r_det_th, '05/02/2026')
