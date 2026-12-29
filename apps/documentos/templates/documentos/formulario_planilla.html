@@ -214,14 +214,22 @@
         {% include 'documentos/_tabla_for_003.html' %}
         {% endif %}
 
-        <div class="form-card">
-          <div class="form-card-footer">
-            <a href="{% if documento %}{% url 'documentos:detalle' tipo=tipo_documento documento_id=documento.uuid %}{% else %}{% url 'documentos:mis_documentos' %}{% endif %}" class="btn btn--ghost">Cancelar</a>
-            <button type="submit" name="accion" value="borrador" class="btn btn--ghost" formnovalidate data-anim="save">
-              <i class="fa-solid fa-save"></i><span class="btn-label">Guardar Borrador</span>
+        <div class="sticky-actions-bar is-sticky is-collapsed" data-sticky-actions>
+          <button type="button" class="sticky-actions-toggle" data-sticky-toggle aria-expanded="false" aria-label="Desplegar barra de acciones" title="Desplegar barra de acciones">
+            <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+          </button>
+          <div class="sticky-actions-meta">
+            <span class="sticky-dirty-dot" data-sticky-dirty title="Sin cambios pendientes"><span class="sticky-dirty-text">Listo</span></span>
+          </div>
+          <div class="sticky-actions-btns">
+            <a href="{% if documento %}{% url 'documentos:detalle' tipo=tipo_documento documento_id=documento.uuid %}{% else %}{% url 'documentos:mis_documentos' %}{% endif %}" class="btn btn--ghost" title="Cancelar">
+              <i class="fa-solid fa-xmark sticky-cancel-icon" aria-hidden="true"></i><span class="sticky-label-full">Cancelar</span><span class="sticky-label-short">Cancelar</span>
+            </a>
+            <button type="submit" name="accion" value="borrador" class="btn btn--ghost" formnovalidate data-anim="save" data-sticky-shortcut="save" title="Guardar Borrador (Ctrl+S)">
+              <i class="fa-solid fa-save" aria-hidden="true"></i><span class="btn-label sticky-label-full">Guardar Borrador</span><span class="sticky-label-short">Borrador</span><kbd class="sticky-kbd" aria-hidden="true">Ctrl+S</kbd>
             </button>
-            <button type="submit" name="accion" value="enviar" class="btn btn--primary" data-anim="send">
-              <i class="fa-solid fa-paper-plane"></i><span class="btn-label">Enviar a Revisión</span>
+            <button type="submit" name="accion" value="enviar" class="btn btn--primary" data-anim="send" title="Enviar a Revisión">
+              <i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span class="btn-label sticky-label-full">Enviar a Revisión</span><span class="sticky-label-short">Enviar</span>
             </button>
           </div>
         </div>

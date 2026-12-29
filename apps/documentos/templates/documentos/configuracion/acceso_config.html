@@ -314,11 +314,20 @@
       </section>
     </div>
 
-    <div class="acc-save-bar" style="margin-top: 1.15rem;">
-      <p class="acc-help">Los cambios se aplican inmediatamente en toda la app sin reiniciar servidores.</p>
-      <button type="submit" class="btn btn--primary">
-        <i class="fa-solid fa-floppy-disk"></i> Guardar política de acceso
+    <div class="sticky-actions-bar is-sticky is-collapsed" data-sticky-actions>
+      <button type="button" class="sticky-actions-toggle" data-sticky-toggle aria-expanded="false" aria-label="Desplegar barra de acciones" title="Desplegar barra de acciones">
+        <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
       </button>
+      <div class="sticky-actions-meta">
+        <span class="sticky-dirty-dot" data-sticky-dirty title="Sin cambios pendientes"><span class="sticky-dirty-text">Listo</span></span>
+        <span class="sticky-meta-note">Los cambios se aplican inmediatamente en toda la app sin reiniciar servidores.</span>
+      </div>
+      <div class="sticky-actions-btns">
+        <button type="submit" class="btn btn--primary" data-sticky-shortcut="save" title="Guardar política de acceso (Ctrl+S)">
+          <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
+          <span class="sticky-label-full">Guardar política de acceso</span><span class="sticky-label-short">Guardar</span><kbd class="sticky-kbd" aria-hidden="true">Ctrl+S</kbd>
+        </button>
+      </div>
     </div>
   </form>
 </div>

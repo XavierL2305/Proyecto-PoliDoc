@@ -323,11 +323,22 @@
         {{ form.observaciones }}
       </div>
     </div>
-    <div class="form-card-footer">
-      <a href="{% url 'documentos:detalle' tipo=tipo documento_id=documento.uuid %}" class="btn btn--ghost">Cancelar</a>
-      <button type="submit" class="btn btn--primary" id="btn-submit">
-        <i class="fa-solid fa-share-nodes"></i> Distribuir
+    <div class="sticky-actions-bar is-sticky is-collapsed" data-sticky-actions>
+      <button type="button" class="sticky-actions-toggle" data-sticky-toggle aria-expanded="false" aria-label="Desplegar barra de acciones" title="Desplegar barra de acciones">
+        <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
       </button>
+      <div class="sticky-actions-meta">
+        <span class="sticky-dirty-dot" data-sticky-dirty title="Sin cambios pendientes"><span class="sticky-dirty-text">Listo</span></span>
+      </div>
+      <div class="sticky-actions-btns">
+        <a href="{% url 'documentos:detalle' tipo=tipo documento_id=documento.uuid %}" class="btn btn--ghost" title="Cancelar">
+          <i class="fa-solid fa-xmark sticky-cancel-icon" aria-hidden="true"></i><span class="sticky-label-full">Cancelar</span><span class="sticky-label-short">Cancelar</span>
+        </a>
+        <button type="submit" class="btn btn--primary" id="btn-submit" title="Distribuir">
+          <i class="fa-solid fa-share-nodes" aria-hidden="true"></i>
+          <span class="sticky-label-full">Distribuir</span><span class="sticky-label-short">Distribuir</span>
+        </button>
+      </div>
     </div>
   </form>
 </div>

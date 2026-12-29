@@ -68,74 +68,13 @@
   .dpr-step-toggle.is-decision { border-style:dashed; border-color:#CA8A04; }
   .dpr-step-toggle.is-linked { background:var(--color-primary); border-color:var(--color-primary); border-style:solid; color:#FFFFFF; }
   .dpr-step-toggle:hover { border-color:var(--color-primary); }
-  .dpr-sticky-actions { position:sticky; bottom:.65rem; z-index:40; width:100%; margin-left:auto; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.65rem; padding:.7rem 1rem; margin-top:1.25rem; margin-bottom:.75rem; background:linear-gradient(135deg, rgba(236,253,245,.95), rgba(240,253,250,.95)); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border:1px solid rgba(16,185,129,.45); border-radius:var(--radius-lg); box-shadow:0 10px 26px rgba(6,78,59,.14), 0 0 0 1px rgba(16,185,129,.12); transition:padding .18s ease, border-radius .18s ease, box-shadow .18s ease; }
-  [data-theme="dark"] .dpr-sticky-actions { background:linear-gradient(135deg, rgba(6,78,59,.92), rgba(15,45,42,.94)); border-color:rgba(52,211,153,.48); box-shadow:0 12px 32px rgba(0,0,0,.55), 0 0 0 1px rgba(16,185,129,.22), 0 0 22px rgba(16,185,129,.18); }
-  .dpr-sticky-meta { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; font-size:.78rem; color:var(--color-muted); }
   .dpr-sticky-code { font-weight:700; color:var(--color-text); }
   [data-theme="dark"] .dpr-sticky-code { color:#ECFDF5; }
-  .dpr-dirty-dot { display:inline-flex; align-items:center; gap:.32rem; font-size:.76rem; color:#047857; }
-  .dpr-dirty-dot::before { content:''; width:7px; height:7px; border-radius:50%; background:#10B981; flex-shrink:0; }
-  [data-theme="dark"] .dpr-dirty-dot { color:#A7F3D0; }
-  .dpr-dirty-dot.is-dirty { color:#B45309; font-weight:600; }
-  .dpr-dirty-dot.is-dirty::before { background:#F59E0B; }
-  [data-theme="dark"] .dpr-dirty-dot.is-dirty { color:#FCD34D; }
   .dpr-sticky-links-pill { border:1px solid var(--color-border); border-radius:999px; padding:.18rem .55rem; font-size:.73rem; font-weight:600; cursor:pointer; background:var(--color-bg); color:var(--color-text); }
   .dpr-sticky-links-pill.is-ok { border-color:rgba(16,185,129,.45); background:rgba(16,185,129,.1); color:#047857; }
   .dpr-sticky-links-pill.is-warn { border-color:rgba(245,158,11,.55); background:rgba(245,158,11,.12); color:#92400E; }
   [data-theme="dark"] .dpr-sticky-links-pill.is-ok { color:#6EE7B7; }
   [data-theme="dark"] .dpr-sticky-links-pill.is-warn { color:#FCD34D; }
-  .dpr-sticky-btns { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin-left:auto; }
-  .dpr-sticky-btns .btn--ghost { background:rgba(255,255,255,.85); border-color:rgba(16,185,129,.35); }
-  .dpr-sticky-btns .btn--ghost:hover { background:rgba(16,185,129,.12); border-color:rgba(16,185,129,.55); }
-  [data-theme="dark"] .dpr-sticky-btns .btn--ghost { background:rgba(15,23,42,.52); border-color:rgba(52,211,153,.35); }
-  [data-theme="dark"] .dpr-sticky-btns .btn--ghost:hover { background:rgba(16,185,129,.22); border-color:rgba(52,211,153,.6); }
-  .dpr-kbd { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.68rem; font-weight:600; padding:.08rem .35rem; margin-left:.35rem; border-radius:4px; border:1px solid rgba(16,185,129,.35); background:rgba(16,185,129,.12); color:#065F46; opacity:.95; line-height:1.2; }
-  [data-theme="dark"] .dpr-kbd { background:rgba(6,78,59,.65); border-color:rgba(52,211,153,.4); color:#A7F3D0; }
-  .dpr-btn-label-short { display:none; }
-  .dpr-cancel-icon { display:none; }
-  .dpr-sticky-toggle { display:none; align-items:center; justify-content:center; width:30px; height:30px; border-radius:50%; border:1px solid rgba(16,185,129,.4); background:rgba(255,255,255,.75); color:#047857; cursor:pointer; flex-shrink:0; font-size:.78rem; transition:background .15s, border-color .15s; }
-  .dpr-sticky-toggle:hover { background:rgba(16,185,129,.15); border-color:rgba(16,185,129,.65); }
-  [data-theme="dark"] .dpr-sticky-toggle { background:rgba(15,23,42,.55); border-color:rgba(52,211,153,.4); color:#A7F3D0; }
-  [data-theme="dark"] .dpr-sticky-toggle:hover { background:rgba(16,185,129,.25); border-color:rgba(52,211,153,.65); }
-  .dpr-sticky-actions.is-sticky .dpr-sticky-toggle { display:inline-flex; }
-  .dpr-sticky-toggle i { transition:transform .3s cubic-bezier(.22, 1, .36, 1); }
-  .dpr-sticky-actions.is-sticky:not(.is-collapsed) .dpr-sticky-toggle i { transform:rotate(180deg); }
-  .dpr-sticky-actions.is-animating { overflow:hidden; white-space:nowrap; will-change:width, height; }
-  .dpr-sticky-actions.is-animating .dpr-sticky-meta,
-  .dpr-sticky-actions.is-animating .dpr-sticky-btns { flex-wrap:nowrap; }
-  .dpr-sticky-actions .dpr-sticky-meta,
-  .dpr-sticky-actions .dpr-sticky-btns .btn { transition:opacity .22s ease, transform .24s cubic-bezier(.22, 1, .36, 1), background .15s ease, border-color .15s ease; }
-  .dpr-sticky-actions.is-content-hidden .dpr-sticky-meta { opacity:0; transform:translateX(10px); transition-delay:0ms !important; }
-  .dpr-sticky-actions.is-content-hidden .dpr-sticky-btns .btn { opacity:0; transform:translateY(5px) scale(.94); transition-delay:0ms !important; }
-  .dpr-sticky-actions.is-content-reveal .dpr-sticky-meta { transition-delay:0ms; }
-  .dpr-sticky-actions.is-content-reveal .dpr-sticky-btns > :nth-child(1) { transition-delay:45ms; }
-  .dpr-sticky-actions.is-content-reveal .dpr-sticky-btns > :nth-child(2) { transition-delay:90ms; }
-  .dpr-sticky-actions.is-content-reveal .dpr-sticky-btns > :nth-child(3) { transition-delay:135ms; }
-  @media (prefers-reduced-motion: reduce) {
-    .dpr-sticky-actions, .dpr-sticky-toggle i, .dpr-sticky-actions .dpr-sticky-meta, .dpr-sticky-actions .dpr-sticky-btns .btn { transition:none !important; }
-  }
-  .dpr-sticky-actions.is-sticky.is-collapsed { width:fit-content; border-radius:999px; padding:.42rem .55rem; gap:.45rem; }
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-code,
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-links-pill,
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-dirty-text,
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-btn-label-full,
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-btn-label-short,
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-kbd { display:none !important; }
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-meta { display:flex; gap:0; }
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-dirty-dot { cursor:pointer; padding:4px; }
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-cancel-icon { display:inline-block; }
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-btns { width:auto; gap:.4rem; margin-left:0; }
-  .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-btns .btn { width:36px; height:36px; padding:0; border-radius:50%; justify-content:center; gap:0; }
-  @media (max-width:640px) {
-    .dpr-sticky-actions { bottom:.35rem; padding:.55rem .65rem; }
-    .dpr-sticky-actions:not(.is-collapsed) .dpr-sticky-meta, .dpr-kbd, .dpr-btn-label-full { display:none; }
-    .dpr-sticky-actions:not(.is-collapsed) .dpr-btn-label-short { display:inline; }
-    .dpr-sticky-actions:not(.is-collapsed) .dpr-sticky-btns { width:100%; justify-content:flex-end; gap:.4rem; }
-    .dpr-sticky-actions:not(.is-collapsed) .dpr-sticky-btns .btn { padding:.48rem .7rem; font-size:.82rem; }
-    .dpr-sticky-actions.is-sticky.is-collapsed { padding:.4rem .5rem; }
-    .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-btns .btn { width:40px; height:40px; }
-    .dpr-sticky-actions.is-sticky.is-collapsed .dpr-sticky-toggle { width:34px; height:34px; }
-  }
 </style>
 {% endblock %}
 
@@ -514,31 +453,30 @@
     </div>
   </div>
 
-  <div id="dpr-sticky-actions" class="dpr-sticky-actions is-sticky is-collapsed">
-    <button type="button" id="dpr-sticky-toggle" class="dpr-sticky-toggle" aria-expanded="false" aria-label="Desplegar barra de acciones" title="Desplegar barra de acciones">
+  <div id="dpr-sticky-actions" class="sticky-actions-bar is-sticky is-collapsed" data-sticky-actions>
+    <button type="button" class="sticky-actions-toggle" data-sticky-toggle aria-expanded="false" aria-label="Desplegar barra de acciones" title="Desplegar barra de acciones">
       <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
     </button>
-    <div class="dpr-sticky-meta">
-      <span id="dpr-sticky-codigo" class="dpr-sticky-code">{{ codigo_preview }}</span>
-      <span id="dpr-dirty-indicator" class="dpr-dirty-dot" title="Sin cambios pendientes"><span class="dpr-dirty-text">Listo</span></span>
-      <button type="button" id="dpr-sticky-links-pill" class="dpr-sticky-links-pill" hidden></button>
+    <div class="sticky-actions-meta">
+      <span id="dpr-sticky-codigo" class="dpr-sticky-code" data-sticky-hide-collapsed>{{ codigo_preview }}</span>
+      <span id="dpr-dirty-indicator" class="sticky-dirty-dot" data-sticky-dirty title="Sin cambios pendientes"><span class="sticky-dirty-text">Listo</span></span>
+      <button type="button" id="dpr-sticky-links-pill" class="dpr-sticky-links-pill" data-sticky-hide-collapsed hidden></button>
     </div>
-    <div class="dpr-sticky-btns">
+    <div class="sticky-actions-btns">
       <a href="{% if documento %}{% url 'documentos:detalle' tipo=tipo documento_id=documento.uuid %}{% else %}{% url 'documentos:mis_documentos' %}{% endif %}" class="btn btn--ghost" title="Cancelar">
-        <i class="fa-solid fa-xmark dpr-cancel-icon" aria-hidden="true"></i><span class="dpr-btn-label-full">Cancelar</span><span class="dpr-btn-label-short">Cancelar</span>
+        <i class="fa-solid fa-xmark sticky-cancel-icon" aria-hidden="true"></i><span class="sticky-label-full">Cancelar</span><span class="sticky-label-short">Cancelar</span>
       </a>
-      <button type="submit" id="dpr-btn-save-draft" name="accion" value="borrador" class="btn btn--ghost" title="Guardar borrador (Ctrl+S)">
+      <button type="submit" id="dpr-btn-save-draft" name="accion" value="borrador" class="btn btn--ghost" data-sticky-shortcut="save" title="Guardar borrador (Ctrl+S)">
         <i class="fa-regular fa-floppy-disk"></i>
-        <span class="dpr-btn-label-full">Guardar borrador</span><span class="dpr-btn-label-short">Borrador</span><kbd class="dpr-kbd" aria-hidden="true">Ctrl+S</kbd>
+        <span class="sticky-label-full">Guardar borrador</span><span class="sticky-label-short">Borrador</span><kbd class="sticky-kbd" aria-hidden="true">Ctrl+S</kbd>
       </button>
       <button type="submit" name="accion" value="enviar" class="btn btn--primary" title="{% if modo == 'modificar' %}Enviar Planilla de Cambio{% else %}Generar PDF SGC-FOR-017 y Enviar a Aprobación{% endif %}">
         <i class="fa-solid fa-paper-plane"></i>
-        <span class="dpr-btn-label-full">{% if modo == 'modificar' %}Enviar Planilla de Cambio{% else %}Generar PDF SGC-FOR-017 y Enviar a Aprobación{% endif %}</span>
-        <span class="dpr-btn-label-short">Enviar</span>
+        <span class="sticky-label-full">{% if modo == 'modificar' %}Enviar Planilla de Cambio{% else %}Generar PDF SGC-FOR-017 y Enviar a Aprobación{% endif %}</span>
+        <span class="sticky-label-short">Enviar</span>
       </button>
     </div>
   </div>
-  <div id="dpr-sticky-sentinel" aria-hidden="true" style="height:1px; width:100%; pointer-events:none;"></div>
 </form>
 
 <!-- Modal inline para crear un nuevo Indicador en el catálogo -->
@@ -680,5 +618,5 @@
 <script defer src="{% static 'js/organigrama/minimap.js' %}?v=4"></script>
 <script defer src="{% static 'js/organigrama/editor.js' %}?v=6"></script>
 <script defer src="{% static 'js/organigrama/app.js' %}?v=7"></script>
-<script defer src="{% static 'js/dpr_formulario.js' %}?v=18"></script>
+<script defer src="{% static 'js/dpr_formulario.js' %}?v=19"></script>
 {% endblock %}

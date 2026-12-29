@@ -62,11 +62,22 @@
         </div>
       </div>
     </div>
-    <div class="form-card-footer" style="display:flex; justify-content:flex-end; gap:.65rem; flex-wrap:wrap;">
-      <a href="{% url 'documentos:detalle' tipo=documento.tipo_id documento_id=documento.uuid %}" class="btn btn--ghost">Cancelar</a>
-      <button type="submit" class="btn btn--primary">
-        <i class="fa-solid fa-check"></i> Guardar, regenerar PDF y sincronizar FODA
+    <div class="sticky-actions-bar is-sticky is-collapsed" data-sticky-actions>
+      <button type="button" class="sticky-actions-toggle" data-sticky-toggle aria-expanded="false" aria-label="Desplegar barra de acciones" title="Desplegar barra de acciones">
+        <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
       </button>
+      <div class="sticky-actions-meta">
+        <span class="sticky-dirty-dot" data-sticky-dirty title="Sin cambios pendientes"><span class="sticky-dirty-text">Listo</span></span>
+      </div>
+      <div class="sticky-actions-btns">
+        <a href="{% url 'documentos:detalle' tipo=documento.tipo_id documento_id=documento.uuid %}" class="btn btn--ghost" title="Cancelar">
+          <i class="fa-solid fa-xmark sticky-cancel-icon" aria-hidden="true"></i><span class="sticky-label-full">Cancelar</span><span class="sticky-label-short">Cancelar</span>
+        </a>
+        <button type="submit" class="btn btn--primary" data-sticky-shortcut="save" title="Guardar, regenerar PDF y sincronizar FODA (Ctrl+S)">
+          <i class="fa-solid fa-check" aria-hidden="true"></i>
+          <span class="sticky-label-full">Guardar, regenerar PDF y sincronizar FODA</span><span class="sticky-label-short">Guardar</span><kbd class="sticky-kbd" aria-hidden="true">Ctrl+S</kbd>
+        </button>
+      </div>
     </div>
   </div>
 </form>
