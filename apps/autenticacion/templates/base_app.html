@@ -247,10 +247,13 @@
   });
 })();
 </script>
+<button type="button" id="btn-scroll-top" class="scroll-top-btn" aria-label="Volver arriba" title="Volver arriba">
+  <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+</button>
 <script src="{% static 'js/search.js' %}" defer></script>
 <script src="{% static 'js/sidebar.js' %}" defer></script>
 <script src="{% static 'js/accordion.js' %}" defer></script>
-<script src="{% static 'js/sticky-actions.js' %}?v=2" defer></script>
+<script src="{% static 'js/sticky-actions.js' %}?v=5" defer></script>
 {% if asesor_iso_nav.visible %}
 {% include 'documentos/partials/_asesor_iso_drawer.html' %}
 <script src="{% static 'js/asesor_iso_drawer.js' %}?v=3" defer></script>

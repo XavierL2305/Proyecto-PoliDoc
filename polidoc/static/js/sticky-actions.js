@@ -250,11 +250,73 @@
     saveBtn.click();
   }
 
+  function initScrollTopButton() {
+    var btn = document.getElementById('btn-scroll-top');
+    var stickyBar = document.querySelector('[data-sticky-actions]');
+    var scrollEl = document.querySelector('.page-content') || root;
+    function getScrollTop() {
+      if (scrollEl === root) {
+        return root.pageYOffset || document.documentElement.scrollTop || 0;
+      }
+      return scrollEl.scrollTop || 0;
+    }
+
+    var targetBtn = null;
+    if (stickyBar) {
+      if (btn) btn.hidden = true;
+      targetBtn = document.createElement('button');
+      targetBtn.type = 'button';
+      targetBtn.className = 'sticky-scroll-top';
+      targetBtn.setAttribute('aria-label', 'Volver arriba');
+      targetBtn.title = 'Volver arriba';
+      targetBtn.setAttribute('aria-hidden', 'true');
+      targetBtn.tabIndex = -1;
+      targetBtn.innerHTML = '<i class="fa-solid fa-arrow-up" aria-hidden="true"></i>';
+      var toggleBtn = stickyBar.querySelector('[data-sticky-toggle]');
+      if (toggleBtn && toggleBtn.parentNode === stickyBar) {
+        stickyBar.insertBefore(targetBtn, toggleBtn.nextSibling);
+      } else {
+        stickyBar.insertBefore(targetBtn, stickyBar.firstChild);
+      }
+    } else if (btn) {
+      targetBtn = btn;
+    } else {
+      return;
+    }
+
+    var ticking = false;
+    function syncVisibility() {
+      var show = getScrollTop() > 300;
+      targetBtn.classList.toggle('is-visible', show);
+      targetBtn.setAttribute('aria-hidden', String(!show));
+      targetBtn.tabIndex = show ? 0 : -1;
+      ticking = false;
+    }
+    scrollEl.addEventListener(
+      'scroll',
+      function () {
+        if (!ticking) {
+          ticking = true;
+          requestAnimationFrame(syncVisibility);
+        }
+      },
+      { passive: true }
+    );
+    syncVisibility();
+    targetBtn.addEventListener('click', function () {
+      scrollEl.scrollTo({
+        top: 0,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    });
+  }
+
   function initAll() {
     var bars = document.querySelectorAll('[data-sticky-actions]');
     for (var i = 0; i < bars.length; i++) {
       initBar(bars[i]);
     }
+    initScrollTopButton();
     document.addEventListener('keydown', onGlobalKeydown);
   }
 
